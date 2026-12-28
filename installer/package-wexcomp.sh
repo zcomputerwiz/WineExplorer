@@ -19,8 +19,10 @@ commit_time=$(TZ=UTC git -C "$source_dir" log -1 --format=%cd --date=format-loca
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$source_dir" log -1 --format=%ct HEAD)}" TZ=UTC
 umask 022
 fx_build_dir="${WEXCOMP_FX_BUILD_DIR:-${build_dir}-fx}"
+# nor does the folder: the debug information has /usr/src/wineexplorer/build/... for it, as Wine's (installer/configure-wine.sh)
+mapped() { echo "${CFLAGS:-} -fdebug-prefix-map=$(realpath -m "$1")=/usr/src/wineexplorer/build/$2"; }
 if [ ! -f "$build_dir/build.ninja" ]; then
-    meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled
+    CFLAGS=$(mapped "$build_dir" wexcomp) meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled
 fi
 # The second build has SceneFX (backdrop blur and the material blend on a GPU). A SceneFX build runs only on SceneFX's own
 # renderer (GLES2), so it is a separate binary, wexcomp-fx; wexcomp stays the plain build (pixman where there is no GPU).
@@ -28,7 +30,7 @@ fi
 if [ ! -f "$fx_build_dir/build.ninja" ]; then
     # SceneFX is linked in statically (the vendored subproject would otherwise be a private libscenefx-0.3.so that the
     # package would have to install and dpkg-shlibdeps could not find)
-    meson setup "$fx_build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled \
+    CFLAGS=$(mapped "$fx_build_dir" wexcomp-fx) meson setup "$fx_build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled \
         -Dscenefx=enabled -Dscenefx:default_library=static
 fi
 # A stale build of a different checkout must not silently supply the ISO binary.

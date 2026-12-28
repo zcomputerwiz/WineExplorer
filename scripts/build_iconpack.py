@@ -301,7 +301,10 @@ def build_module_dll(pack, sources, mod_name, icon_dict, out_dll, work, png_dir=
     open(rcfile, "w").write("\n".join(rc) + "\n")
     obj = os.path.join(work, f"{mod_name}.o")
     subprocess.run(["x86_64-w64-mingw32-windres", rcfile, "-O", "coff", "-o", obj], check=True)
-    subprocess.run(["x86_64-w64-mingw32-gcc", "-shared", "-nostdlib", "-Wl,--entry=0", "-o", out_dll, obj], check=True)
+    # OS-154: a fixed base address. ld makes one up from the path of the output, which is another one in each folder. All packs have
+    # the same: the shell loads them as data files. A program that loads several as libraries gets the others moved (they allow it).
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-shared", "-nostdlib", "-Wl,--entry=0", "-Wl,--image-base=0x180000000",
+                    "-o", out_dll, obj], check=True)
 
 
 def describe(pack, layer):

@@ -252,6 +252,41 @@ class TestPackageVersions(unittest.TestCase):
         for user in ("scripts/lab/wex-make.sh", "installer/package-wine.sh"):
             self.assertIn("lib/wine-source-date.sh", (ROOT / user).read_text(encoding="utf-8"), user)
 
+    def test_wine_is_configured_without_the_folders_name(self):
+        """OS-154: the compilers write the same folder into Wine's files, whatever the folders of the build and the sources are."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "checkout"
+            for name in ("installer", "wine"):
+                (root / name).mkdir(parents=True)
+            script = root / "installer" / "configure-wine.sh"
+            script.write_bytes((ROOT / "installer" / "configure-wine.sh").read_bytes())
+            configure = root / "wine" / "configure"
+            configure.write_bytes(b'#!/bin/sh\npwd -P\necho "$0"\nfor arg; do echo "$arg"; done\n')
+            configure.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if key not in ("CFLAGS", "CXXFLAGS", "CROSSCFLAGS")}
+
+            def run(*args, **more):
+                return subprocess.run([BASH, str(script), *args], capture_output=True, text=True, check=False, env={**env, **more})
+
+            for folder, source, args in ((None, "../../wine", ()), ("out/of/here", "../../../wine", ("--disable-tests",))):
+                result = run(*([str(root / folder)] if folder else []), *args, CXXFLAGS="-O1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                build, *command = result.stdout.splitlines()
+                self.assertTrue(build.endswith("/checkout/" + (folder or "build/wow64")), build)
+                maps = (f"-ffile-prefix-map={build}=/usr/src/wineexplorer/build/wow64 "
+                        f"-ffile-prefix-map={source}=/usr/src/wineexplorer/wine")
+                # as arguments: "config.status --recheck" keeps those, and forgets CROSSCFLAGS from the environment
+                self.assertEqual(command, [f"{source}/configure", "--enable-archs=i386,x86_64", "--prefix=/usr/local",
+                                           f"CFLAGS=-g -O2 {maps}", f"CXXFLAGS=-O1 {maps}", f"CROSSCFLAGS=-g -O2 {maps}", *args])
+            self.assertNotEqual(run(str(root / "a folder")).returncode, 0)      # a space would end the flag
+            makefile = root / "build" / "wow64" / "Makefile"
+            build = run().stdout.splitlines()[0]
+            new = f"-g -O2 -ffile-prefix-map={build}=/usr/src/wineexplorer/build/wow64"
+            for flags, status in (((new, new, new), 0), ((new, "-g -O2", new), 1), ((new, new, "-g -O2"), 1)):
+                lines = zip(("CFLAGS", "i386_CFLAGS", "x86_64_CFLAGS"), flags)
+                makefile.write_text("".join(f"{name} = {value}\n" for name, value in lines), encoding="utf-8")
+                self.assertEqual(run().returncode, status, flags)      # make would keep what is compiled with other flags
+
     def test_git_worktree_dot_git_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp) / "main"

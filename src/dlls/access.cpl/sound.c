@@ -3,7 +3,7 @@
  * Sound and General property pages for the ReactOS Accessibility Control Panel port.
  */
 
-#include "access.h"
+#include "access_private.h"
 
 INT_PTR CALLBACK
 SoundPageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp)

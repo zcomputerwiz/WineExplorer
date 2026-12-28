@@ -124,6 +124,26 @@ if [ "$(realpath "$build_source")" != "$(realpath "$ROOT_DIR/wine")" ]; then
     exit 1
 fi
 
+# OS-154: one way to configure what is packaged, so that a checkout in any folder gives the same packages
+# (each compiler's flags: Wine's gcc and both MinGW ones)
+mapped()
+{
+    local flags
+    grep -qx 'srcdir = \.\./\.\./wine' "$BUILD_DIR/Makefile" && grep -qx 'prefix = /usr/local' "$BUILD_DIR/Makefile" || return 1
+    for flags in CFLAGS i386_CFLAGS x86_64_CFLAGS; do
+        grep "^$flags = " "$BUILD_DIR/Makefile" | grep -qF -- "-ffile-prefix-map=$(realpath "$BUILD_DIR")=/usr/src/" || return 1
+    done
+}
+if ! mapped; then
+    if [ "${WEX_ANY_CONFIGURE:-0}" != 1 ]; then
+        echo "Not configured with installer/configure-wine.sh in build/wow64 of its checkout: $BUILD_DIR"
+        echo "Its files have the folder's name in them. Delete it, configure it with that script and build it again,"
+        echo "or set WEX_ANY_CONFIGURE=1 for packages that only you use."
+        exit 1
+    fi
+    echo "NOTE: not configured with installer/configure-wine.sh: the packages have this folder's name in them."
+fi
+
 stage_license_documents()
 {
     local doc_dir="$1/usr/share/doc/$2"
