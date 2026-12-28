@@ -219,7 +219,7 @@ They are part of every step, not a step of their own.
 
 - **What is told:** the menu is a menu named "Start menu"; every entry has its name, the kind "menu item", its place, "has a submenu", "grayed", "selected", and its default action. The shell answers `WM_GETOBJECT` with an `IAccessible`
   (`oleacc` in Wine has what it takes), and sends `EVENT_SYSTEM_MENUPOPUPSTART`, `EVENT_OBJECT_FOCUS` and `EVENT_SYSTEM_MENUPOPUPEND`. UI Automation makes its own elements from that. Letters are headings with their name.
-- **Whom it helps today:** Windows programs that read the screen, and our tests, which can then ask for an entry instead of clicking at numbers. Wine has no connection to Linux's screen readers (AT-SPI); that is a task of its own.
+- **Whom it helps today:** Windows programs that read the screen, and our tests, which can then ask for an entry instead of clicking at numbers. Wine has no connection to Linux's screen readers (AT-SPI); that is a task of its own (OS-180).
 - **Focus and mouse** are two values from step 1 on. In Luna and Classic both are drawn with the style's one mark, and the mouse takes the focus along, so that nothing looks different.
 - **High contrast** has no style, so the menu keeps Classic's arrangement and the system's colours, with three things from the measurement: a line of 2 pixels around the menu, the frame of the focus, and no pale text except for what is
   grayed. No colour in the shell may be a fixed one.
