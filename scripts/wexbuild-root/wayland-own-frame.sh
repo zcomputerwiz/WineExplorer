@@ -39,7 +39,7 @@ mkdir -p "$R/cfg"
 echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
-finish() { rm -f "$R"/*-client; (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
+finish() { watch_lines "$OUT/comp.log"; rm -f "$R"/*-client; (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
 till 40 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }

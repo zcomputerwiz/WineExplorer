@@ -25,7 +25,7 @@ unset DISPLAY WAYLAND_DISPLAY
 echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
-finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
+finish() { watch_lines "$OUT/comp.log"; (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
 till 80 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }

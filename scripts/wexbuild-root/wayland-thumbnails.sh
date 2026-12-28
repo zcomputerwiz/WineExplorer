@@ -26,7 +26,7 @@ echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
 cd "$W" || exit 2
-finish() { ./server/wineserver -k; kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
+finish() { watch_lines "$OUT/comp.log"; ./server/wineserver -k; kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
 trap finish EXIT
 for i in $(seq 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "FAIL the compositor did not start"; exit 1; }

@@ -31,7 +31,7 @@ echo '<?xml version="1.0"?><labwc_config><core><decoration>none</decoration></co
 mkdir -m 755 "$CONF" || { echo "refusing to run: another run has $CONF"; exit 2; }   # one at a time: it kills prompts by name
 echo "group=$GROUP" >"$CONF/sysrun.conf"; chmod 644 "$CONF/sysrun.conf"
 PIDS=()
-finish() { (cd "$W" && XDG_RUNTIME_DIR=$R/inner ./server/wineserver -k; timeout 30 ./server/wineserver -w); rm -rf "${OUT:?}/pfx"; kill "${PIDS[@]}" 2>/dev/null; rm -f "$CONF/sysrun.conf"; rmdir "$CONF"; }
+finish() { watch_lines "$OUT/inner.log"; (cd "$W" && XDG_RUNTIME_DIR=$R/inner ./server/wineserver -k; timeout 30 ./server/wineserver -w); rm -rf "${OUT:?}/pfx"; kill "${PIDS[@]}" 2>/dev/null; rm -f "$CONF/sysrun.conf"; rmdir "$CONF"; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
 XDG_RUNTIME_DIR=$R/outer WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 "$OUTER" -C "$R/cfg" >"$OUT/outer.log" 2>&1 & PIDS+=($!)

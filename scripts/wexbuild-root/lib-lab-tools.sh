@@ -66,6 +66,16 @@ lab_evidence() {
     echo "NOTE $2: evidence in $f"
 }
 
+# watch_lines LOG...: one NOTE line for each line that the compositor's frame watch wrote (wexcomp, src/frame-watch.c: a screen that
+# refused or lost a frame, a window that was not shown). Silence means that it had nothing to say. For a script's end.
+watch_lines() {
+    local f
+    for f in "$@"; do
+        [ -e "$f" ] && sed -n 's/^.*\[ERROR\] \[[^]]*frame-watch\.c:[0-9]*\] /NOTE frame watch: /p' "$f"
+    done
+    return 0
+}
+
 # lab_step NAME COMMAND...: one step of a prefix's setup, its output in $OUT/step-NAME.log. After LAB_STEP_LOG_AFTER seconds
 # (default 120; a step takes under 30) it writes lab_evidence once and goes on waiting; after LAB_STEP_LIMIT (default 300)
 # it kills the command and ends the script with a FAIL line. The command's own status is not looked at, as wineboot's never was.

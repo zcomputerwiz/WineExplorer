@@ -126,6 +126,7 @@ want START && step START startmenu
 WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-1 "$OUT/after-start.png"
 touch "$WINEPREFIX/drive_c/scale.stop"
 stop_mine
+watch_lines "$OUT/comp.log"
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
 echo "DONE"
