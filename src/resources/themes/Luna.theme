@@ -16,7 +16,7 @@ full=%WinDir%\system32\shell32.dll,32
 empty=%WinDir%\system32\shell32.dll,31
 
 [Control Panel\Colors]
-ActiveTitle=0 85 230
+ActiveTitle=0 84 227
 Background=0 78 152
 Hilight=49 106 197
 HilightText=255 255 255
@@ -24,7 +24,7 @@ TitleText=255 255 255
 Window=255 255 255
 WindowText=0 0 0
 Scrollbar=212 208 200
-InactiveTitle=122 150 225
+InactiveTitle=122 150 223
 Menu=255 255 255
 WindowFrame=0 0 0
 MenuText=0 0 0
@@ -35,14 +35,17 @@ ButtonFace=236 233 216
 ButtonShadow=172 168 153
 GrayText=172 168 153
 ButtonText=0 0 0
-InactiveTitleText=212 208 200
+InactiveTitleText=216 228 248
 ButtonHilight=255 255 255
 ButtonDkShadow=113 111 100
 ButtonLight=241 239 226
 InfoText=0 0 0
 InfoWindow=255 255 225
-GradientActiveTitle=0 85 230
-GradientInactiveTitle=122 150 225
+GradientActiveTitle=61 149 255
+GradientInactiveTitle=157 185 235
+HotTrackingColor=0 0 128
+MenuHilight=49 106 197
+MenuBar=236 233 216
 
 [Control Panel\Desktop]
 Wallpaper=%WinDir%\web\wallpaper\Bliss.bmp

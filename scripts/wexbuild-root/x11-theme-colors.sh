@@ -9,7 +9,8 @@
 # the end HighContrastBlack or the one before (not together with HighContrastWhite: "on" takes the high contrast that was used last). During a change, too, no program may get the new colours and then the old ones again; for that the theme files get many sounds in front of the colours, so
 # that the colours come into the registry late. In high contrast the links of the open Control Panel (its page of
 # categories) have the theme's colour.
-# W: the Wine build. BITS=32: 32-bit programs look at the colours and switch high contrast. OUT, WINEPREFIX (made new, removed at the end). A picture of each failure stays in OUT. The last line is PASS or FAIL.
+# At the end each theme of LOGON (default "Luna Classic AeroOpen") is chosen after high contrast, and the colours have to be the same after the
+# next logon. W: the Wine build. BITS=32: 32-bit programs look at the colours and switch high contrast. OUT, WINEPREFIX (made new, removed at the end). A picture of each failure stays in OUT. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11themecolors-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11themecolors-pfx}
@@ -21,6 +22,7 @@ own_x11_dir "$@"
 cc=x86_64-w64-mingw32-gcc; [ "$BITS" != 32 ] || cc=i686-w64-mingw32-gcc
 need_tools Xvfb import convert xdotool python3 $cc
 THEMES=${THEMES:-Luna HighContrastBlack Luna HighContrastWhite Classic HighContrastBlack Classic}
+LOGON=${LOGON-Luna Classic AeroOpen}
 ROUNDS=${ROUNDS:-1}
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.log
 $cc -O2 -o "$OUT/colors.exe" "$SELF_DIR/sys-colors-probe.c" -luser32 || exit 2
@@ -43,15 +45,16 @@ dir=$(ls -d "$WINEPREFIX"/drive_c/windows/[Rr]esources/[Tt]hemes | head -1)
 themes=$SELF_DIR/../../src/resources/themes
 # as a program gets them; one that starts now, so nothing is left from before
 colors() { timeout 30 ./wine "$OUT/colors.exe" 2>/dev/null | tr -d '\r' | sort; }
-mkdir -p "$dir/Luna"
-python3 "$SELF_DIR/../build_msstyles.py" "$themes/luna-open" "$dir/Luna/Luna.msstyles" >"$OUT/build-luna.log" 2>&1 || { echo "FAIL the Luna style does not build"; exit 1; }
-for t in $(printf '%s\n' $THEMES | sed 's/^on$/HighContrastBlack/;s/^off$/Luna/' | sort -u); do
+for s in Luna Aero; do
+    mkdir -p "$dir/$s"
+    python3 "$SELF_DIR/../build_msstyles.py" "$themes/${s,,}-open" "$dir/$s/$s.msstyles" >"$OUT/build-$s.log" 2>&1 || { echo "FAIL the $s style does not build"; exit 1; }
+done
+for t in $(printf '%s\n' $THEMES HighContrastBlack $LOGON | sed 's/^on$/HighContrastBlack/;s/^off$/Luna/' | sort -u); do
     cp "$themes/$t.theme" "$dir/" || exit 2
     # name=r g b of the section with the colours
     tr -d '\r' <"$themes/$t.theme" | sed -n '/^\[Control Panel.Colors\]/,/^\[Control Panel.[^C]/p' | grep '^[A-Za-z]*=[0-9]' | tr A-Z a-z |
         grep -v '^buttonalternateface=' | sort >"$OUT/want-$t.txt"
-    [ $t = Luna ] || [ "$(wc -l <"$OUT/want-$t.txt")" -ge 20 ] || { echo "FAIL $t.theme names too few colours"; exit 1; }
-    [ $t != Luna ] || : >"$OUT/want-$t.txt"      # the style brings them
+    [ "$(wc -l <"$OUT/want-$t.txt")" -ge 20 ] || { echo "FAIL $t.theme names too few colours"; exit 1; }
     { for i in $(seq "${SOUNDS:-300}"); do printf '[AppEvents\\Schemes\\Apps\\.Default\\Test%s\\.Current]\r\nDefaultValue=\r\n' "$i"; done; cat "$themes/$t.theme"; } >"$dir/$t.theme"
 done
 timeout 30 ./server/wineserver -w || ./server/wineserver -k
@@ -91,6 +94,15 @@ for r in $(seq "$ROUNDS"); do
         if [ "${p:-0}" -ge 300 ]; then echo "PASS $name: links in the theme's colour ($p pixels)"
         else echo "FAIL $name: no links in the theme's colour $(link "$t") ($p pixels)"; fails=$((fails + 1)); cp "$OUT/now.png" "$OUT/$name.png"; fi
     done
+done
+# the colours of the next logon are those of the session, also after a theme that names more colours than others
+for t in $LOGON; do
+    for n in HighContrastBlack $t; do timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$n.theme" >/dev/null 2>&1; sleep 3; done
+    colors >"$OUT/have.txt"; ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+    (timeout 1500 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &); sleep 12
+    colors >"$OUT/logon.txt"; wrong=$(comm -23 "$OUT/want-$t.txt" "$OUT/logon.txt"; diff "$OUT/have.txt" "$OUT/logon.txt" | grep "^[<>]")
+    if [ -z "$wrong" ] && [ "$(wc -l <"$OUT/logon.txt")" -ge 20 ]; then echo "PASS $t after high contrast: the same colours after the next logon"
+    else echo "FAIL $t after high contrast: other colours after the next logon: $(tr '\n' ';' <<<"$wrong")"; fails=$((fails + 1)); fi
 done
 [ $count = $((ROUNDS * $(wc -w <<<"$THEMES"))) ] || { echo "FAIL $count changes"; fails=$((fails + 1)); }
 if [ $fails = 0 ]; then echo "PASS x11 theme-colors"; else echo "FAIL x11 theme-colors: $fails (in $OUT)"; exit 1; fi
