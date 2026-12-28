@@ -2,7 +2,8 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # BITS: jobs that belong to their caller and survive a restart (design, 2026-12-27)
 
-Status: design, reviewed on 2026-12-27. Step 0 is done (Wine branch `claude/bits-step0`, `STOCK_CHANGES.md`). The reviewer has agreed to steps 1 to 3, within
+Status: design, reviewed on 2026-12-27. Steps 0, 2 and 3 are written (Wine branches `claude/bits-step0`, `claude/bits-step2`, `claude/bits-step3`,
+`STOCK_CHANGES.md`); 2 and 3 ship together. Step 1 waits for X0's note, step 4 is open. The reviewer has agreed to steps 1 to 3, within
 "What comes from X0's note". Module: Wine's `dlls/qmgr` (the BITS service), Wine base 98168a1a until batch 1276 is out.
 
 **Sources.** Microsoft's public documentation of BITS, and measurements from outside: one test program of ours that uses only the
@@ -170,7 +171,7 @@ A folder that the Unix user may not write is refused at `AddFile`; this was trie
   tried with a load test: six threads that cancel, complete, resume and add at any moment, some 5900 jobs, with the client in both widths, and with clients that
   are killed. No error, no file left over, except those of the dead clients' jobs, which `net stop` removes.
 * A full disk is found by the free space, because the size alone takes no room on a Unix disk.
-* Until the store is there, a stop of the service cancels all jobs. It ends the transfer at once and does not wait for the file.
+* A stop of the service ends the transfer at once and does not wait for the file. Without a store it cancels all jobs.
 * `%20` in a `file:` address stays as it is, as on Windows (measured).
 * `Complete` finds the folder by its identity, but our server renames by the name that it kept of the open folder. A folder that a Linux program
   moves in that very moment is not covered. Accepted.
@@ -180,7 +181,9 @@ A folder that the Unix user may not write is refused at `AddFile`; this was trie
 * `Cancel` and `Complete` at the same moment: one of them finishes the job, the other one gets BG_E_INVALID_STATE.
 * Our `SetFileTime` takes away the attributes of a file (B429), so qmgr sets both together. That goes when B429 is cured.
 
-## Step 3: jobs that survive
+## Step 3: jobs that survive (written, Wine branch `claude/bits-step3`)
+
+"As it was written" at the end of this step says where the code differs from the design here.
 
 **To take along from step 2 and its review:**
 
@@ -285,6 +288,57 @@ programs react to them and get the file in another way. **A later step:** `BITS_
 
 TRANSIENT_ERROR needs the retry delay, so that property comes with this step and not with the next.
 
+**As it was written.** The store is `store.c`, the rest is in `job.c`, `file.c`, `qmgr.c` and `service.c`.
+
+*The transfer (measured on Windows 11, then written; ours is the same unless it says otherwise):*
+
+* The retry delay is 600 seconds, and at least 5; the no-progress timeout is 14 days. A new delay counts for a wait that has begun. With a timeout of 0
+  the first transient error is final. When the timeout is over, the job goes to ERROR without another attempt.
+* `Suspend` works in every state but the final ones and clears the error; `Resume` keeps an old error until the job has succeeded. A job that was TRANSFERRED is
+  so again after `Suspend` and `Resume`, with a second `JobTransferred`. The bytes that have arrived count on.
+* A GET that brings nothing is tried four times at once, then once after each delay. A HEAD that fails is tried once.
+* `BG_FILE_PROGRESS.Completed` is FALSE until `Complete`. The error count goes on over the life of the job.
+* Different on purpose: without a Last-Modified Windows goes on with a range, ours starts the file again, since nothing tells whether it is the same file. A wrong
+  range is an ERROR on Windows; ours starts again. A file that changes all the time is given up after 4 requests, on Windows after 6.
+
+*The store:*
+
+* The folder is `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`, for every instance; a session's own folder is from X0's note. One function names it.
+* **Who made the folder counts.** `ProgramData` is open to every user. A job that somebody plants in the store would run with the rights of the service, so every
+  folder below `ProgramData` on the way must belong to the service's user, SYSTEM or the Administrators. Otherwise there is no store, with a message in the log. On an
+  installed system setup makes `ProgramData\Microsoft` and gives it to `wexadmins`, which is the Administrators here (by reading, not tried). To check there: a machine
+  root whose setup had no `wexadmins` account leaves that folder to root, whom our server does not tell from a stranger, and then jobs are not kept.
+* The lock is a range lock, which our server makes with a lock of Unix. It holds between two servers that share the folder; a share mode does not. Tried with two prefixes.
+* Folder and files are for the service's user. Our server gives its Unix group the same rights to read as the user, as with every private file. Such a group can read
+  names and addresses; headers and credentials are encrypted. When they cannot be encrypted, the job is stored without them, with a message.
+* A job of another owner, and a file of a later version, stay where they are, with a message; they are not set aside. Only a damaged file becomes `.bad`. Such a job
+  is not visible until its owner's identity is the service's; the waiting in QUEUED needs X0's note.
+* A target's folder that has another identity after the start is taken as it is now: not every file system keeps its numbers. The temporary file must still be the
+  one with the known id, else the file starts from the beginning.
+* The count on the disk never belongs to another version of the source: it goes to 0 before a new size or time is noted.
+* A finished file is noted at most once a second, so that a job of a thousand small files does not write the store a thousand times.
+* A job without activity is given up after 90 days, or `JobInactivityTimeout` of the policy; looked at each hour.
+* The start type goes back to "on demand" one minute after the last job, for programs that make one job after the other.
+* When the service stops, its class object is taken back first, so that a new client starts the service again. For a service that was killed nobody does
+  that: rpcss gave the dead object to every client from then on, and BITS could not be used until rpcss ended. Changed in rpcss (`STOCK_CHANGES.md`).
+
+*What was tried*, beside the module tests (which stop and kill the service in the middle of a transfer):
+
+| Test | Result |
+|---|---|
+| Service killed (SIGKILL) in `Complete` between two renames, 17 times, jobs of 250 to 300 files | each time all targets complete and right, no temporary file, no job |
+| Killed in the middle of `Cancel`, 17 times | nothing left |
+| Killed four times during each of 17 transfers | every file complete and right |
+| Killed while jobs are made, 17 times | 4 times one empty temporary file stays: the crash in the middle of `AddFile` that step 2 accepts |
+| 12000 damaged store files, most with a right checksum, so that they reach the reader | no crash; every case with a known answer right |
+| Stop, then a client at once, 25 times | always served |
+| Stop and three clients in the same moment, 25 times | 11 of 75 get an error of RPC or COM. Not solved: they had the old service, or asked while it was ending |
+| 1000 jobs in the store | the service starts in 0.24 seconds |
+| Cost | 2.5 ms for each `AddFile`; nothing measurable for the transfer and for `Complete` |
+
+**Not tried:** a computer that loses its power (only the order was looked at: the content is flushed before the store tells of it), an installed image, HTTPS with a good
+certificate, a real program that updates itself, and how Windows behaves over a restart of its service, which needs administrator rights.
+
 ## Step 4: the stubs
 
 In the order in which programs need them:
@@ -292,7 +346,7 @@ In the order in which programs need them:
 1. `JobModification`, `FileTransferred`, and a callback that is set after the event (measured: it is called at once).
 2. More than one job at a time, by priority and then by age, and the callbacks apart from the transfers: today one thread does it all, and takes the newest
    job first (OS-176). Priority with checks (above 3: E_NOTIMPL). Foreground jobs run beside each other, up to four of ours at a time, and one background job.
-3. The no-progress timeout, the error count (measured: it also counts retries and is not reset) and `GetTimes`.
+3. Done with step 3: the no-progress timeout, the error count and `GetTimes`. Open: a user agent (measured: Windows sends "Microsoft BITS/7.8", ours none).
 4. The command line, run as the user who set it, with a zero exit code as success and otherwise again after the retry delay (documented). Not for
    the service accounts (documented).
 5. Proxy settings: the service's connection uses those of the owner by default, or the job's.
@@ -326,4 +380,4 @@ users, elevated jobs, HTTPS, authentication and proxies. Where a step depends on
 ## Size and order
 
 Each step is a commit series of its own with its tests, and each can ship alone, except that 2 and 3 ship together. Changes are in
-`dlls/qmgr` only: the service sets its start type itself. Each step gets its entry in `STOCK_CHANGES.md`.
+`dlls/qmgr`, and for step 3 a small one in `programs/rpcss`: the service sets its start type itself. Each step gets its entry in `STOCK_CHANGES.md`.

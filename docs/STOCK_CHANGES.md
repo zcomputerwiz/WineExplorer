@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## qmgr: jobs survive the service; rpcss forgets dead servers (Wine branch `claude/bits-step3`, step 3 of `BITS.md`)
+
+* `dlls/qmgr/store.c` (new): one file for each job in `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`, our own format; who may own that folder; the lock
+  against a second instance; the start type of the service. qmgr imports `crypt32` for headers and credentials.
+* `dlls/qmgr/job.c`, `file.c`: `Suspend`, the retry delay, the no-progress timeout, ranges and changed files, `GetTimes`; every change is stored; `Complete` and `Cancel` are noted
+  before they begin and are finished after a crash. A finished job is freed.
+* `dlls/qmgr/qmgr.c`, `service.c`: the jobs are loaded before the first client; a stop keeps them; the class object is revoked first; 90 days without activity.
+* `programs/rpcss/rpcss_main.c`: a registered class object knows the process that it is from. When that has ended, the object is dropped, and the caller starts the
+  server again. Before, `CoCreateInstance` failed with 0x800706ba for ever after a COM server had been killed. Test in `dlls/ole32/tests/compobj.c`.
+* Tests: `dlls/qmgr/tests/http.c` (a stop and a kill in the middle of a transfer, all properties after a restart). On Windows without administrator rights that part is skipped.
+
 ## qmgr: the temporary file is beside the target (Wine branch `claude/bits-step2`, ships with step 3 of `BITS.md`)
 
 * `dlls/qmgr/local.c` (new): the names that `AddFile` takes, the hidden temporary file in the folder of the target, and the rename in `Complete`. The folder is known
