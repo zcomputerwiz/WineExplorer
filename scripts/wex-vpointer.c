@@ -21,6 +21,8 @@
  *   move X Y     absolute motion to X,Y
  *   down / up    left button press / release
  *   sleep MS     wait
+ *   stdin        reads further commands from standard input until it ends, a line at a time: one pointer for a whole test
+ *                (one that goes away takes the pointer of the session along)
  * and prints each command with a realtime timestamp (seconds.milliseconds) when it has been flushed. Build:
  *   wayland-scanner client-header wlr-virtual-pointer-unstable-v1.xml vp.h
  *   wayland-scanner private-code wlr-virtual-pointer-unstable-v1.xml vp.c
@@ -68,22 +70,15 @@ static void stamp( const char *what, int a, int b )
     fflush( stdout );
 }
 
-int main( int argc, char **argv )
+static struct wl_display *display;
+static struct zwlr_virtual_pointer_v1 *pointer;
+static int width, height;
+
+static void run_commands( int argc, char **argv )
 {
-    struct wl_display *display;
-    struct zwlr_virtual_pointer_v1 *pointer;
-    int width, height, i;
+    int i;
 
-    if (argc < 3) { fprintf( stderr, "usage: wex-vpointer WIDTH HEIGHT COMMAND...\n" ); return 2; }
-    width = atoi( argv[1] );
-    height = atoi( argv[2] );
-    if (!(display = wl_display_connect( NULL ))) { fprintf( stderr, "no Wayland display\n" ); return 1; }
-    wl_registry_add_listener( wl_display_get_registry( display ), &registry_listener, NULL );
-    wl_display_roundtrip( display );
-    if (!manager) { fprintf( stderr, "no zwlr_virtual_pointer_manager_v1\n" ); return 1; }
-    pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer( manager, seat );
-
-    for (i = 3; i < argc; i++)
+    for (i = 0; i < argc; i++)
     {
         if (!strcmp( argv[i], "move" ) && i + 2 < argc)
         {
@@ -103,6 +98,18 @@ int main( int argc, char **argv )
             wl_display_flush( display );
             stamp( argv[i], 0, 0 );
         }
+        else if (!strcmp( argv[i], "stdin" ))
+        {
+            char line[1024], *words[64], *save;
+            int count;
+
+            while (fgets( line, sizeof(line), stdin ))
+            {
+                for (count = 0; count < 64 && (words[count] = strtok_r( count ? NULL : line, " \n", &save )); count++) ;
+                run_commands( count, words );
+                wl_display_roundtrip( display );
+            }
+        }
         else if (!strcmp( argv[i], "sleep" ) && i + 1 < argc)
         {
             usleep( atoi( argv[i + 1] ) * 1000 );
@@ -110,6 +117,20 @@ int main( int argc, char **argv )
             i += 1;
         }
     }
+}
+
+int main( int argc, char **argv )
+{
+    if (argc < 3) { fprintf( stderr, "usage: wex-vpointer WIDTH HEIGHT COMMAND...\n" ); return 2; }
+    width = atoi( argv[1] );
+    height = atoi( argv[2] );
+    if (!(display = wl_display_connect( NULL ))) { fprintf( stderr, "no Wayland display\n" ); return 1; }
+    wl_registry_add_listener( wl_display_get_registry( display ), &registry_listener, NULL );
+    wl_display_roundtrip( display );
+    if (!manager) { fprintf( stderr, "no zwlr_virtual_pointer_manager_v1\n" ); return 1; }
+    pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer( manager, seat );
+
+    run_commands( argc - 3, argv + 3 );
     wl_display_roundtrip( display );
     zwlr_virtual_pointer_v1_destroy( pointer );
     wl_display_disconnect( display );

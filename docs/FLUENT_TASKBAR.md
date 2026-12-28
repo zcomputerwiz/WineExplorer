@@ -231,7 +231,7 @@ Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-
 - **Sizes.** The style names one size, the bar's height (`Height` of `TaskBar.BackgroundBottom`); uxtheme has no names for most of the others. A style that names a height from 32 to 96 gets the sizes of the modern bar, a second
   table in `theme_engine.c` that follows this height; any other style keeps Luna's, and no style Classic's.
 - **Start while its menu is open** is a fourth state of `Start::Button`, because Windows shows it like the active program and not as held down.
-- **The Start menu** is drawn as with Classic until step 3, because the style has no `StartPanel`. Which menu is the default follows `StartPanel` only for a style with the modern bar: Aero has no `StartPanel` either and keeps the menu it had.
+- **The Start menu** was drawn as with Classic until step 3 (`claude/fluent-start`), because the style had no `StartPanel`. Which menu is the default follows `StartPanel` only for a style with the modern bar: Aero has no `StartPanel` either and keeps the menu it had.
 - **Attention.** The button changes between the two colours in steps, every 0.8 seconds, six times, then it keeps the colour. A program that flashes again meanwhile does not start it anew. The other styles still change with every flash
   of the program.
 - **Held down.** The picture keeps its size (step 5). What a button that wants attention looks like held down is not measured in light; it looks as under the mouse.

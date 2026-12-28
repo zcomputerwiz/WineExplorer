@@ -7,6 +7,7 @@
 # normal, under the mouse with its tool tip, menu open, from the screen's corner; a toolbar's button; an icon and the clock in the notification
 # area, the clock held down; "Cancel" in "Turn off computer". "Beta" is a program that does not know the scale. At the end maximized programs,
 # one of them busy, while the theme and with it the bar's height changes to Classic and back.
+# WAYLAND=1: the same in the Wayland session (COMP, WEXCOMP_SRC: see lib-session.sh).
 # W: the Wine build under test. BITS=32: the programs are 32-bit. DPIS (default "96 120 144"), about a minute and a half each. OUT,
 # WINEPREFIX (made new, removed at the end). The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -16,9 +17,10 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
+. "$SELF_DIR/lib-session.sh"
 own_x11_dir "$@"
 CC=x86_64-w64-mingw32-gcc; [ "$BITS" = 32 ] && CC=i686-w64-mingw32-gcc
-need_tools Xvfb import xdotool python3 rsvg-convert $CC
+need_tools python3 rsvg-convert $CC
 python3 -c 'import PIL' || { echo "refusing to run: python3-pil is missing"; exit 2; }
 DPIS=${DPIS:-96 120 144}
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.log
@@ -26,15 +28,12 @@ $CC -O2 -municode -o "$OUT/bar.exe" "$SELF_DIR/../fluent-bar-probe.c" -lshell32 
 $CC -O2 -municode -o "$OUT/names.exe" "$SELF_DIR/../start-menu-probe.c" -loleacc -lole32 -loleaut32 -luuid -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
+session_tools
 cd "$W" || exit 2
 w=1600 h=1000
-Xvfb -noreset -displayfd 3 -screen 0 ${w}x${h}x24 3>"$OUT/display" >"$OUT/xvfb.log" 2>&1 &
-XPID=$!
-finish() { ./server/wineserver -k; kill $XPID; rm -rf "${WINEPREFIX:?}"; }
+session_start 1600 1000
+finish() { ./server/wineserver -k; session_stop; rm -rf "${WINEPREFIX:?}"; }
 trap finish EXIT
-till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
-till 40 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
-export DISPLAY=:$(cat "$OUT/display")
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $dpi: $1"; else echo "FAIL $dpi: $1: '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 set -o pipefail
@@ -185,7 +184,7 @@ button()    # NUMBER from 0: the place of a program's button; $band is known
     l=$((l + $1 % each * wide)); t=$((t + $1 / each * $(px 44))); echo $l $t $((l + wide)) $((t + $(px 48)))
 }
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
-reg 'HKCU\Software\Wine\Drivers' Graphics REG_SZ x11
+reg 'HKCU\Software\Wine\Drivers' Graphics REG_SZ $(session_driver)
 reg 'HKCU\Software\Wine\Explorer\Desktops\Default' EnableShell REG_DWORD 1
 reg 'HKCU\Control Panel\International' sTimeFormat REG_SZ "'12:34 PM'"
 reg 'HKCU\Control Panel\International' sShortTime REG_SZ "'12:34 PM'"
@@ -212,7 +211,7 @@ for dpi in $DPIS; do
     reg 'HKCU\Software\WineExplorer\Taskbar' Rows REG_DWORD 1
     reg "$explorer\\Advanced" TaskbarSizeMove REG_DWORD 0
     timeout 30 ./server/wineserver -w || ./server/wineserver -k
-    (timeout 900 ./wine explorer.exe /desktop=Default,${w}x$h /shell >>"$OUT/shell.log" 2>&1 &)
+    session_shell $w $h
     bar window Shell_TrayWnd >/dev/null || { echo "FAIL $dpi: no taskbar"; exit 1; }; sleep 5
     theme Fluent; sleep 4
     for p in Alpha Beta icon; do
@@ -275,6 +274,16 @@ for dpi in $DPIS; do
     rest; reg "$explorer\\Advanced" TaskbarGlomming REG_DWORD 0; bar settings; sleep 2
     # a second row: the taskbar unlocked and its upper edge dragged
     reg "$explorer\\Advanced" TaskbarSizeMove REG_DWORD 1; bar settings; sleep 2
+    # the programs' left end, dragged to the right and back
+    drag()      # FROM TO: prints where the programs begin then
+    {
+        local i; xdotool mousemove $1 $((h - $(px 24))) mousedown 1; sleep 0.5
+        for i in 1 2 3 4; do xdotool mousemove $(($1 + ($2 - $1) * i / 4)) $((h - $(px 24))); sleep 0.2; done; xdotool mouseup 1; sleep 1; rest
+        bar places >"$OUT/places.txt"; place MSTaskListWClass | cut -d' ' -f1
+    }
+    bar places >"$OUT/places.txt"; one=$(place MSTaskListWClass | cut -d' ' -f1); from=$((one - $(px 5)))
+    check "the programs' left end dragged by 60" "$(drag $from $((from + $(px 60))))" $((one + $(px 60))); shot dragged
+    check "and back" "$(drag $((from + $(px 60))) $from)" "$one"
     y=$((h - $(px 48) + 1)); xdotool mousemove $((w / 2)) $y mousedown 1; sleep 0.5
     for i in 1 2 3 4; do xdotool mousemove $((w / 2)) $((y - i * $(px 11))); sleep 0.3; done; xdotool mouseup 1; sleep 1
     rest; sleep 1

@@ -5,6 +5,7 @@
 # colours, and its states, compared with the tables of docs/FLUENT_START_MENU.md (sections 1 and 3). The mouse on one entry and the
 # keyboard's frame on another, both on one, an entry held down, the lower part, the submenu across the gap, a click into the gap,
 # all thirteen places, a screen that is too narrow.
+# WAYLAND=1: the same in the Wayland session (COMP, WEXCOMP_SRC: see lib-session.sh).
 # W: the Wine build under test. BITS=32: the probe is a 32-bit program. DPIS (default "96 120 144"), about a minute each. OUT,
 # WINEPREFIX (made new, removed at the end). The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -14,23 +15,21 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
+. "$SELF_DIR/lib-session.sh"
 own_x11_dir "$@"
 CC=x86_64-w64-mingw32-gcc; [ "$BITS" = 32 ] && CC=i686-w64-mingw32-gcc
-need_tools Xvfb import xdotool python3 rsvg-convert $CC
+need_tools python3 rsvg-convert $CC
 python3 -c 'import PIL' || { echo "refusing to run: python3-pil is missing"; exit 2; }
 DPIS=${DPIS:-96 120 144}
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.log
 $CC -O2 -Wall -municode -o "$OUT/names.exe" "$SELF_DIR/../start-menu-probe.c" -loleacc -lole32 -loleaut32 -luuid -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
+session_tools
 cd "$W" || exit 2
-Xvfb -noreset -displayfd 3 -screen 0 1600x1100x24 3>"$OUT/display" >"$OUT/xvfb.log" 2>&1 &
-XPID=$!
-finish() { ./server/wineserver -k; kill $XPID; rm -rf "${WINEPREFIX:?}"; }
+session_start 1600 1100
+finish() { ./server/wineserver -k; session_stop; rm -rf "${WINEPREFIX:?}"; }
 trap finish EXIT
-till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
-till 40 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
-export DISPLAY=:$(cat "$OUT/display")
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $dpi: $1"; else echo "FAIL $dpi: $1: '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 set -o pipefail
@@ -114,17 +113,28 @@ if what == "colours":   # nothing under the mouse
         number(f"{name}'s text", next(i for i in full if i > l + px(expected[1]) - px(4)) - l, px(expected[1]), px(2))
         dark = min(max(im.getpixel((i, j))) for i in range(l + px(expected[1]), r) for j in range(t, b))
         number(f"{name}'s darkest", dark, TEXT, 0x18)
-elif what == "entry":   # NAME PLATE FRAME: none | row | row-down | button | button-down, 0 | 1; the plate is seen beside the text, near the right edge
+elif what == "entry":   # NAME PLATE FRAME: none | row | row-down | button | button-down, 0 | 1; the plate is seen left of the picture
     l, t, r, b = entry(args[0])[:4]
     ground = FOOT if t > y + h - px(64) else MENU
     fill = {"none": ground, "row": "fbfbfb", "row-down": "f9f9f9", "button": "fafafa", "button-down": "f9f9f9"}[args[1]]
     frame, wide, mid = args[2] == "1", {96: 2, 120: 2, 144: 3}[dpi], (t + b) // 2
-    seen, at = "1a1a1a" if frame else fill, r - px(6)
+    seen, at = "1a1a1a" if frame else fill, l + px(5)     # an info tip lies right of the mouse
     want("inside", (at, t + px(6)), fill, 1); want("above it", (at, t - 1), ground, 1)
     for i in range(wide):
         for name, p in (("upper", (at, t + i)), ("lower", (at, b - 1 - i)), ("left", (l + i, mid)), ("right", (r - 1 - i, mid))): want(f"{name} edge {i}", p, seen, 1)
     want("within the edge", (at, t + wide), fill, 1)
     if args[1] != "none" or frame: want("the corner", (l, t), ground, 3)
+elif what == "user":    # the picture is all red: a circle of 32 in line with the pictures of the programs, smooth at its edge
+    size, cx, cy = px(32), x + px(8) + px(12) + px(24) // 2, y + h - px(64) // 2
+    reds = [(i, j) for i in range(cx - size, cx + size) for j in range(cy - size, cy + size) if im.getpixel((i, j))[0] - im.getpixel((i, j))[1] > 8]
+    if not reds: wrong.append("no picture")
+    else:
+        for name, k, c in (("width", 0, cx), ("height", 1, cy)):
+            low, high = min(p[k] for p in reds), max(p[k] for p in reds)
+            number(f"picture's {name}", high - low + 1, size, 1); number(f"its middle ({name})", (low + high + 1) // 2, c, 1)
+        number("its surface in hundredths", 100 * sum(im.getpixel(p)[1] < 120 for p in reds) // size ** 2, 78, 3)
+        want("its middle", (cx, cy), "ff0000"); want("its corner", (cx - size // 2 + 1, cy - size // 2 + 1), FOOT)
+        if len({im.getpixel(p) for p in reds}) < 5: wrong.append("its edge is not smooth")
 print("; ".join(wrong) or "as designed")
 PYEND
 shot() { rm -f "${OUT:?}/$dpi-$1.png"; import -window root "$OUT/$dpi-$1.png"; }
@@ -143,20 +153,22 @@ opened()
 right_column() { awk -v m="$(px 8)" 'NR == 1 { end = $1 + $3 } / My Documents$/ { print end - $1 + m }' "$OUT/rects.txt"; }
 closed() { local i; for i in 1 2 3 4; do visible || return; xdotool key Escape; sleep 0.7; done; }
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
-reg 'HKCU\Software\Wine\Drivers' Graphics REG_SZ x11
+reg 'HKCU\Software\Wine\Drivers' Graphics REG_SZ $(session_driver)
 reg 'HKCU\Software\Wine\Explorer\Desktops\Default' EnableShell REG_DWORD 1
 advanced='HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 dir=$(ls -d "$WINEPREFIX"/drive_c/windows/[Rr]esources/[Tt]hemes | head -1)
 themes=$SELF_DIR/../../src/resources/themes; mkdir -p "$dir/Fluent"
 python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$dir/Fluent/Fluent.msstyles" >"$OUT/build.log" 2>&1 || { echo "FAIL the style does not build"; exit 1; }
 (cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"
+pictures=$(ls -d "$WINEPREFIX"/drive_c/ProgramData)/Microsoft/User\ Account\ Pictures; mkdir -p "$pictures"
+python3 -c 'import sys; from PIL import Image; Image.new("RGB", (96, 96), (255, 0, 0)).save(sys.argv[1])' "$pictures/$(id -un).bmp"
 places="NetConn Printers SetProgramAccessAndDefaults RecentDocs MyComputer MyDocs MyMusic MyPics NetPlaces ControlPanel Help Search Run"
 shell()     # WIDTH HEIGHT
 {
     w=$1 h=$2
     timeout 20 ./server/wineserver -k; timeout 20 ./server/wineserver -w
     reg 'HKCU\Control Panel\Desktop' LogPixels REG_DWORD "$dpi"; timeout 30 ./server/wineserver -w
-    (timeout 900 ./wine explorer.exe /desktop=Default,${w}x$h /shell >>"$OUT/shell.log" 2>&1 &); sleep 10
+    session_shell $w $h; sleep 10
     timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\Fluent.theme' >/dev/null 2>&1; sleep 4
 }
 for dpi in $DPIS; do
@@ -167,6 +179,7 @@ for dpi in $DPIS; do
     n=$(awk 'NR > 1 && $1 > '$(px 300) "$OUT/rects.txt" | grep -v -e ' -$' -e 'Turn Off' -e 'Log Off' | wc -l)
     check "the places of the entries" "$(look places "$n")" "as designed"
     check "the colours at rest" "$(look colours "$OUT/$dpi-rest.png" "$beside")" "as designed"
+    check "the user's picture" "$(look user "$OUT/$dpi-rest.png")" "as designed"
     for e in Calculator "My Computer" "All Programs" "Log Off"; do check "$e at rest" "$(entry rest "$e" none 0)" "as designed"; done
     # the mouse: a plate, and no focus with it
     at Calculator; shot mouse; check "a program under the mouse" "$(entry mouse Calculator row 0)" "as designed"
@@ -197,7 +210,7 @@ for dpi in $DPIS; do
     read -r _ _ _ tall <"$OUT/rects.txt"; check "the menu's height with them" "$tall" $((13 * $(px 36) + 2 * $(px 9) + 2 * $(px 8) + $(px 64)))
     closed; column=$(right_column)
     # a screen without room for both columns: the left one gives way, the longest name stays whole; the columns scroll
-    case $dpi in 96) shell 512 384;; 120) shell 640 480;; *) shell 800 600;; esac
+    case $dpi in 120) shell 640 480;; 144) shell 800 600;; *) continue;; esac     # no mode is narrow enough at 96
     opened; rects; shot narrow; read -r x y wide tall <"$OUT/rects.txt"
     check "a narrow screen: the menu's width" "$x+$wide" "$(px 12)+$((w - 2 * $(px 12)))"
     check "its height" "$y+$tall" "$(px 50)+$((h - $(px 48) - $(px 12) - $(px 50)))"

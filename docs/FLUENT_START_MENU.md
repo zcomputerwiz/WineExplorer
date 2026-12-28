@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # The Start menu with Fluent: numbers and design
 
-This continues [FLUENT_TASKBAR.md](FLUENT_TASKBAR.md) (OS-41). Its step 3 was one line, "the Start menu in light Fluent". Here is what that line needs. No code yet.
+This continues [FLUENT_TASKBAR.md](FLUENT_TASKBAR.md) (OS-41). Its step 3 was one line, "the Start menu in light Fluent". Here is what that line needs. Steps 1 and 2
+are done; "Step 2 as it was built" in section 4 says where the light look differs from the design.
 
 In short:
 
@@ -261,8 +262,8 @@ The sizes are estimates of changed lines, without tests.
 
 | Step | What the user sees | How much | Names, keyboard, high contrast | Needs |
 |---|---|---|---|---|
-| 1. Reachable, never too tall | On a small screen or at a large scale the whole menu can be used. Pinned programs do not vanish. The menu key, Home, End and first letters work. All styles; nothing else looks different | Shell 650, in three commits | All of "what is told" for the menu; focus and mouse apart; the line and the frame in high contrast | 1276 and `claude/shell-dpi` (BINT-143) |
-| 2. The light look | With Fluent the menu is light, with round corners, 12 pixels above the bar, with user and "Turn Off Computer" at the bottom | Style 150, `themeui` 40, shell 250 | The frame of the focus in Fluent; high contrast compared with step 1, pixel by pixel | Step 1; the taskbar's steps 1 and 2 |
+| 1. Reachable, never too tall (done) | On a small screen or at a large scale the whole menu can be used. Pinned programs do not vanish. The menu key, Home, End and first letters work. All styles; nothing else looks different | Shell 650, in three commits | All of "what is told" for the menu; focus and mouse apart; the line and the frame in high contrast | 1276 and `claude/shell-dpi` (BINT-143) |
+| 2. The light look (done) | With Fluent the menu is light, with round corners, 12 pixels above the bar, with user and "Turn Off Computer" at the bottom | Style 150, `themeui` 40, shell 250 | The frame of the focus in Fluent; high contrast compared with step 1, pixel by pixel | Step 1; the taskbar's steps 1 and 2 |
 | 3. All programs in the menu | "All Programs" opens the list in the left column: letters, folders that open in place, a click on a letter shows all letters. Programs can be pinned from there with the right button | Shell 450 | Letters as groups with their name, folders with "open" and "closed"; every row by keyboard; the list in high contrast | Step 2 |
 | 4. Dark | The menu follows the dark setting, also while it is open | Style 60, shell 60 | High contrast goes before dark; contrast of all pairs of colours counted in the test | Step 2, the taskbar's step 4 |
 | 5. Motion and depth | It comes up from the taskbar and goes down again, fast (about 150 and 100 ms). A shadow; with composition a see-through surface, once that is measured | Shell 150 | Switched off with "animations", and in high contrast | Step 2 |
@@ -273,6 +274,30 @@ The sizes are estimates of changed lines, without tests.
 - No change to stock Wine is expected. If `oleacc` or `uiautomationcore` lacks something, it goes to `STOCK_CHANGES.md`.
 - `copilot/linux-start-menu` sorts "Linux Applications" into groups inside the cascade; the list shows them as folders and takes its data, not its menus.
 
+### Step 2 as it was built
+
+Branch `claude/fluent-start`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-start.sh`, with the light column of section 1 and the table of section 3 as data.
+
+- **Sizes.** `theme_start_sizes()` gives one table for all styles until now and one for a style that has the modern bar and draws `StartPanel` itself. With a skin the first one counts, also in Fluent. A style with the modern bar and no
+  `StartPanel` gets the first table and the system's colours.
+- **The keyboard's frame is a picture of the style,** the fifth state of `StartPanel.MoreProgramsTab`, not drawn by the shell: its corners are smooth that way. The first states of the same part are the plate of a row. So the table has no
+  `focus_width`.
+- **Mouse and keyboard.** With the modern menu the mouse no longer takes the focus along, as on Windows 11: Enter runs the entry with the frame, not the one under the mouse. The frame and the underlined letters appear with the first key
+  and go with the next click. The entry whose submenu is open keeps its plate.
+- **"All Programs"** has a line above it and no picture; its text stands where the pictures of the others begin.
+- **The line between the two columns** is ours; Windows has one column.
+- **The line around the menu** has one colour, C0C0C0: 757575 at 40 % on the menu's own ground. What lies behind the menu does not shine through it.
+- **Corners** are cut by the window's region, without smoothing, with and without composition. Smooth ones come with the see-through surface (step 5).
+- **The user's picture** is a circle, as on Windows 11. Without a picture there is the icon for users.
+- **Width.** The longest name, "Set Program Access and Defaults", needs 276 for its column with the test's font, so the menu is 596 wide there. It counts only while that entry is shown.
+- **The scroll bar** is there as long as a column scrolls, with its own ground (step 1's way), not only while the mouse is over it.
+- **The preview** in "Taskbar and Start Menu Properties" still shows the menu of Windows XP.
+
+At 100, 125 and 150 % each check passes. The other styles and high contrast: see the end of this section's "Tests" for how they are compared.
+
+### Tests
+
+- **Step 1:**
 ### Tests
 
 - **Step 1:** a program that reads the menu, 64 and 32 bit: every entry with name, kind, place and state, compared with the settings, through MSAA. Through UI Automation only what Wine's bridge gives (section 3): name, kind, place, enabled,
@@ -301,7 +326,7 @@ The sizes are estimates of changed lines, without tests.
 
 ## 6. Open
 
-1. The width of 576 is ours. It is checked in step 2 with the longest names and with larger text.
+1. The width of 576 is ours. Checked in step 2 with all thirteen places and on narrow screens; not yet with larger text or with a translation.
 2. Windows XP: answered on 2026-12-28, see "Height and scrolling" and "Letters" in section 3.
 3. Windows 10: the numbers of section 7, before step 3.
 4. The see-through surface and the shadow on a machine with 3D graphics, before step 5.

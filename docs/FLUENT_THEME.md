@@ -3,7 +3,7 @@
 
 This document describes the design, implementation, open art provenance, cursor generation, system packaging, and verification evidence for the **Fluent (Windows 11 style)** theme in WineExplorer (`src/dlls/themeui`, `src/dlls/wexres`, `src/dlls/wexshell`, `src/dlls/desk.cpl`).
 
-The taskbar and the Start menu: [`FLUENT_TASKBAR.md`](FLUENT_TASKBAR.md) and [`FLUENT_START_MENU.md`](FLUENT_START_MENU.md) (step 2 of the taskbar, the light look, is built; the dark one and the Start menu's are not).
+The taskbar and the Start menu: [`FLUENT_TASKBAR.md`](FLUENT_TASKBAR.md) and [`FLUENT_START_MENU.md`](FLUENT_START_MENU.md) (the light look of both is built, the dark one is not).
 
 ---
 

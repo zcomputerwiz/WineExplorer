@@ -36,6 +36,9 @@ entry with the focus. A letter starts the only entry that it fits; if it fits se
 then through the right one. An entry with an underlined letter answers to that one only, the others to their first letter. With a search box in the
 taskbar, letters go there.
 
+With Fluent the menu has its own look and place (`FLUENT_START_MENU.md`). The mouse does not take the focus along there: Enter runs the entry with the
+frame. The frame and the underlined letters appear when the keyboard is used.
+
 ## Options shown but not available
 
 Shown greyed like the options Windows has but that need things Wine does not have: *Display as a menu* for My
