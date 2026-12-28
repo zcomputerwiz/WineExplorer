@@ -13907,3 +13907,8 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+2026-12-28 (UWP, Wine branch `claude/lists-that-advance`, BXAML-178):
+- `dlls/windows.globalization/main.c`: the list of strings (languages, calendars, clocks and others) is the shared one of `wine/winrt_vector.h`; the file's own, whose iterator's `GetMany` never went on, is gone (about 330 lines).
+- `dlls/windows.globalization/tests/globalization.c`: an iterator of the languages, read with `GetMany` to its end.
+- `include/wine/winrt_vector.h` (ours): `winrt_vector_view_hstring_create`; `GetMany` clears the places of the array that it does not fill, as Windows does.
