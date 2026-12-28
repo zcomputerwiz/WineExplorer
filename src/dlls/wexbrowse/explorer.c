@@ -197,7 +197,8 @@ static BOOL can_have_focus(explorer_info *info, HWND hwnd)
 {
     if (!hwnd || !IsChild(info->main_window, hwnd) || !IsWindowVisible(hwnd)) return FALSE;
     if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) return FALSE;
-    return !search_ui_results_visible(info->search) || (hwnd != info->view_window && !IsChild(info->view_window, hwnd));
+    /* the results lie over the files, and the folder tree has no room beside them */
+    return !search_ui_results_visible(info->search) || !IsChild(GetParent(info->view_window), hwnd);
 }
 
 /* The window itself has no use for the keyboard: the control that had it last gets it back, or else the files */
@@ -230,6 +231,16 @@ static HWND folder_tree(explorer_info *info)
 
     if (info->view_window) EnumChildWindows(GetParent(info->view_window), find_tree, (LPARAM)&tree);
     return tree;
+}
+
+/* The folder tree gets the keyboard when it is shown, as on XP; in a window that is not active, once it is */
+void browser_focus_tree(explorer_info *info)
+{
+    HWND tree = folder_tree(info);
+
+    if (!can_have_focus(info, tree)) return;
+    info->last_focus = tree;
+    if (GetActiveWindow() == info->main_window) SetFocus(tree);
 }
 
 /* Back to the folder before; the one that is left is selected there when it is in it, as on XP */

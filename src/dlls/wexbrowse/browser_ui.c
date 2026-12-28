@@ -1142,6 +1142,7 @@ static void toggle_folders(explorer_info *info)
         if (IsChild(GetParent(info->view_window), focus) && !IsChild(info->view_window, focus)) browser_focus_files(info);
         info->last_focus = NULL;
     }
+    if (info->show_folders) browser_focus_tree(info);
     browser_update_ui(info);
 }
 

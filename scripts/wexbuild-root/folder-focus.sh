@@ -29,7 +29,7 @@ if [ "$WAYLAND" = 1 ]; then
     key() {
         local k codes=""
         for k in ${1//+/ }; do case $k in alt) codes="$codes 56";; ctrl) codes="$codes 29";; Tab) codes="$codes 15";; Escape) codes="$codes 1";; Return) codes="$codes 28";;
-            BackSpace) codes="$codes 14";; Down) codes="$codes 108";; Delete) codes="$codes 111";; Home) codes="$codes 102";; F2) codes="$codes 60";; F3) codes="$codes 61";;
+            BackSpace) codes="$codes 14";; Down) codes="$codes 108";; Delete) codes="$codes 111";; Home) codes="$codes 102";; End) codes="$codes 107";; F2) codes="$codes 60";; F3) codes="$codes 61";;
             a) codes="$codes 30";; o) codes="$codes 24";; n) codes="$codes 49";; l) codes="$codes 38";; y) codes="$codes 21";; d) codes="$codes 32";; e) codes="$codes 18";; p) codes="$codes 25";; esac; done
         WAYLAND_DISPLAY=wayland-0 "$TOOLS/vkey-client" $(for k in $codes; do echo d$k s60; done) $(for k in $(echo $codes | tr ' ' '\n' | tac); do echo u$k s40; done) >/dev/null 2>&1; sleep 0.7
     }
@@ -88,6 +88,7 @@ key alt+Tab
 has "switched back from Notepad: the address" "CabinetWClass Edit"
 ./wine taskkill /f /im notepad.exe >/dev/null 2>&1; sleep 1
 probe press 104; sleep 2          # Folders
+has "Folders: the folder tree" "CabinetWClass SysTreeView32"
 click $(probe place SysTreeView32)
 has "a click into the folder tree" "CabinetWClass SysTreeView32"
 (timeout 300 ./wine notepad.exe >/dev/null 2>&1 7>&- &); sleep 4
@@ -150,10 +151,20 @@ key Down; sleep 3; is "the tree has followed Back: Down goes to the next folder 
 notepad; no_notepad; has "Notepad has ended: the tree" "CabinetWClass SysTreeView32"
 fresh '/e,"C:\files\one, two"'; is "a comma in the name" title "one, two"
 fresh '/e,C:\files\box'; is "without quotes" title box; has "without quotes: the tree" "CabinetWClass SysTreeView32"
+# a folder that was made after the tree was read is not in it: the one above is marked, and a click on that goes there
+probe press 102; sleep 3; is "Up, the tree has read this folder" title files
+mkdir -p "$WINEPREFIX/drive_c/files/0new"; sleep 3; click $(probe place SysListView32); key End; key Return; sleep 3      # a new folder is the last one
+is "into a folder that is not in the tree" title 0new
+click $(probe marked); sleep 3; is "a click on the marked folder above it" title files; has "after the click: the tree" "CabinetWClass SysTreeView32"
+rmdir "$WINEPREFIX/drive_c/files/0new"
+# search results in a window with the tree, which has no room then
+fresh '/e,C:\files'; key F3; sleep 1; click $(probe place Edit SearchCompanionContent); for k in d e e p; do key $k; done; key Return; sleep 5; probe press 103; sleep 2
+has "results in a window with the tree" "$RESULTS"; notepad; no_notepad; has "Notepad has ended: the results, not the tree" "$RESULTS"
 # without the task pane (Folder Options, Windows classic folders) the files do not change their place when the tree comes
 ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' /v WebView /t REG_DWORD /d 0 /f >/dev/null 2>&1
 fresh 'C:\files\box'; [ "$(probe place SysTreeView32)" ] && bad "a classic folder window has a tree at once"
 probe press 104; sleep 3; [ "$(probe place SysTreeView32)" ] && ok "Folders in a classic folder window: the tree" || bad "Folders in a classic folder window: no tree"
+has "and it has the keyboard" "CabinetWClass SysTreeView32"
 click $(probe place SysTreeView32); has "a click into it" "CabinetWClass SysTreeView32"
 [ $RC = 0 ] && echo "PASS folder-focus" || echo "FAIL folder-focus"
 exit $RC

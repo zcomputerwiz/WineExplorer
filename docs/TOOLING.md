@@ -129,6 +129,8 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/explorer-long-path.sh` (`W=BUILD`, two minutes; X11): `explorer.exe` with paths of up to 30000 characters, alone, in quotes and after `/e,`, `/root,` and `/select,`. Last line `PASS explorer-long-path`.
 * `scripts/wexbuild-root/folder-focus.sh` (`W=BUILD`, `WAYLAND=1` for the Wayland session, five minutes): which part of a folder window has the keyboard after questions, other
   programs, minimizing, going to another folder and with search results (BINT-178); what Back selects, and windows with the folder tree (BINT-192). Last line `PASS folder-focus`.
+* `scripts/wexbuild-root/folder-tree-many.sh` (`W=BUILD`, `WAYLAND=1`, two minutes): a folder window with the tree where 2000 and 20000 folders (`NS`) lie beside the current one
+  (BINT-192): opening, Up and Back within `LIMIT` seconds per 2000 folders (5). Last line `PASS folder-tree-many`.
 * `scripts/wexbuild-root/undo-files.sh` (`W=BUILD`, about four minutes): Undo of a copy and of a move, 64 and 32 bit: folders over folders, files added since, Cancel in the
   middle, two drives, 3000 files (BINT-184). `scripts/undo-files-probe.c` says how a case is written. Last line `PASS undo-files`.
 * `scripts/wexbuild-root/x11-start-looks.sh` (`W=BUILD`, `BITS=32` for a 32-bit probe, about two minutes): what a user sees first in the X11 session: every program of the Start menu has a picture, Media Player and WordPad start by their names and by a click, the shortcuts of All Programs lead somewhere, and the names on the desktop can be read in high contrast and on a light desktop colour (BINT-141, BINT-142, `start-looks-probe.c`). Pictures in `OUT`.

@@ -13941,8 +13941,17 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `dlls/shell32/ebrowser.c`: the tree was only asked to scroll to the current folder, which did nothing while the folders above it were closed, and nothing was ever selected. Now
   `navpane_show_current()` opens them one after another and selects the current folder, after each navigation and when the tree is shown. The selection that it makes does not navigate.
   A hidden tree is left alone until it is shown.
+- `dlls/shell32/ebrowser.c` (`NSTCEvents_fnOnItemClick`): a folder that is not in the tree has the one above it marked. A click on the marked folder goes there; it did nothing, because
+  the selection does not change.
+- `dlls/explorerframe/nstc.c` (`search_for_shellitem`, `treeitem_from_shellitem`): an item was looked for in the whole tree, by its full name on disk, and the search called itself for
+  each neighbour. With 2000 folders beside the current one a window opened after 40 seconds and Back took 17; with 5000 Up did not end within a minute and the window was gone. Now only the levels on the way to the item
+  are searched, by their ID lists.
+- `dlls/explorerframe/nstc.c` (`fill_sublevel`): the names come from the folder that is being read. The tree asked each item for its name, and each opened its folder from the desktop
+  on. With both, 2000 folders take 1.4 to 1.7 seconds to open, 5000 take 2.7 and 20000 take ten; Back takes 0.3 to 1.3 seconds.
+- `dlls/explorerframe/nstc.c` (`resize_namespacetree`): a marked folder that was in sight is still in sight after a change of size. A folder window is laid out more than once while
+  it opens, and the folder ended up below the edge.
 - `SetOptions` lays out the panes when `EBO_SHOWFRAMES` changes. Before, the tree came or went with the next change of size only.
-- Wine's `shell32:ebrowser` tests give the same result as before, 64 and 32 bit.
-- Test: `scripts/wexbuild-root/folder-focus.sh`.
+- Wine's `shell32:ebrowser` and `explorerframe:nstc` tests give the same result as before, 64 and 32 bit.
+- Tests: `scripts/wexbuild-root/folder-focus.sh`, `scripts/wexbuild-root/folder-tree-many.sh`.
 
 
