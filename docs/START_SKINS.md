@@ -51,7 +51,8 @@ The skin description text uses an `INI`-like declarative syntax:
 ### 3.1 Data Types
 - **Numbers:** Decimal integers (`1`, `20`, `-10`).
 - **Numbers in pixels at a larger DPI:** Open-Shell leaves them as they are. Here paddings, positions, sizes, pictures and their slices follow the DPI, because most skins have
-  pictures for 96 DPI only. What comes from a section for the DPI in use (`[HIGH_DPI]`, `[144_DPI]`) stays as the skin gives it.
+  pictures for 96 DPI only. A section that would be there at 96 too is meant for 96. `[HIGH_DPI]` is meant for 144 and
+  grows from there on; a section that names the DPI in use, or excludes 96, stays as the skin gives it.
   A percentage behind several numbers is meant for all of them.
 - **Scaled Numbers:** `value, 100%` or `value, 150%`. Scaled linearly based on the current screen DPI relative to 96 DPI:
   $$	ext{scaled} = rac{	ext{val} 	imes (9600 + (DPI - 96) 	imes 	ext{scale})}{9600}$$

@@ -207,7 +207,10 @@ static void test_dpi(void)
                     skin->main2_padding.bottom == AT(8), "a percentage is meant for all four numbers");
         TEST_ASSERT(skin->shutdown_padding.left == AT(8) && skin->shutdown_padding.top == 8 && skin->shutdown_padding.right == 8 &&
                     skin->shutdown_padding.bottom == 8, "a second percentage is meant for the numbers from the second on");
-        TEST_ASSERT(skin->user_image_size == (dpi >= 144 ? 64 : AT(48)), "a size from a section for the DPI stays");
+        TEST_ASSERT(skin->user_image_size == (dpi >= 144 ? MulDiv(64, dpi, 144) : AT(48)), "a size from [HIGH_DPI] is meant for 144");
+        TEST_ASSERT(skin->user_frame_pos.x == (dpi > 96 ? 10 : 5), "[NOT 96_DPI] is meant for the DPI in use");
+        TEST_ASSERT(skin->user_image_offset.x == (dpi == 96 || dpi == 144 ? AT(7) : AT(3)), "[96_DPI OR 144_DPI] is meant for 96");
+        TEST_ASSERT(dpi == 96 || skin->user_name_pos.right == AT(16384), "numbers out of all bounds are cut before they grow");
         TEST_ASSERT(char_height(skin->main_item.font) == -AT(12), "9 points, characters");
         TEST_ASSERT(char_height(skin->user_font) == AT(24), "18 points, whole line");
         bmp = &skin->main_item.bmp_selection;

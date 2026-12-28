@@ -132,9 +132,18 @@ Main_selection=1
 Main_selection_slices_X=2,4,2
 Main_selection_slices_Y=2,4,2
 User_image_size=48
+User_frame_position=5,5
+User_image_offset=3,3
+User_name_position=1,1,2000000000,20
 
 [HIGH_DPI]
 User_image_size=64
+
+[NOT 96_DPI]
+User_frame_position=10,10
+
+[96_DPI OR 144_DPI]
+User_image_offset=7,7
 EOF
 x86_64-w64-mingw32-windres -o plain.o plain.rc
 x86_64-w64-mingw32-gcc -shared -o test_plain.skin dummy.c plain.o -nostdlib -Wl,--entry=DllMain

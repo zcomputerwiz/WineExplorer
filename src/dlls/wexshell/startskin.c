@@ -200,7 +200,7 @@ int startskin_eval_condition(const WCHAR *condition, const WCHAR * const *values
 struct skin_parser
 {
     WCHAR **lines;
-    BOOL   *own_dpi;       /* the line is from a section that the skin has for the DPI in use */
+    int    *made_for;      /* the DPI that the pixels in the line are meant for */
     int     line_count;
     int     line_capacity;
     WCHAR  *raw_buffer;
@@ -220,7 +220,7 @@ static void parser_free(struct skin_parser *parser)
             free(parser->lines[i]);
         free(parser->lines);
     }
-    free(parser->own_dpi);
+    free(parser->made_for);
     if (parser->raw_buffer)
         free(parser->raw_buffer);
     memset(parser, 0, sizeof(*parser));
@@ -233,17 +233,17 @@ static BOOL parser_add_line(struct skin_parser *parser, const WCHAR *line)
     {
         int new_cap = parser->line_capacity ? parser->line_capacity * 2 : 256;
         WCHAR **new_lines = (WCHAR **)realloc(parser->lines, new_cap * sizeof(WCHAR *));
-        BOOL *new_own;
+        int *new_made;
         if (!new_lines) return FALSE;
         parser->lines = new_lines;
-        new_own = (BOOL *)realloc(parser->own_dpi, new_cap * sizeof(BOOL));
-        if (!new_own) return FALSE;
-        parser->own_dpi = new_own;
+        new_made = (int *)realloc(parser->made_for, new_cap * sizeof(int));
+        if (!new_made) return FALSE;
+        parser->made_for = new_made;
         parser->line_capacity = new_cap;
     }
     copy = _wcsdup(line);
     if (!copy) return FALSE;
-    parser->own_dpi[parser->line_count] = FALSE;
+    parser->made_for[parser->line_count] = 96;
     parser->lines[parser->line_count++] = copy;
     return TRUE;
 }
@@ -357,7 +357,7 @@ static BOOL parser_load_resource(struct skin_parser *parser, HMODULE hmod, int r
     return parser_load_text_buf(parser, data, (int)size);
 }
 
-static const WCHAR *parser_find_setting_dpi(const struct skin_parser *parser, const WCHAR *name, BOOL *own_dpi)
+static const WCHAR *parser_find_setting_dpi(const struct skin_parser *parser, const WCHAR *name, int *made_for)
 {
     int i;
     size_t name_len = wcslen(name);
@@ -376,11 +376,11 @@ static const WCHAR *parser_find_setting_dpi(const struct skin_parser *parser, co
             p++;
             while (*p == L' ' || *p == L'\t')
                 p++;
-            if (own_dpi) *own_dpi = parser->own_dpi[i];
+            if (made_for) *made_for = parser->made_for[i];
             return p;
         }
     }
-    if (own_dpi) *own_dpi = FALSE;
+    if (made_for) *made_for = 96;
     return NULL;
 }
 
@@ -389,14 +389,33 @@ static const WCHAR *parser_find_setting(const struct skin_parser *parser, const 
     return parser_find_setting_dpi(parser, name, NULL);
 }
 
-static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * const *values, int count)
+/* Whether a section would be there at a DPI; values: the conditions that have nothing to do with it */
+static BOOL section_at_dpi(const WCHAR *condition, const WCHAR * const *values, int count, int dpi, BOOL high)
 {
-    const WCHAR *any_dpi[MAX_COND_VARS];
-    BOOL enabled = TRUE, own_dpi = FALSE;
-    int i, write_idx = 0, any_count = 0;
+    const WCHAR *all[MAX_COND_VARS + 2];
+    WCHAR name[32];
+    int n = min(count, MAX_COND_VARS);
 
-    for (i = 0; i < count && i < MAX_COND_VARS; i++)
-        if (!wcsstr(values[i], L"_DPI")) any_dpi[any_count++] = values[i];
+    memcpy(all, values, n * sizeof(*all));
+    swprintf(name, 32, L"%d_DPI", dpi);
+    all[n++] = name;
+    if (high) all[n++] = L"HIGH_DPI";
+    return startskin_eval_condition(condition, all, n) == 1;
+}
+
+/* The DPI that the pixels of a section are meant for.  What is there at 96 is meant for 96.  HIGH_DPI begins at 144 and is meant for that,
+ * unless the section names the DPI in use. */
+static int section_made_for(const WCHAR *condition, const WCHAR * const *values, int count, int dpi)
+{
+    if (section_at_dpi(condition, values, count, 96, FALSE)) return 96;
+    if (dpi > 144 && !section_at_dpi(condition, values, count, dpi, FALSE) && section_at_dpi(condition, values, count, 144, TRUE)) return 144;
+    return dpi;
+}
+
+static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * const *values, int count, int dpi)
+{
+    BOOL enabled = TRUE;
+    int i, write_idx = 0, made_for = 96;
 
     for (i = 0; i < parser->line_count; i++)
     {
@@ -406,13 +425,9 @@ static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * c
             WCHAR *end = wcschr(line, L']');
             if (end)
             {
-                *end = L'\0';
-                if (startskin_eval_condition(line + 1, values, count) == 1)
-                    enabled = TRUE;
-                else
-                    enabled = FALSE;
-                own_dpi = enabled && startskin_eval_condition(line + 1, any_dpi, any_count) != 1;
-                *end = L']';
+                *end = 0;
+                enabled = section_at_dpi(line + 1, values, count, dpi, dpi >= 144);
+                if (enabled) made_for = section_made_for(line + 1, values, count, dpi);
             }
             free(line);
             continue;
@@ -420,7 +435,7 @@ static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * c
 
         if (enabled)
         {
-            parser->own_dpi[write_idx] = own_dpi;
+            parser->made_for[write_idx] = made_for;
             parser->lines[write_idx++] = line;
         }
         else
@@ -437,13 +452,9 @@ static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * c
 
 static int scale_skin_element(int val, int scale_pct, int dpi)
 {
-    int ddpi = dpi - 96;
-    if (ddpi <= 0 || scale_pct <= 0)
-        return val;
-    if (val < 0)
-        return (val * (9600 + ddpi * scale_pct) - 4800) / 9600;
-    else
-        return (val * (9600 + ddpi * scale_pct) + 4800) / 9600;
+    if (dpi <= 96 || scale_pct <= 0) return val;
+    val = max(min(val, 16384), -16384);   /* from a file */
+    return MulDiv(val, 9600 + (dpi - 96) * scale_pct, 9600);
 }
 
 static const struct
@@ -506,8 +517,9 @@ static COLORREF parse_color(const WCHAR *str, COLORREF default_color)
 #define MAX_NUMBERS 9
 
 /* The numbers of a setting.  Percentages behind them say how much of a larger DPI they follow: one is meant for all of them, a second
- * one for the second number and those after it.  Numbers without any get default_scale. */
-static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_scale, int dpi)
+ * one for the second number and those after it.  Numbers without any grow from the DPI
+ * they are made for. */
+static int parse_numbers(const WCHAR *str, int *out, int max_count, int made_for, int dpi)
 {
     int count = 0, percents = 0, i, scale[MAX_NUMBERS];
     const WCHAR *p = str;
@@ -515,7 +527,7 @@ static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_
     if (!str || !out) return 0;
 
     max_count = min(max_count, MAX_NUMBERS);
-    for (i = 0; i < MAX_NUMBERS; i++) scale[i] = default_scale;
+    for (i = 0; i < MAX_NUMBERS; i++) scale[i] = -1;
 
     for (;;)
     {
@@ -535,7 +547,7 @@ static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_
 
         if (token[tlen - 1] == L'%')
         {
-            for (i = percents++; i < MAX_NUMBERS; i++) scale[i] = min(_wtoi(token), 100);
+            for (i = percents++; i < MAX_NUMBERS; i++) scale[i] = max(min(_wtoi(token), 100), 0);
         }
         else if (percents || count >= max_count)
         {
@@ -555,7 +567,11 @@ static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_
             out[count++] = _wtoi(token);
         }
     }
-    for (i = 0; i < count; i++) out[i] = scale_skin_element(out[i], scale[i], dpi);
+    for (i = 0; i < count; i++)
+    {
+        if (scale[i] >= 0) out[i] = scale_skin_element(out[i], scale[i], dpi);
+        else if (dpi > made_for) out[i] = MulDiv(max(min(out[i], 16384), -16384), dpi, made_for);
+    }
     return count;
 }
 
@@ -563,10 +579,10 @@ static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_
  * the skin has for this DPI. */
 static void read_measures(const struct skin_parser *parser, const WCHAR *name, int *out, int count, int dpi)
 {
-    BOOL own_dpi;
-    const WCHAR *str = parser_find_setting_dpi(parser, name, &own_dpi);
+    int made_for;
+    const WCHAR *str = parser_find_setting_dpi(parser, name, &made_for);
 
-    if (str) parse_numbers(str, out, count, own_dpi ? 0 : 100, dpi);
+    if (str) parse_numbers(str, out, count, made_for, dpi);
 }
 
 /* angle: that of the text, in tenths of a degree */
@@ -774,7 +790,7 @@ static BOOL load_skin_bitmap(HMODULE hmod, int res_id, struct start_skin_bitmap 
 /* A side of a picture is made of slices, of which some are stretched later: each is enlarged for itself, so that nothing of one runs into
  * the next.  What the slices do not cover is one more.  Fills in, for each new pixel, the two old ones it lies between and the part of the
  * second (0 to 256); the slices become those of the new picture.  Returns the new length, or 0. */
-static int enlarge_side(int *slices, int count, int length, int dpi, int **map)
+static int enlarge_side(int *slices, int count, int length, int from, int dpi, int **map)
 {
     int cells[MAX_NUMBERS + 1][2], i, x, pos = 0, total = 0, *m;
 
@@ -783,7 +799,7 @@ static int enlarge_side(int *slices, int count, int length, int dpi, int **map)
         int old = i < count ? min(max(slices[i], 0), length - pos) : length - pos;
 
         cells[i][0] = old;
-        cells[i][1] = old ? max(MulDiv(old, dpi, 96), 1) : 0;
+        cells[i][1] = old ? max(MulDiv(old, dpi, from), 1) : 0;
         if (i < count) slices[i] = cells[i][1];
         pos += old;
         total += cells[i][1];
@@ -805,8 +821,8 @@ static int enlarge_side(int *slices, int count, int length, int dpi, int **map)
     return total;
 }
 
-/* Skins have their pictures for 96 DPI */
-static void enlarge_skin_bitmap(struct start_skin_bitmap *bmp, int *slices_x, int count_x, int *slices_y, int count_y, int dpi)
+/* from: the DPI that the picture is made for */
+static void enlarge_skin_bitmap(struct start_skin_bitmap *bmp, int *slices_x, int count_x, int *slices_y, int count_y, int from, int dpi)
 {
     BITMAPINFO info = {{ sizeof(info.bmiHeader), bmp->width, -bmp->height, 1, 32, BI_RGB }};
     int new_x[MAX_NUMBERS], new_y[MAX_NUMBERS], *map_x = NULL, *map_y = NULL, w, h, x, y, shift;
@@ -814,14 +830,14 @@ static void enlarge_skin_bitmap(struct start_skin_bitmap *bmp, int *slices_x, in
     HBITMAP hbmp = NULL;
     HDC hdc;
 
-    if (dpi <= 96 || !bmp->hbmp || bmp->width <= 0 || bmp->height <= 0) return;
+    if (dpi <= from || !bmp->hbmp || bmp->width <= 0 || bmp->height <= 0) return;
 
     if (count_x) memcpy(new_x, slices_x, count_x * sizeof(int));
     if (count_y) memcpy(new_y, slices_y, count_y * sizeof(int));
-    w = enlarge_side(new_x, count_x, bmp->width, dpi, &map_x);
-    h = enlarge_side(new_y, count_y, bmp->height, dpi, &map_y);
+    w = enlarge_side(new_x, count_x, bmp->width, from, dpi, &map_x);
+    h = enlarge_side(new_y, count_y, bmp->height, from, dpi, &map_y);
     hdc = CreateCompatibleDC(NULL);
-    if (w && h && (old = malloc((size_t)bmp->width * bmp->height * 4)) &&
+    if (w && h && h <= 0x1000000 / w && (old = malloc((size_t)bmp->width * bmp->height * 4)) &&
         GetDIBits(hdc, bmp->hbmp, 0, bmp->height, old, &info, DIB_RGB_COLORS))
     {
         info.bmiHeader.biWidth = w;
@@ -864,19 +880,20 @@ static void enlarge_skin_bitmap(struct start_skin_bitmap *bmp, int *slices_x, in
     free(map_y);
 }
 
-/* Loads the picture that a setting names and the slices of the two settings behind it, at the skin's DPI.  A picture or slices from a
- * section that the skin has for this DPI stay as they are. */
+/* Loads the picture that a setting names and the slices of the two settings behind it, at the skin's DPI.  Those from a
+ * section for a larger DPI grow from that one on. */
 static BOOL read_bitmap(const struct start_skin *skin, const struct skin_parser *parser, const WCHAR *name, struct start_skin_bitmap *bmp,
                         const WCHAR *name_x, int *slices_x, int count_x, const WCHAR *name_y, int *slices_y, int count_y)
 {
-    BOOL own_dpi, own_x = FALSE, own_y = FALSE;
-    const WCHAR *str = parser_find_setting_dpi(parser, name, &own_dpi);
+    int made_for, for_x = 96, for_y = 96;
+    const WCHAR *str = parser_find_setting_dpi(parser, name, &made_for);
 
     if (!str || _wtoi(str) <= 0) return TRUE;
     if (!load_skin_bitmap(skin->hmod, _wtoi(str), bmp)) return FALSE;
-    if (name_x) parse_numbers(parser_find_setting_dpi(parser, name_x, &own_x), slices_x, count_x, 0, 96);
-    if (name_y) parse_numbers(parser_find_setting_dpi(parser, name_y, &own_y), slices_y, count_y, 0, 96);
-    if (!own_dpi && !own_x && !own_y) enlarge_skin_bitmap(bmp, slices_x, count_x, slices_y, count_y, skin->dpi);
+    if (name_x) parse_numbers(parser_find_setting_dpi(parser, name_x, &for_x), slices_x, count_x, 96, 96);
+    if (name_y) parse_numbers(parser_find_setting_dpi(parser, name_y, &for_y), slices_y, count_y, 96, 96);
+    made_for = max(made_for, max(for_x, for_y));
+    enlarge_skin_bitmap(bmp, slices_x, count_x, slices_y, count_y, made_for, skin->dpi);
     return TRUE;
 }
 
@@ -896,7 +913,6 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     const WCHAR *str;
     const WCHAR *cond_values[MAX_COND_VARS];
     int cond_count = 0;
-    WCHAR dpi_token[32];
     WCHAR resolved_path[MAX_PATH];
 
     if (!skin_path || !*skin_path)
@@ -1154,11 +1170,6 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     /* Set up condition variables */
     if (skin->two_columns)
         cond_values[cond_count++] = L"TWO_COLUMNS";
-    if (skin->dpi >= 144)
-        cond_values[cond_count++] = L"HIGH_DPI";
-
-    swprintf(dpi_token, 32, L"%d_DPI", skin->dpi);
-    cond_values[cond_count++] = dpi_token;
     cond_values[cond_count++] = L"SEARCHBOX";
 
     /* Set condition variables from enabled options */
@@ -1172,7 +1183,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     }
 
     /* Filter sections by evaluating conditions */
-    parser_filter_conditions(&parser, cond_values, cond_count);
+    parser_filter_conditions(&parser, cond_values, cond_count, skin->dpi);
 
     /* General properties */
     str = parser_find_setting(&parser, L"About");
@@ -1222,7 +1233,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
+        int n = parse_numbers(str, (int *)cols, 4, 96, 96);
         skin->main_item.text_color[0] = (n > 0) ? cols[0] : GetSysColor(COLOR_MENUTEXT);
         skin->main_item.text_color[1] = (n > 1) ? cols[1] : GetSysColor(COLOR_HIGHLIGHTTEXT);
         skin->main_item.text_color[2] = (n > 2) ? cols[2] : GetSysColor(COLOR_GRAYTEXT);
@@ -1240,7 +1251,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
+        int n = parse_numbers(str, (int *)cols, 4, 96, 96);
         skin->main2_item.text_color[0] = (n > 0) ? cols[0] : skin->main_item.text_color[0];
         skin->main2_item.text_color[1] = (n > 1) ? cols[1] : skin->main_item.text_color[1];
         skin->main2_item.text_color[2] = (n > 2) ? cols[2] : skin->main_item.text_color[2];
@@ -1330,7 +1341,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
+        int n = parse_numbers(str, (int *)cols, 4, 96, 96);
         skin->shutdown_btn.text_color[0] = (n > 0) ? cols[0] : RGB(255, 255, 255);
         skin->shutdown_btn.text_color[1] = (n > 1) ? cols[1] : RGB(255, 255, 255);
     }
