@@ -569,7 +569,8 @@ static void read_measures(const struct skin_parser *parser, const WCHAR *name, i
     if (str) parse_numbers(str, out, count, own_dpi ? 0 : 100, dpi);
 }
 
-static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, int def_weight, int dpi)
+/* angle: that of the text, in tenths of a degree */
+static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, int def_weight, int angle, int dpi)
 {
     WCHAR face[64];
     int size = def_size;
@@ -650,8 +651,9 @@ static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, i
         }
     }
 
-    /* points, first in pixels at 96 DPI, and then larger once */
-    return CreateFontW(-scale_skin_element(MulDiv(size, 96, 72), min(scale, 100), dpi), 0, 0, 0, weight,
+    /* points, first in pixels at 96 DPI, and then larger once.  As in CreateFont, a negative size is that of the characters, a positive
+     * one that of the whole line. */
+    return CreateFontW(scale_skin_element(MulDiv(size, 96, 72), min(scale, 100), dpi), 0, angle, angle, weight,
                        italic, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                        DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
@@ -1208,11 +1210,11 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
 
     /* Fonts and item text colors */
     skin->main_item.font = parse_font(
-        parser_find_setting(&parser, L"Main_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
+        parser_find_setting(&parser, L"Main_font"), L"Segoe UI", -9, FW_NORMAL, 0, skin->dpi);
     skin->main_item.own_font = TRUE;
 
     skin->main2_item.font = parse_font(
-        parser_find_setting(&parser, L"Main2_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
+        parser_find_setting(&parser, L"Main2_font"), L"Segoe UI", -9, FW_NORMAL, 0, skin->dpi);
     skin->main2_item.own_font = TRUE;
 
     /* Colors: normal, selected, disabled, disabled+selected */
@@ -1269,7 +1271,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
 
     /* Caption properties */
     skin->caption_font = parse_font(
-        parser_find_setting(&parser, L"Caption_font"), L"Segoe UI", 18, FW_NORMAL, skin->dpi);
+        parser_find_setting(&parser, L"Caption_font"), L"Segoe UI", -18, FW_NORMAL, 900, skin->dpi);
     skin->own_caption_font = TRUE;
     skin->caption_text_color = parse_color(
         parser_find_setting(&parser, L"Caption_text_color"), RGB(255, 255, 255));
@@ -1295,7 +1297,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     read_measures(&parser, L"User_name_position", (int *)&skin->user_name_pos, 4, skin->dpi);
 
     skin->user_font = parse_font(
-        parser_find_setting(&parser, L"User_font"), L"Segoe UI", 16, FW_BOLD, skin->dpi);
+        parser_find_setting(&parser, L"User_font"), L"Segoe UI", -16, FW_BOLD, 0, skin->dpi);
     skin->own_user_font = TRUE;
 
     skin->user_text_color = parse_color(
@@ -1308,7 +1310,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     read_measures(&parser, L"Search_padding", (int *)&skin->search_padding, 4, skin->dpi);
 
     skin->search_hint_font = parse_font(
-        parser_find_setting(&parser, L"Search_hint_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
+        parser_find_setting(&parser, L"Search_hint_font"), L"Segoe UI", -9, FW_NORMAL, 0, skin->dpi);
     skin->own_search_hint_font = TRUE;
 
     skin->search_text_color[0] = parse_color(
@@ -1345,7 +1347,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
         parser_find_setting(&parser, L"Submenu_background"), skin->main_background);
 
     skin->submenu_item.font = parse_font(
-        parser_find_setting(&parser, L"Submenu_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
+        parser_find_setting(&parser, L"Submenu_font"), L"Segoe UI", -9, FW_NORMAL, 0, skin->dpi);
     skin->submenu_item.own_font = TRUE;
 
     read_bitmap(skin, &parser, L"Submenu_selection", &skin->submenu_item.bmp_selection, L"Submenu_selection_slices_X", skin->submenu_item.sel_slices_x, 6,
@@ -1925,6 +1927,7 @@ void startskin_paint_banner(HDC hdc, struct start_skin *skin,
 {
     HBRUSH br;
     HFONT font, old_font;
+    TEXTMETRICW tm;
     int h = rc->bottom - rc->top;
 
     if (!hdc || !rc) return;
@@ -1968,7 +1971,8 @@ void startskin_paint_banner(HDC hdc, struct start_skin *skin,
     SetTextColor(hdc, skin ? skin->caption_text_color : RGB(255, 255, 255));
 
     old_font = (HFONT)SelectObject(hdc, font);
-    TextOutW(hdc, rc->left + shell_scale(4), h - shell_scale(8), text, (int)wcslen(text));
+    GetTextMetricsW(hdc, &tm);
+    TextOutW(hdc, (rc->left + rc->right - tm.tmHeight) / 2, h - shell_scale(8), text, (int)wcslen(text));
     SelectObject(hdc, old_font);
 
     if (!skin || !skin->caption_font)

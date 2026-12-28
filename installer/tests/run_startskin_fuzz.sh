@@ -7,8 +7,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-TEST_DIR="/tmp/test_startskin_run"
-LOG_DIR="$REPO_DIR/docs/start-skins/logs"
+TEST_DIR="${TEST_DIR:-/tmp/test_startskin_run}"
+LOG_DIR="${LOG_DIR:-$REPO_DIR/docs/start-skins/logs}"
+WINE="${WINE:-/usr/local/bin/wine}"   # the build under test
 LOG_FILE="$LOG_DIR/k1_fuzz_tests.log"
 
 mkdir -p "$TEST_DIR" "$LOG_DIR"
@@ -105,14 +106,48 @@ EOF
 x86_64-w64-mingw32-windres -o valid.o valid.rc
 x86_64-w64-mingw32-gcc -shared -o test_valid.skin dummy.c valid.o -nostdlib -Wl,--entry=DllMain
 
+# 8. A skin for 96 DPI: a blue middle in a red edge, two pixels wide
+cat << 'EOF' > make_plain.py
+import struct
+rows = b""
+for y in range(8):
+    rows += b"".join(b"\xff\x00\x00" if 2 <= x < 6 and 2 <= y < 6 else b"\x00\x00\xff" for x in range(8))
+head = struct.pack("<2sIHHI", b"BM", 54 + len(rows), 0, 0, 54)
+info = struct.pack("<IiiHHIIiiII", 40, 8, 8, 1, 24, 0, len(rows), 2835, 2835, 0, 0)
+open("plain.bmp", "wb").write(head + info + rows)
+EOF
+python3 make_plain.py
+cat << 'EOF' > plain.rc
+1 BITMAP "plain.bmp"
+1 SKIN   "plain_desc.txt"
+EOF
+cat << 'EOF' > plain_desc.txt
+Version=2
+Main_padding=2,4,6,8
+Main2_padding=2,4,6,8,100%
+Shutdown_padding=8,8,8,8,100%,0%
+Main_font="Segoe UI",normal,-9
+User_font="Segoe UI",bold,18
+Main_selection=1
+Main_selection_slices_X=2,4,2
+Main_selection_slices_Y=2,4,2
+User_image_size=48
+
+[HIGH_DPI]
+User_image_size=64
+EOF
+x86_64-w64-mingw32-windres -o plain.o plain.rc
+x86_64-w64-mingw32-gcc -shared -o test_plain.skin dummy.c plain.o -nostdlib -Wl,--entry=DllMain
+
 echo "=== Compiling test harness ==="
-x86_64-w64-mingw32-gcc -O2 -g -o test_startskin_fuzz.exe \
+CC="${CC:-x86_64-w64-mingw32-gcc}"   # i686-w64-mingw32-gcc: the program with 32 bits
+"$CC" -O2 -g -o test_startskin_fuzz.exe \
     "$REPO_DIR/installer/tests/test_startskin_fuzz.c" \
     "$REPO_DIR/src/dlls/wexshell/startskin.c" \
     -I"$REPO_DIR/src/dlls/wexshell" \
     -lgdi32 -luser32 -ladvapi32 -lmsimg32 -lshlwapi
 
 echo "=== Running test_startskin_fuzz.exe under Wine ==="
-WINEDEBUG=-all /usr/local/bin/wine ./test_startskin_fuzz.exe | tee "$LOG_FILE"
+WINEDEBUG=-all "$WINE" ./test_startskin_fuzz.exe | tee "$LOG_FILE"
 
 echo "=== Fuzz test suite completed successfully ==="
