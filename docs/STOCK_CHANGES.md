@@ -14314,6 +14314,7 @@ takes a path from its caller could be talked into writing where the caller may n
 - `dlls/appwiz.cpl/appwiz.c`: an entry knows which list it was read from. Modify and Remove of an entry of the machine's list go through `ShellExecuteEx` with `runas`,
   except Modify with `NoElevateOnModify` and packages of the Windows Installer; an entry of the user's own list does so when its program asks for the rights.
   A refusal ends without a message. The question whether to delete the entry comes only when its program is not there; otherwise the system's message is shown.
+  The commands are read with `RegGetValue`, so the variables of a REG_EXPAND_SZ value are replaced (B448). `appwiz.rc`, `res.h`: a sentence for a standard user.
 - `include/wine/wex_command_image.h` (new, `include/Makefile.in`), `dlls/shell32/shlexec.c`: the function that finds the program of a command line moved from
   shell32 into the header, for both.
 - Test: by hand on an installed machine, with the cases that were measured on Windows 10 (row B441); `shell32:shlexec` 1891 checks in each size, no failure.
