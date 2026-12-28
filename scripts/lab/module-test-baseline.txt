@@ -66,6 +66,7 @@ crypt32:protectdata              0    0
 crypt32:sip                      0    0
 crypt32:store                    0    0
 crypt32:str                      0    0
+cryptnet:cryptnet                0    0
 coremessaging:coremessaging      0    0
 d2d1:d2d1                        0    0
 d3d10core:d3d10core              0    0   serial
@@ -207,6 +208,7 @@ windows.ui:corewindow            0    0
 windows.ui:gesturerecognizer     0    0
 windows.ui:uisettings            0    0
 windows.web.http:http            0    0
+winhttp:certificate              0    0
 winhttp:url                      0    0
 wpnapps:wpnapps                  0    0
 windowscodecs:bitmap             0    0
