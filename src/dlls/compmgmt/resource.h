@@ -30,6 +30,11 @@
 #define IDS_NO_DEVMGR           5
 #define IDS_ABOUT_TEXT          6
 #define IDS_NOT_AVAILABLE       7
+/* the consoles of a single snap-in: the root of the tree, the About command */
+#define IDS_SVC_ROOT            8
+#define IDS_SVC_ABOUT           9
+#define IDS_LUG_ROOT            10
+#define IDS_LUG_ABOUT           11
 /* the nodes, in the order of the node table: name, description, and for the grayed ones the reason */
 #define IDS_NODE_BASE           100
 #define IDS_DESC_BASE           200

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24">
+  <!-- SPDX-License-Identifier: GPL-2.0-or-later. Copyright 2026 WineExplorer contributors. Our mark ("glass"), drawn from nothing. -->
+  <defs><linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d8365f"/><stop offset="1" stop-color="#961840"/></linearGradient></defs>
+  <circle cx="12" cy="12" r="12" fill="url(#d)"/>
+  <!-- the glass: bowl, stem, foot -->
+  <path d="M6.5 4 H17.5 C18.3 9.6 16.4 13 13 13.8 V17.4 C14.8 17.6 16 18.2 16 19.4 H8 C8 18.2 9.2 17.6 11 17.4 V13.8 C7.600 13 5.700 9.600 6.500 4 Z" fill="#ffffff"/>
+  <!-- the wine, with its surface at a slant -->
+  <path d="M7.900 8.900 C10 7.700 13.200 10 16.200 8.300 C15.700 10.900 14.100 12.400 12 12.400 C9.900 12.400 8.400 11.100 7.900 8.900 Z" fill="#c02a52"/>
+</svg>

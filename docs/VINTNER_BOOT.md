@@ -461,8 +461,9 @@ Implemented for GRUB (2026-11-08, `docs/SAFE_MODE_WORKORDER.md` D1) as `wex-star
   (automatic logon), or when a setup stage unit is active. Under GRUB it then cleared `wex_boot_pending`.
 - Starts through the Advanced Options entry and Safe Mode choices do not count, and the check returns at once for
   them.
-- With Vintner, the same unit gates the bless. Since 2026-11-11 that is all it does besides saving the last known
-  good configuration: the GRUB variable is gone.
+- With Vintner, the same unit gates the bless. Since 2026-11-11 that is all it does: the GRUB variable is gone. The last
+  known good configuration is saved after the bless (`wex-startup-record.service`, since 2026-12-26).
+- A start that is slow but still works on its logon screen is waited for, two hours at most (`docs/SAFE_MODE.md`).
 
 ### 4.5 Live ISO menu
 

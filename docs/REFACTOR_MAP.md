@@ -158,8 +158,8 @@ are B; project module entries are H.
 
 FileIconInit remains X because the current cache/reload implementation includes
 the project's nonstandard negative-id icon overrides. SHFindFiles is H: it
-depends on our Search Results command and does not implement its folder/saved
-search inputs. Neither is ready for an independent upstream submission as-is.
+depends on our Search Results command and does not implement its saved search
+input. Neither is ready for an independent upstream submission as-is.
 
 Explorer's browser state already moved into browser.h but is shared between
 Explorer callbacks, browser UI, task pane and Search Companion. P3 moves them

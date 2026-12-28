@@ -46,7 +46,7 @@ wexcomp_src() {
 lab_evidence() {
     local f=$OUT/slow-$1.txt p t pids=
     for p in $(ps -eo pid --no-headers); do
-        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qxF "WINEPREFIX=$WINEPREFIX" && pids="$pids $p"
+        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -xF "WINEPREFIX=$WINEPREFIX" >/dev/null && pids="$pids $p"
     done
     {
         echo "$(date '+%F %T') $2"; cat /proc/loadavg; head -3 /proc/meminfo
@@ -64,6 +64,16 @@ lab_evidence() {
         done
     } >"$f" 2>/dev/null
     echo "NOTE $2: evidence in $f"
+}
+
+# watch_lines LOG...: one NOTE line for each line that the compositor's frame watch wrote (wexcomp, src/frame-watch.c: a screen that
+# refused or lost a frame, a window that was not shown). Silence means that it had nothing to say. For a script's end.
+watch_lines() {
+    local f
+    for f in "$@"; do
+        [ -e "$f" ] && sed -n 's/^.*\[ERROR\] \[[^]]*frame-watch\.c:[0-9]*\] /NOTE frame watch: /p' "$f"
+    done
+    return 0
 }
 
 # lab_step NAME COMMAND...: one step of a prefix's setup, its output in $OUT/step-NAME.log. After LAB_STEP_LOG_AFTER seconds

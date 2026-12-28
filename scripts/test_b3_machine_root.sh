@@ -26,7 +26,7 @@ FIX2="/tmp/disposable-migrate-$$"
 
 cleanup()
 {
-    rm -rf "$FIXTURE" "$SKEL" "$BACKUPS" "$OUTSIDE" "$SHIM" "$FIX2" "$FIX2-backup" "$FIX2-themes"
+    rm -rf "$FIXTURE" "$SKEL" "$BACKUPS" "$OUTSIDE" "$SHIM" "$FIX2" "$FIX2-backup" "$FIX2-themes" /tmp/disposable-first-$$*
     userdel "$IN_USER" 2>/dev/null || true
     userdel "$DESKTOP_USER" 2>/dev/null || true
     groupdel "$GROUP2" 2>/dev/null || true
@@ -105,9 +105,15 @@ PY
 
 echo "Initial: $(stat -c '%a %u %g' "$FIXTURE")"
 
+# B369 step 3: a stored descriptor planted for the mode the pass gives must not survive the change
+python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.WINESD", b"WXSD-planted")' "$FIXTURE/drive_c/windows/test file.txt"
+
 # 1. Apply, then check the Unix-tier write behaviour.
 run_setup apply
 [ "$(stat -c '%a' "$FIXTURE/drive_c/windows/test file.txt")" != "700" ] || fail "apply did not change the file mode"
+python3 -c 'import os, sys; os.getxattr(sys.argv[1], "user.WINESD")' "$FIXTURE/drive_c/windows/test file.txt" 2>/dev/null &&
+    fail "a stored descriptor survived the change of the mode"
+echo "b3_stored_descriptor_removed=PASS"
 
 write_as()
 {
@@ -340,7 +346,7 @@ grep -q "removed (a second name of a file outside the machine root): .*windows/p
 [ ! -e "$FIX2/drive_c/windows/secret " ] || fail "a second name ending in a space stayed"
 for f in "$HLO" "$HLS" "$HLP"; do
     [ "$(stat -c '%U:%G:%a' "$f")" = "$OUT_USER:root:600" ] || fail "the outside file $f became $(stat -c '%U:%G:%a' "$f")"
-    ! getfacl -p "$f" 2>/dev/null | grep -q "^group:$GROUP2" || fail "the outside file $f got an ACL entry"
+    ! getfacl -p "$f" 2>/dev/null | grep "^group:$GROUP2" >/dev/null || fail "the outside file $f got an ACL entry"
 done
 [ ! -e "$DINI" ] && [ -L "$FIX2/drive_c/users/Public/Documents/desktop.ini" ] || fail "desktop.ini was written through a link"
 rm -f "$FIX2/drive_c/users/Public/Documents/desktop.ini" "$DINI"
@@ -438,23 +444,52 @@ rm "$FIX2/users.file" "$FIX2/roots.file"
 [ "$(stat -c '%U:%a' "$FIX2/session0.planted")" = root:644 ] && grep -q 'taken from uid .*session0.planted' /tmp/b3-gp-$$.log ||
     fail "a user's private file beside the hives is $(stat -c '%U:%a' "$FIX2/session0.planted"), or nothing was said"
 rm "$FIX2/session0.planted"
-# the key itself and a folder of keys, planted by a third user: root's and readable, so refused, also after a second update
+# the key itself and a folder of keys, planted by a third user: the key goes (session 0 makes its own), the folder becomes
+# root's and readable, so refused, also after a second update
 rm "$FIX2/wexsd.key"; install -m 0600 -o "$DESKTOP_USER" -g "$GROUP2" /dev/null "$FIX2/wexsd.key"
 rm -r "$FIX2/wex"; install -d -m 0700 -o "$DESKTOP_USER" -g "$GROUP2" "$FIX2/wex"
 for i in 1 2; do
     WEX_SESSION0=1 WEX_SESSION0_USER="$S0USER" run_setup2 --update >/tmp/b3-key-$$.log 2>&1 || { cat /tmp/b3-key-$$.log; fail "the run with a planted key failed"; }
-    [ "$(stat -c '%U:%a' "$FIX2/wexsd.key" "$FIX2/wex" | tr '\n' ' ')" = "root:644 root:2755 " ] ||
-        fail "after update $i a user's planted key and folder are $(stat -c '%U:%a' "$FIX2/wexsd.key" "$FIX2/wex" | tr '\n' ' ')"
+    [ ! -e "$FIX2/wexsd.key" ] && [ "$(stat -c '%U:%a' "$FIX2/wex")" = "root:2755" ] ||
+        fail "after update $i a user's planted key and folder are $(stat -c '%U:%a' "$FIX2/wexsd.key" "$FIX2/wex" 2>&1 | tr '\n' ' ')"
 done
 rm -f /tmp/b3-key-$$.log
 echo b3_session0s_private_files_stay_its_own=PASS
+# A first installation (1276: B292, B300): setup's first wineboot runs as root in the machine root before sysrun.conf is
+# written. A Wine from before the fix left root's server's key of stored descriptors there (the stand-in makes one): before
+# session 0 first starts it is session 0's, 0600; a third account's key is removed. With WEX_B3_BUILD (a Wine build tree)
+# also the real thing: root's first wineboot -i in an empty machine root leaves no key at all.
+for owner in root "$DESKTOP_USER"; do
+    FIX4="/tmp/disposable-first-$$"; rm -rf "$FIX4" "$FIX4-skel" "$FIX4-backup"
+    B3_KEY_OWNER="$owner" WEX_WINE_BIN="$SCRIPT_DIR/b3-oldwine-shim.sh" WEX_WINESERVER_BIN=/bin/true \
+        WEX_MACHINE_ROOT="$FIX4" WEX_SKEL_PFX="$FIX4-skel" WEX_MACHINE_GROUP="$GROUP2" WEX_BACKUP_DIR="$FIX4-backup" \
+        WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 WEX_SESSION0_USER="$S0USER" \
+        bash "$SETUP" >/tmp/b3-first-$$.log 2>&1 || { cat /tmp/b3-first-$$.log; rm -rf "$FIX4" "$FIX4-skel" "$FIX4-backup"; fail "the first installation with an old Wine's key failed"; }
+    if [ "$owner" = root ]; then
+        [ "$(stat -c '%U:%a' "$FIX4/wexsd.key" 2>&1)" = "$S0USER:600" ] ||
+            { cat /tmp/b3-first-$$.log; fail "after a first installation root's key is $(stat -c '%U:%a' "$FIX4/wexsd.key" 2>&1), not session 0's 600"; }
+    else
+        [ ! -e "$FIX4/wexsd.key" ] || fail "after a first installation a third account's key is $(stat -c '%U:%a' "$FIX4/wexsd.key")"
+    fi
+    rm -rf "$FIX4" "$FIX4-skel" "$FIX4-backup" /tmp/b3-first-$$.log
+done
+if [ -n "${WEX_B3_BUILD:-}" ]; then
+    FIX4="/tmp/disposable-first-$$"; rm -rf "$FIX4" "$FIX4-home"; install -d -m 0700 "$FIX4-home"
+    env -i HOME="$FIX4-home" PATH=/usr/bin:/bin WINEPREFIX="$FIX4" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' \
+        "$WEX_B3_BUILD/wine" wineboot.exe -i >/tmp/b3-boot-$$.log 2>&1 || true
+    env -i HOME="$FIX4-home" WINEPREFIX="$FIX4" "$WEX_B3_BUILD/server/wineserver" -w || true
+    [ -d "$FIX4/drive_c/windows/system32" ] || { cat /tmp/b3-boot-$$.log; rm -rf "$FIX4" "$FIX4-home"; fail "root's wineboot -i made no prefix"; }
+    [ ! -e "$FIX4/wexsd.key" ] || { rm -rf "$FIX4" "$FIX4-home"; fail "root's wineboot -i made a key of stored descriptors"; }
+    rm -rf "$FIX4" "$FIX4-home" /tmp/b3-boot-$$.log
+fi
+echo b3_first_installation_leaves_session0_its_own_key=PASS
 for d in "$GPD" "$GPD/Machine" "$GPD/Machine/Microsoft/Windows NT/SecEdit" "$GPD/Archive"; do
     [ "$(stat -c '%U:%G:%a' "$d")" = "$S0USER:$GROUP2:2755" ] || fail "store directory $d is $(stat -c '%U:%G:%a' "$d")"
 done
 [ "$(stat -c '%U:%G:%a' "$GPD/Machine/Registry.pol")" = "$S0USER:$GROUP2:644" ] || fail "store file is $(stat -c '%U:%G:%a' "$GPD/Machine/Registry.pol")"
 [ ! -e "$GPD/Machine/Registry.pol.new" ] && [ ! -L "$GPD/Machine/Registry.pol.new" ] && [ ! -e "$GPD/Machine/pipe" ] || fail "a link or a FIFO stayed in the store"
 [ ! -e "$GPD/Machine/hardlink.pol" ] || fail "a file with a second name stayed in the store" ; rm -f "$HLT"
-! getfacl -R -p "$GPD/Machine" "$GPD/Archive" 2>/dev/null | grep -q '^\(default:\)\?group:[^:]' || fail "the store tree has ACL entries for groups"
+! getfacl -R -p "$GPD/Machine" "$GPD/Archive" 2>/dev/null | grep '^\(default:\)\?group:[^:]' >/dev/null || fail "the store tree has ACL entries for groups"
 [ "$(stat -c '%U:%G:%a' "$GPD/Spool")" = "$S0USER:$GROUP2:2770" ] || fail "the spool is $(stat -c '%U:%G:%a' "$GPD/Spool")"
 for d in "$GUD" "$GUD/S-1-5-32-544" "$GUD/S-1-5-32-544/User"; do
     [ "$(stat -c '%U:%G:%a' "$d")" = "$S0USER:$GROUP2:2755" ] || fail "the users' store directory $d is $(stat -c '%U:%G:%a' "$d")"
@@ -466,7 +501,7 @@ done
     [ ! -L "$GUD/S-1-5-32-544/User/linkdir" ] || fail "a link stayed in a store"
 [ "$(stat -c '%a' /etc)" = "755" ] || fail "a link to a directory sent root's change to /etc"
 rm -f "$SECRET"
-getfacl -p "$GPD/Spool" 2>/dev/null | grep -q "^default:group:$GROUP2:rwx" || fail "the spool has no default ACL for the system group"
+getfacl -p "$GPD/Spool" 2>/dev/null | grep "^default:group:$GROUP2:rwx" >/dev/null || fail "the spool has no default ACL for the system group"
 [ -z "$(ls -A "$GPD/Spool")" ] || fail "a stale request stayed in the spool"
 [ -z "$(find "$GPD" -type d -perm -g+w ! -path "$GPD/Spool" ! -path "$GPD/Spool/*")" ] ||
     fail "a directory of the store is group-writable: $(find "$GPD" -type d -perm -g+w ! -path "$GPD/Spool")"
@@ -478,5 +513,23 @@ if WEX_SESSION0=1 WEX_SESSION0_USER="$S0USER" run_setup2 --update >/tmp/b3-gp2-$
 rm -f "$GPD"
 userdel "$S0USER" 2>/dev/null || true
 echo "b3_local_policy_store_is_session_0s_and_only_the_spool_is_group_writable=PASS"
+
+# B369 step 3 review (S3): a file that already has the owner, group and mode the pass gives, and whose ACL alone let somebody
+# else write, loses a planted stored descriptor when the pass takes that ACL entry away
+if command -v setfacl >/dev/null 2>&1; then
+    ACLF="$FIXTURE/drive_c/windows/acl only.txt"
+    echo data > "$ACLF"
+    chown "0:$GROUP" "$ACLF"
+    chmod 664 "$ACLF"
+    setfacl -m "u:$OUT_USER:rw-" "$ACLF"
+    python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.WINESD", b"WXSD-planted")' "$ACLF"
+    BEFORE="$(stat -c '%u %g %a' "$ACLF")"
+    run_setup apply >/tmp/b3-acl-$$.log 2>&1 || { cat /tmp/b3-acl-$$.log; fail "apply for the ACL row failed"; }
+    [ "$(stat -c '%u %g %a' "$ACLF")" = "$BEFORE" ] || fail "the ACL row's owner or mode changed: $(stat -c '%u %g %a' "$ACLF")"
+    ! getfacl -p "$ACLF" 2>/dev/null | grep "^user:$OUT_USER:" >/dev/null || fail "the pass kept the named user's ACL entry"
+    python3 -c 'import os, sys; os.getxattr(sys.argv[1], "user.WINESD")' "$ACLF" 2>/dev/null &&
+        fail "a stored descriptor survived the change of the ACL alone"
+    echo "b3_stored_descriptor_removed_on_acl_change=PASS"
+fi
 
 rm -f /tmp/b3-*-$$ /tmp/b3-*-$$.txt /tmp/b3-*-$$.log

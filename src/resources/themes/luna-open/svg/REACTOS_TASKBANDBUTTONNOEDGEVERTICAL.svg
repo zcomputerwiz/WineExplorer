@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="138" viewBox="0 0 24 138">
+  <defs>
+    <linearGradient id="s0"><stop offset="0%" stop-color="#2464dc"/><stop offset="100%" stop-color="#0a3ea8"/></linearGradient>
+    <linearGradient id="s1"><stop offset="0%" stop-color="#3a82f4"/><stop offset="100%" stop-color="#1652d0"/></linearGradient>
+    <linearGradient id="s2"><stop offset="0%" stop-color="#082e88"/><stop offset="100%" stop-color="#1246b0"/></linearGradient>
+    <linearGradient id="s3"><stop offset="0%" stop-color="#062470"/><stop offset="100%" stop-color="#1242a4"/></linearGradient>
+    <linearGradient id="s4"><stop offset="0%" stop-color="#082c84"/><stop offset="100%" stop-color="#1648b8"/></linearGradient>
+    <linearGradient id="s5"><stop offset="0%" stop-color="#082e88"/><stop offset="100%" stop-color="#1246b0"/></linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="23" height="22" fill="url(#s0)" stroke="#062880" stroke-width="1"/>
+  <rect x="0.5" y="23.5" width="23" height="22" fill="url(#s1)" stroke="#0a3498" stroke-width="1"/>
+  <rect x="0.5" y="46.5" width="23" height="22" fill="url(#s2)" stroke="#041e60" stroke-width="1"/>
+  <rect x="0.5" y="69.5" width="23" height="22" fill="url(#s3)" stroke="#021448" stroke-width="1"/>
+  <rect x="0.5" y="92.5" width="23" height="22" fill="url(#s4)" stroke="#041a54" stroke-width="1"/>
+  <rect x="0.5" y="115.5" width="23" height="22" fill="url(#s5)" stroke="#021240" stroke-width="1"/>
+</svg>

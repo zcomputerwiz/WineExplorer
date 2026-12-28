@@ -170,6 +170,8 @@ def build_msstyles(src_dir: Path, out_file: Path) -> None:
                 "-shared",
                 "-nostdlib",
                 "-Wl,--entry=0",
+                # else ld makes one up from the output's path, and no two builds are the same (OS-154)
+                "-Wl,--image-base=0x180000000",
                 "-o",
                 str(out_file),
                 str(obj_file),

@@ -33,6 +33,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <poll.h>
@@ -100,6 +101,7 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_message_get_destination ); \
     DO_FUNC( dbus_message_get_member ); \
     DO_FUNC( dbus_message_get_path ); \
+    DO_FUNC( dbus_message_get_sender ); \
     DO_FUNC( dbus_message_get_type ); \
     DO_FUNC( dbus_message_iter_append_basic ); \
     DO_FUNC( dbus_message_iter_close_container ); \
@@ -369,6 +371,18 @@ static BOOL change_connect( void )
     return TRUE;
 }
 
+/* NameOwnerChanged from the bus itself. A match rule with a sender does not say so: it is for broadcasts, and any program can send a signal
+ * of this name straight to a connection. The bus writes the sender into each message. */
+static BOOL is_name_owner_changed( DBusMessage *msg )
+{
+    const char *member = p_dbus_message_get_member( msg );
+    const char *iface = p_dbus_message_get_interface( msg );
+    const char *sender = p_dbus_message_get_sender( msg );
+
+    return p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_SIGNAL && iface && member && sender &&
+           !strcmp( sender, DBUS_SERVICE_DBUS ) && !strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" );
+}
+
 static DWORD change_message( DBusMessage *msg )
 {
     const char *member = p_dbus_message_get_member( msg );
@@ -378,7 +392,7 @@ static DWORD change_message( DBusMessage *msg )
     const char *name;
 
     if (p_dbus_message_get_type( msg ) != DBUS_MESSAGE_TYPE_SIGNAL || !member || !iface || !path) return 0;
-    if (!strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" ) &&
+    if (is_name_owner_changed( msg ) &&
         p_dbus_message_iter_init( msg, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_STRING)
     {
         p_dbus_message_iter_get_basic( &it, &name );
@@ -855,44 +869,64 @@ static NTSTATUS power_profile_set( void *args )
     return STATUS_SUCCESS;
 }
 
-/* logind's "delay" inhibitor: a file descriptor, and the lock lasts until it is closed */
-static NTSTATUS sleep_delay( void *args )
+/* logind's inhibitors: a file descriptor, and the lock lasts until it is closed, by us or by the end of the process.
+ * what: the kind, who, why and the mode */
+static DWORD hold_inhibitor( int *lock_fd, const char *const what[4], BOOL hold )
 {
     static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-    static int lock_fd = -1;
-    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
-    struct sleep_delay_params *params = args;
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     unsigned int i;
+    DWORD err = ERROR_SUCCESS;
 
-    params->err = ERROR_SUCCESS;
-    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
     pthread_mutex_lock( &mutex );
-    if (!params->hold)
+    if (!hold)
     {
-        if (lock_fd >= 0) close( lock_fd );
-        lock_fd = -1;
+        if (*lock_fd >= 0) close( *lock_fd );
+        *lock_fd = -1;
     }
-    else if (lock_fd < 0)
+    else if (*lock_fd < 0)
     {
         msg = load_dbus() ? p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "Inhibit" ) : NULL;
         if (msg)
         {
             p_dbus_message_iter_init_append( msg, &it );
-            for (i = 0; i < ARRAYSIZE(what); i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
+            for (i = 0; i < 4; i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
         }
-        params->err = call_system( msg, &reply );
+        err = call_system( msg, &reply );
         if (msg) p_dbus_message_unref( msg );
-        if (!params->err)
+        if (!err)
         {
             if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UNIX_FD)
-                p_dbus_message_iter_get_basic( &it, &lock_fd );   /* a duplicate, ours to close; close on exec */
-            else params->err = ERROR_GEN_FAILURE;
+                p_dbus_message_iter_get_basic( &it, lock_fd );   /* a duplicate, ours to close; close on exec */
+            else err = ERROR_GEN_FAILURE;
             p_dbus_message_unref( reply );
         }
     }
     pthread_mutex_unlock( &mutex );
+    return err;
+}
+
+static NTSTATUS sleep_delay( void *args )
+{
+    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
+    static int lock_fd = -1;
+    struct sleep_delay_params *params = args;
+
+    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
+    params->err = hold_inhibitor( &lock_fd, what, params->hold );
+    return STATUS_SUCCESS;
+}
+
+/* "idle" and not "sleep": the computer does not go to sleep by itself, but the user can still send it to sleep. logind
+ * gives this lock to every account, also when nobody is logged on. */
+static NTSTATUS idle_inhibit( void *args )
+{
+    static const char *const what[] = { "idle", "WineExplorer", "A Windows program keeps the computer awake", "block" };
+    static int lock_fd = -1;
+    struct power_hold_params *params = args;
+
+    params->err = hold_inhibitor( &lock_fd, what, params->hold );
     return STATUS_SUCCESS;
 }
 
@@ -1507,28 +1541,32 @@ static BOOL hash_password( const char *password, char *out, size_t size )
 }
 
 /* the AccountsService object of a user name */
-static BOOL find_user_path( const char *name, char *path, size_t size )
+/* ERROR_NO_SUCH_USER only when the accounts service says so; one that does not answer is another error */
+static DWORD find_user( const char *name, char *path, size_t size )
 {
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     const char *s;
-    BOOL ok = FALSE;
+    DWORD err;
 
-    if (!valid_utf8( name )) return FALSE;
+    if (!valid_utf8( name )) return ERROR_INVALID_PARAMETER;
     msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "FindUserByName" );
-    if (!msg) return FALSE;
+    if (!msg) return ERROR_NOT_SUPPORTED;
     p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
-    if (!call_system( msg, &reply ))
+    err = call_system( msg, &reply );
+    if (err == ERROR_GEN_FAILURE) err = ERROR_NO_SUCH_USER;   /* org.freedesktop.Accounts.Error.Failed */
+    if (!err)
     {
+        err = ERROR_NO_SUCH_USER;
         if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
         {
             p_dbus_message_iter_get_basic( &it, &s );
-            ok = snprintf( path, size, "%s", s ) < size;
+            if (snprintf( path, size, "%s", s ) < size) err = ERROR_SUCCESS;
         }
         p_dbus_message_unref( reply );
     }
     p_dbus_message_unref( msg );
-    return ok;
+    return err;
 }
 
 static DWORD call_user( const char *path, const char *method, int type, const void *value )
@@ -1613,8 +1651,7 @@ static NTSTATUS root_pass_set( void *args )
     params->password[sizeof(params->password) - 1] = 0;
     if (!params->password[0]) params->err = ERROR_SUCCESS;
     else if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
-    else if (!find_user_path( "root", path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
-    else params->err = set_password( path, params->password );
+    else if (!(params->err = find_user( "root", path, sizeof(path) ))) params->err = set_password( path, params->password );
     explicit_bzero( params->password, sizeof(params->password) );
     return STATUS_SUCCESS;
 }
@@ -1635,16 +1672,27 @@ static NTSTATUS user_create( void *args )
     else if (!name[0] || !valid_utf8( name ) || !valid_utf8( real )) params->err = ERROR_INVALID_PARAMETER;
     else
     {
-        msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "CreateUser" );
-        if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &real,
-                                             DBUS_TYPE_INT32, &type, DBUS_TYPE_INVALID );
-        params->err = call_system( msg, NULL );
-        if (msg) p_dbus_message_unref( msg );
-        if (!params->err && !find_user_path( name, path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
+        params->err = find_user( name, path, sizeof(path) );
+        if (!params->err && !params->begun) params->err = ERROR_USER_EXISTS;
+        else if (!params->err)
+        {
+            /* an earlier call began it, and its reply came too late: what CreateUser had to do */
+            params->err = call_user( path, "SetRealName", DBUS_TYPE_STRING, &real );
+            if (!params->err) params->err = call_user( path, "SetAccountType", DBUS_TYPE_INT32, &type );
+        }
+        else if (params->err == ERROR_NO_SUCH_USER)
+        {
+            msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "CreateUser" );
+            if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &real,
+                                                 DBUS_TYPE_INT32, &type, DBUS_TYPE_INVALID );
+            params->err = call_system( msg, NULL );
+            if (msg) p_dbus_message_unref( msg );
+            if (!params->err) params->err = find_user( name, path, sizeof(path) );
+        }
+        if (!params->err) params->err = call_user( path, "SetXSession", DBUS_TYPE_STRING, &session );
         if (!params->err)
         {
-            call_user( path, "SetXSession", DBUS_TYPE_STRING, &session );
-            call_user( path, "SetSession", DBUS_TYPE_STRING, &session );
+            call_user( path, "SetSession", DBUS_TYPE_STRING, &session );   /* (not every version has it) */
             if (params->password[0]) params->err = set_password( path, params->password );
             else
             {
@@ -1669,8 +1717,7 @@ static NTSTATUS user_set_session( void *args )
     params->name[sizeof(params->name) - 1] = params->session[sizeof(params->session) - 1] = 0;
     if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
     else if (!valid_utf8( params->name ) || !valid_utf8( session )) params->err = ERROR_INVALID_PARAMETER;
-    else if (!find_user_path( params->name, path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
-    else
+    else if (!(params->err = find_user( params->name, path, sizeof(path) )))
     {
         params->err = session[0] ? call_user( path, "SetXSession", DBUS_TYPE_STRING, &session ) : ERROR_SUCCESS;
         if (!params->err) params->err = call_user( path, "SetAutomaticLogin", DBUS_TYPE_BOOLEAN, &autologin );
@@ -1697,7 +1744,7 @@ static DWORD account_path( const char *name, char *path, size_t size )
     if (!load_dbus()) return ERROR_NOT_SUPPORTED;
     if (!name[0]) return own_user_path( path, size );
     if (!valid_account_query( name )) return ERROR_INVALID_PARAMETER;
-    return find_user_path( name, path, size ) ? ERROR_SUCCESS : ERROR_NO_SUCH_USER;
+    return find_user( name, path, size );
 }
 
 /* A user is in the group nopasswdlogin if and only if the password is empty (docs/BLANK_PASSWORDS.md); the shadow file
@@ -1954,6 +2001,56 @@ static BOOL nm_first_wifi( char *path, size_t size )
     return FALSE;
 }
 
+/* a wireless card for which the kernel made no interface: no driver, or one that found no firmware. Adapters at USB do not say
+ * what they are. */
+static BOOL idle_wifi_card( void )
+{
+    static const char devices[] = "/sys/bus/pci/devices";
+    char path[sizeof(devices) + 300], class[16];
+    struct dirent *de;
+    BOOL ret = FALSE;
+    DIR *dir = opendir( devices );
+    FILE *f;
+
+    if (!dir) return FALSE;
+    while (!ret && (de = readdir( dir )))
+    {
+        if (de->d_name[0] == '.') continue;
+        snprintf( path, sizeof(path), "%s/%s/class", devices, de->d_name );
+        if (!(f = fopen( path, "r" ))) continue;
+        ret = fgets( class, sizeof(class), f ) && !strncmp( class, "0x0280", 6 );
+        fclose( f );
+        snprintf( path, sizeof(path), "%s/%s/net", devices, de->d_name );
+        if (!access( path, F_OK )) ret = FALSE;
+    }
+    closedir( dir );
+    return ret;
+}
+
+static NTSTATUS net_wifi_state( void *args )
+{
+    struct net_wifi_state_params *params = args;
+    dbus_bool_t hardware = TRUE, enabled = TRUE, no_firmware = FALSE;
+    struct prop props[] = { { "WirelessHardwareEnabled", DBUS_TYPE_BOOLEAN, &hardware, 0 },
+                            { "WirelessEnabled", DBUS_TYPE_BOOLEAN, &enabled, 0 } };
+    struct prop firmware[] = { { "FirmwareMissing", DBUS_TYPE_BOOLEAN, &no_firmware, 0 } };
+    char dev[128];
+
+    params->state = WEX_WIFI_NONE;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if ((params->err = get_properties( NM_DEST, NM_PATH, NM_IFACE, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    if (!nm_first_wifi( dev, sizeof(dev) ))
+    {
+        if (idle_wifi_card()) params->state = WEX_WIFI_NO_DRIVER;
+        return STATUS_SUCCESS;
+    }
+    get_properties( NM_DEST, dev, NM_DEV, firmware, 1 );
+    if (no_firmware) params->state = WEX_WIFI_NO_DRIVER;
+    else if (!hardware) params->state = WEX_WIFI_SWITCH;
+    else params->state = enabled ? WEX_WIFI_READY : WEX_WIFI_OFF;
+    return STATUS_SUCCESS;
+}
+
 struct saved_ssid { unsigned char bytes[64]; int len; };
 static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out );
 static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen );
@@ -2052,6 +2149,18 @@ static BOOL append_str_var( DBusMessageIter *dict, const char *key, const char *
     return TRUE;
 }
 
+static void append_bool_var( DBusMessageIter *dict, const char *key, dbus_bool_t value )
+{
+    DBusMessageIter entry, var;
+
+    p_dbus_message_iter_open_container( dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry );
+    p_dbus_message_iter_append_basic( &entry, DBUS_TYPE_STRING, &key );
+    p_dbus_message_iter_open_container( &entry, DBUS_TYPE_VARIANT, "b", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_BOOLEAN, &value );
+    p_dbus_message_iter_close_container( &entry, &var );
+    p_dbus_message_iter_close_container( dict, &entry );
+}
+
 static void append_bytes_var( DBusMessageIter *dict, const char *key, const char *bytes, int len )
 {
     DBusMessageIter entry, var, arr;
@@ -2079,15 +2188,16 @@ static void end_section( DBusMessageIter *conn, DBusMessageIter *sec_entry, DBus
     p_dbus_message_iter_close_container( conn, sec_entry );
 }
 
-/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. */
-static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, BOOL sae )
+/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. The profile
+ * is not on the disk, and gone when the attempt fails, whoever is still there to see it; save_profile keeps it. */
+static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, DWORD flags )
 {
     DBusMessage *msg;
-    DBusMessageIter it, conn, se, sd;
+    DBusMessageIter it, conn, se, sd, options;
     const char *any = "/";
 
     if (!valid_utf8( ssid ) || !valid_utf8( passphrase )) return NULL;
-    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
+    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection2" );
     if (!msg) return NULL;
     p_dbus_message_iter_init_append( msg, &it );
     p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
@@ -2099,18 +2209,22 @@ static DBusMessage *wifi_message( const char *dev, const char *ssid, const char 
 
     begin_section( &conn, &se, &sd, "802-11-wireless" );
     append_bytes_var( &sd, "ssid", ssid, (int)strlen( ssid ) );
+    if (flags & WEX_WIFI_JOIN_HIDDEN) append_bool_var( &sd, "hidden", TRUE );
     end_section( &conn, &se, &sd );
 
     if (passphrase[0])
     {
         begin_section( &conn, &se, &sd, "802-11-wireless-security" );
-        append_str_var( &sd, "key-mgmt", sae ? "sae" : "wpa-psk" );
+        append_str_var( &sd, "key-mgmt", flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk" );
         append_str_var( &sd, "psk", passphrase );
         end_section( &conn, &se, &sd );
     }
     p_dbus_message_iter_close_container( &it, &conn );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &dev );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &any );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &options );
+    append_str_var( &options, "persist", "volatile" );
+    p_dbus_message_iter_close_container( &it, &options );
     return msg;
 }
 
@@ -2197,6 +2311,7 @@ static NTSTATUS net_enable( void *args )
 #define NM_REASON_USER_REQUESTED 39 /* NMDeviceStateReason */
 #define NM_FLAGS_NOT_A_PERSONS 0xe  /* NMSettingsConnectionFlags: made by NetworkManager, volatile, external */
 #define NM_UPDATE2_TO_DISK 1
+#define NM_UPDATE2_IN_MEMORY 2
 #define NM_WAIT 90000               /* milliseconds a connection may take: DHCP alone has 45 seconds */
 
 /* the reply of a call without arguments, NULL when it fails */
@@ -3258,12 +3373,15 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
 }
 
 /* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
- * leaves the passwords out, and Update2 keeps those it has when it gets none. */
+ * leaves the passwords out, and Update2 keeps those it has when it gets none. A changed key is on trial: it is in
+ * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops.
+ * NetworkManager itself goes on with it after an attempt that was cut off, until the next restart. The old key that GetSecrets
+ * gives can therefore be one that never worked, or be missing: a failed attempt puts it back in memory, never on the disk. */
 static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
 {
     DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
     DBusMessageIter it, conn, from, sections, entry, args;
-    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    dbus_uint32_t flags = change->psk || change->clear_psk ? NM_UPDATE2_IN_MEMORY : NM_UPDATE2_TO_DISK;
     BOOL has_ip4 = FALSE, has_ip6 = FALSE, has_sec = FALSE;
     const char *name;
     DWORD err;
@@ -3296,6 +3414,26 @@ static DWORD update_profile( const char *path, const struct nm_change *change, c
     err = call_bus( msg, NULL, message, size );
     p_dbus_message_unref( msg );
     p_dbus_message_unref( old );
+    return err;
+}
+
+/* Puts a profile on the disk as NetworkManager has it in its memory. */
+static DWORD save_profile( const char *path, char *message, size_t size )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "Update2" );
+    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    DBusMessageIter it, none;
+    DWORD err;
+
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    err = call_bus( msg, NULL, message, size );
+    p_dbus_message_unref( msg );
     return err;
 }
 
@@ -3830,6 +3968,55 @@ static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup
     return ERROR_SUCCESS;
 }
 
+/* A network with WPA3 refuses a wrong password before it lets the computer in. NetworkManager (seen with 1.52.1) has no reason
+ * for that: it tries for 25 seconds and says that the network was not found. It was, when a scan has seen it since the first
+ * try (since, in seconds of CLOCK_BOOTTIME); the list alone does not say so, it keeps a network that is gone for minutes.
+ * A weak signal and a network that refuses for another reason (too many computers) look the same: WEX_NET_FAIL_UNSURE. */
+static BOOL wifi_with_sae_seen( const char *dev, const char *wanted, int since )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "GetAllAccessPoints" ), *reply;
+    DBusMessageIter it, arr;
+    BOOL found = FALSE;
+    DWORD err;
+
+    if (!msg) return FALSE;
+    err = call_system( msg, &reply );
+    p_dbus_message_unref( msg );
+    if (err) return FALSE;
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); !found && p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const char *path;
+            char ssid[64] = "";
+            dbus_uint32_t rsn = 0;
+            int seen = -1;
+            struct prop ap[] = { { "Ssid", DBUS_TYPE_ARRAY, ssid, sizeof(ssid) }, { "RsnFlags", DBUS_TYPE_UINT32, &rsn, 0 },
+                                 { "LastSeen", DBUS_TYPE_INT32, &seen, 0 } };
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            found = !get_properties( NM_DEST, path, NM_AP, ap, ARRAYSIZE(ap) ) && (rsn & SEC_SAE) && seen >= since &&
+                    !strcmp( ssid, wanted );
+        }
+    p_dbus_message_unref( reply );
+    return found;
+}
+
+/* activate_and_wait for the wireless network ssid; profile is NULL for a saved one, which may have a password */
+static DWORD activate_wifi_and_wait( DBusMessage *msg, const char *dev, char *profile, size_t profile_size,
+                                     struct net_join_wifi_params *params )
+{
+    struct timespec start;
+    DWORD err;
+
+    clock_gettime( CLOCK_BOOTTIME, &start );
+    err = activate_and_wait( msg, dev, profile, profile_size, &params->reason, params->message, sizeof(params->message) );
+    if (err && params->reason == WEX_NET_FAIL_NOT_FOUND && (params->passphrase[0] || !profile) &&
+        wifi_with_sae_seen( dev, params->ssid, start.tv_sec ))
+        params->reason = WEX_NET_FAIL_KEY | WEX_NET_FAIL_UNSURE;
+    return err;
+}
+
 static NTSTATUS net_join_wifi( void *args )
 {
     struct net_join_wifi_params *params = args;
@@ -3845,7 +4032,7 @@ static NTSTATUS net_join_wifi( void *args )
     params->reason = WEX_NET_FAIL_OTHER;
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
     else if (!valid_utf8( params->ssid ) || !valid_utf8( params->passphrase ) ||
-             !valid_wifi_credentials( params->ssid, params->passphrase, params->sae, params->message, sizeof(params->message) ))
+             !valid_wifi_credentials( params->ssid, params->passphrase, params->flags & WEX_WIFI_JOIN_SAE, params->message, sizeof(params->message) ))
         params->err = ERROR_INVALID_PARAMETER;
     else if (find_wifi_profile( params->ssid, saved, sizeof(saved) ))
     {
@@ -3857,8 +4044,11 @@ static NTSTATUS net_join_wifi( void *args )
             if (!params->err)
             {
                 dbus_uint32_t psk_flags = 0;
-                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
-                                            params->sae ? "sae" : "wpa-psk", &psk_flags };
+                /* The flag comes from the list of networks, and anybody can put one of this name on the air. A profile with WPA3 keeps it as
+                 * long as the network is seen with WPA3 at all: with WPA2 the new password could be guessed from what is sent. */
+                BOOL sae = (params->flags & WEX_WIFI_JOIN_SAE) ||
+                           (backup.has_key_mgmt && !strcmp( backup.key_mgmt, "sae" ) && wifi_with_sae_seen( dev, params->ssid, 0 ));
+                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE, sae ? "sae" : "wpa-psk", &psk_flags };
                 params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
                 updated = !params->err;
             }
@@ -3873,9 +4063,10 @@ static NTSTATUS net_join_wifi( void *args )
             {
                 p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &conn, DBUS_TYPE_OBJECT_PATH, &device,
                                             DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
-                params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
+                params->err = activate_wifi_and_wait( msg, dev, NULL, 0, params );
                 p_dbus_message_unref( msg );
             }
+            if (!params->err && updated) params->err = save_profile( saved, params->message, sizeof(params->message) );
             if (params->err && updated)
             {
                 BOOL restore_psk = backup.has_psk;
@@ -3919,12 +4110,13 @@ static NTSTATUS net_join_wifi( void *args )
     }
     else
     {
-        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
+        msg = wifi_message( dev, params->ssid, params->passphrase, params->flags );
         if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
         else
         {
-            params->err = activate_and_wait( msg, dev, profile, sizeof(profile), &params->reason, params->message, sizeof(params->message) );
+            params->err = activate_wifi_and_wait( msg, dev, profile, sizeof(profile), params );
             p_dbus_message_unref( msg );
+            if (!params->err) params->err = save_profile( profile, params->message, sizeof(params->message) );
             /* the profile was made for this attempt: one with a wrong key would be tried again and again */
             if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
         }
@@ -3960,6 +4152,8 @@ static NTSTATUS dns_flush( void *args )
 static DBusConnection *agent_conn;
 static pthread_t agent_thread;
 static BOOL agent_running;
+static BOOL agent_lost;           /* the registration is gone, with the bus or with the polkit that had it */
+static char agent_polkit[256];    /* the bus name of the polkit that has it */
 static pthread_mutex_t agent_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t agent_cond = PTHREAD_COND_INITIALIZER;
 static WEX_AGENT_EVENT event_queue[EVENT_QUEUE];
@@ -4064,12 +4258,33 @@ bad:
     }
 }
 
+/* No dbus_connection_flush here: while agent_loop runs it takes the connection back each time before a flush gets it, so
+ * the flush can wait for ever, and the password window with it. The loop itself sends the answer within 200 ms. */
+static void finish_pending( int i, const char *error_name )   /* agent_mutex held */
+{
+    DBusMessage *r;
+    if (error_name) r = p_dbus_message_new_error( pending[i].msg, error_name, "cancelled" );
+    else r = p_dbus_message_new_method_return( pending[i].msg );
+    p_dbus_connection_send( agent_conn, r, NULL );
+    p_dbus_message_unref( r );
+    p_dbus_message_unref( pending[i].msg );
+    pending[i].msg = NULL;
+}
+
+static int find_pending( const char *cookie )   /* agent_mutex held; -1: answered or withdrawn */
+{
+    int i;
+    for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, cookie )) return i;
+    return -1;
+}
+
 static void handle_cancel( DBusMessage *msg )
 {
     DBusMessageIter it;
     const char *cookie;
     WEX_AGENT_EVENT ev;
     DBusMessage *r;
+    int i;
 
     if (p_dbus_message_iter_init( msg, &it ))
     {
@@ -4079,6 +4294,8 @@ static void handle_cancel( DBusMessage *msg )
         snprintf( ev.cookie, sizeof(ev.cookie), "%s", cookie );
         pthread_mutex_lock( &agent_mutex );
         push_event( &ev );
+        /* its place is free again: the window closes without an answer */
+        if ((i = find_pending( ev.cookie )) >= 0) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         pthread_mutex_unlock( &agent_mutex );
     }
     r = p_dbus_message_new_method_return( msg );
@@ -4086,12 +4303,50 @@ static void handle_cancel( DBusMessage *msg )
     p_dbus_message_unref( r );
 }
 
+/* A polkit that was restarted knows nothing of its agents. (One that only went away is started by the next request.) */
+static BOOL is_new_polkit( DBusMessage *msg )
+{
+    DBusMessageIter it;
+    const char *name[3];   /* the name, its old and its new owner */
+    int i;
+
+    if (!p_dbus_message_iter_init( msg, &it )) return FALSE;
+    for (i = 0; i < 3; i++, p_dbus_message_iter_next( &it ))
+    {
+        if (p_dbus_message_iter_get_arg_type( &it ) != DBUS_TYPE_STRING) return FALSE;
+        p_dbus_message_iter_get_basic( &it, &name[i] );
+    }
+    return !strcmp( name[0], PK_DEST ) && name[2][0] && strcmp( name[2], agent_polkit );
+}
+
+/* The windows that are open close, and agent_next_event says WEX_EVENT_STOP: the caller stops the agent and registers anew */
+static void agent_is_lost(void)
+{
+    WEX_AGENT_EVENT ev;
+    int i;
+
+    pthread_mutex_lock( &agent_mutex );
+    for (i = 0; i < MAX_PENDING; i++)
+    {
+        if (!pending[i].msg) continue;
+        memset( &ev, 0, sizeof(ev) );
+        ev.type = WEX_EVENT_CANCEL;
+        memcpy( ev.cookie, pending[i].cookie, sizeof(ev.cookie) );
+        push_event( &ev );
+    }
+    agent_lost = TRUE;
+    pthread_cond_broadcast( &agent_cond );
+    pthread_mutex_unlock( &agent_mutex );
+}
+
 static void *agent_loop( void *arg )
 {
-    while (agent_running)
+    BOOL lost = FALSE;
+
+    while (agent_running && !lost)
     {
         DBusMessage *msg;
-        p_dbus_connection_read_write( agent_conn, 200 );
+        lost = !p_dbus_connection_read_write( agent_conn, 200 );   /* the bus is gone */
         while ((msg = p_dbus_connection_pop_message( agent_conn )))
         {
             if (p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_METHOD_CALL)
@@ -4103,9 +4358,11 @@ static void *agent_loop( void *arg )
                     else if (!strcmp( member, "CancelAuthentication" )) handle_cancel( msg );
                 }
             }
+            else if (is_name_owner_changed( msg ) && is_new_polkit( msg )) lost = TRUE;
             p_dbus_message_unref( msg );
         }
     }
+    if (lost) agent_is_lost();
     return NULL;
 }
 
@@ -4127,20 +4384,21 @@ static BOOL session_id_from_path( const char *path, char *out, size_t size )
     return n > 0;
 }
 
-static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
+/* ERROR_NO_SUCH_LOGON_SESSION: logind says that there is none; any other error may be gone the next time */
+static DWORD get_session_id( DBusConnection *conn, char *out, size_t size )
 {
     const char *env = getenv( "XDG_SESSION_ID" );
     DBusMessage *msg, *reply;
     DBusError err;
     dbus_uint32_t pid = getpid();
     const char *path;
-    BOOL ok = FALSE;
+    DWORD ret = ERROR_NO_SUCH_LOGON_SESSION;
 
     if (env && *env)
     {
-        if (!valid_utf8( env )) return FALSE;
+        if (!valid_utf8( env )) return ERROR_NO_SUCH_LOGON_SESSION;
         snprintf( out, size, "%s", env );
-        return TRUE;
+        return ERROR_SUCCESS;
     }
 
     msg = p_dbus_message_new_method_call( "org.freedesktop.login1", "/org/freedesktop/login1",
@@ -4149,19 +4407,32 @@ static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
     p_dbus_error_init( &err );
     reply = p_dbus_connection_send_with_reply_and_block( conn, msg, 5000, &err );
     p_dbus_message_unref( msg );
-    if (!reply) { p_dbus_error_free( &err ); return FALSE; }
+    if (!reply)
+    {
+        if (!p_dbus_error_has_name( &err, "org.freedesktop.login1.NoSessionForPID" )) ret = map_error( &err );
+        p_dbus_error_free( &err );
+        return ret;
+    }
     {
         DBusMessageIter it;
         if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
         {
             p_dbus_message_iter_get_basic( &it, &path );
-            ok = session_id_from_path( path, out, size );
+            if (session_id_from_path( path, out, size )) ret = ERROR_SUCCESS;
         }
     }
     p_dbus_message_unref( reply );
-    return ok;
+    return ret;
 }
 
+static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
+{
+    return !get_session_id( conn, out, size );
+}
+
+/* One try to register, on a connection of its own: polkit drops a registration with its connection, so one that it only
+ * gets to after our time is up is not in the way of the next. ERROR_MOD_NOT_FOUND and ERROR_NO_SUCH_LOGON_SESSION: there is
+ * no use in another try. Blocks for up to 15 seconds; WexAgentStart calls it on the agent's thread. */
 static NTSTATUS agent_start( void *args )
 {
     struct agent_start_params *params = args;
@@ -4170,10 +4441,11 @@ static NTSTATUS agent_start( void *args )
     DBusMessageIter it, st, arr, dict, var;
     char session[64];
     const char *kind = "unix-session", *key = "session-id", *locale = "en_US.UTF-8", *objpath = AGENT_PATH, *sid = session;
+    const char *sender;
 
     params->err = ERROR_SUCCESS;
     if (agent_running) return STATUS_SUCCESS;
-    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!load_dbus()) { params->err = ERROR_MOD_NOT_FOUND; return STATUS_SUCCESS; }
 
     p_dbus_error_init( &err );
     if (!(agent_conn = p_dbus_bus_get_private( DBUS_BUS_SYSTEM, &err )))
@@ -4184,10 +4456,19 @@ static NTSTATUS agent_start( void *args )
     }
     p_dbus_connection_set_exit_on_disconnect( agent_conn, FALSE );
 
-    if (!find_session_id( agent_conn, session, sizeof(session)))
+    if ((params->err = get_session_id( agent_conn, session, sizeof(session) )))
     {
-        WARN( "no login session found, cannot register as polkit agent\n" );
-        params->err = ERROR_NOT_SUPPORTED;
+        WARN( "no login session found (%u), cannot register as polkit agent\n", (unsigned int)params->err );
+        goto fail;
+    }
+
+    /* before the registration, so that no restart of polkit is missed */
+    p_dbus_bus_add_match( agent_conn, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+                          "member='NameOwnerChanged',arg0='" PK_DEST "'", &err );
+    if (p_dbus_error_is_set( &err ))
+    {
+        params->err = map_error( &err );
+        p_dbus_error_free( &err );
         goto fail;
     }
 
@@ -4216,10 +4497,20 @@ static NTSTATUS agent_start( void *args )
         p_dbus_error_free( &err );
         goto fail;
     }
+    snprintf( agent_polkit, sizeof(agent_polkit), "%s", (sender = p_dbus_message_get_sender( reply )) ? sender : "" );
     p_dbus_message_unref( reply );
 
-    agent_running = TRUE;
-    pthread_create( &agent_thread, NULL, agent_loop, NULL );
+    pthread_mutex_lock( &agent_mutex );
+    ev_count = 0;
+    agent_lost = FALSE;
+    agent_running = TRUE;   /* before the thread, which ends when it is not set */
+    if (pthread_create( &agent_thread, NULL, agent_loop, NULL ))
+    {
+        agent_running = FALSE;
+        params->err = ERROR_NO_SYSTEM_RESOURCES;
+    }
+    pthread_mutex_unlock( &agent_mutex );
+    if (params->err) goto fail;
     TRACE( "polkit agent registered for session %s\n", session );
     return STATUS_SUCCESS;
 
@@ -4235,7 +4526,7 @@ static NTSTATUS agent_next_event( void *args )
     struct agent_next_event_params *params = args;
 
     pthread_mutex_lock( &agent_mutex );
-    while (!ev_count && agent_running) pthread_cond_wait( &agent_cond, &agent_mutex );
+    while (!ev_count && agent_running && !agent_lost) pthread_cond_wait( &agent_cond, &agent_mutex );
     if (ev_count)
     {
         params->event = event_queue[ev_head];
@@ -4252,18 +4543,6 @@ static NTSTATUS agent_next_event( void *args )
     return STATUS_SUCCESS;
 }
 
-static void finish_pending( int i, const char *error_name )
-{
-    DBusMessage *r;
-    if (error_name) r = p_dbus_message_new_error( pending[i].msg, error_name, "cancelled" );
-    else r = p_dbus_message_new_method_return( pending[i].msg );
-    p_dbus_connection_send( agent_conn, r, NULL );
-    p_dbus_connection_flush( agent_conn );
-    p_dbus_message_unref( r );
-    p_dbus_message_unref( pending[i].msg );
-    pending[i].msg = NULL;
-}
-
 static NTSTATUS agent_respond( void *args )
 {
     struct agent_respond_params *params = args;
@@ -4274,21 +4553,29 @@ static NTSTATUS agent_respond( void *args )
     params->password[WEX_PASSWORD_UTF8_MAX - 1] = 0;
 
     pthread_mutex_lock( &agent_mutex );
-    for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, params->cookie )) break;
-    pthread_mutex_unlock( &agent_mutex );
-    if (i == MAX_PENDING) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
-
-    if (params->cancel)
+    if ((i = find_pending( params->cookie )) < 0) params->err = ERROR_NOT_FOUND;
+    else if (params->cancel)
     {
         finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         params->err = ERROR_CANCELLED;
     }
-    else if (polkit_authorize( params->user, params->cookie, params->password ))
+    else
     {
-        finish_pending( i, NULL );
-        params->err = ERROR_SUCCESS;
+        BOOL authorized;
+
+        pthread_mutex_unlock( &agent_mutex );
+        authorized = polkit_authorize( params->user, params->cookie, params->password );
+        pthread_mutex_lock( &agent_mutex );
+        /* it may have been withdrawn meanwhile, and its place taken by another */
+        if ((i = find_pending( params->cookie )) < 0) params->err = ERROR_NOT_FOUND;
+        else if (authorized)
+        {
+            finish_pending( i, NULL );
+            params->err = ERROR_SUCCESS;
+        }
+        else params->err = ERROR_ACCESS_DENIED;        /* leave it pending so the dialog can retry */
     }
-    else params->err = ERROR_ACCESS_DENIED;        /* leave it pending so the dialog can retry */
+    pthread_mutex_unlock( &agent_mutex );
 
     memset( params->password, 0, sizeof(params->password) );
     return STATUS_SUCCESS;
@@ -4297,16 +4584,21 @@ static NTSTATUS agent_respond( void *args )
 static NTSTATUS agent_stop( void *args )
 {
     struct agent_stop_params *params = args;
+    BOOL running;
     int i;
 
     params->err = ERROR_SUCCESS;
-    if (!agent_running) return STATUS_SUCCESS;
     pthread_mutex_lock( &agent_mutex );
+    running = agent_running;   /* (one of two callers ends it: WexAgentStop, and the agent's own thread) */
     agent_running = FALSE;
     pthread_cond_broadcast( &agent_cond );
     pthread_mutex_unlock( &agent_mutex );
+    if (!running) return STATUS_SUCCESS;
     pthread_join( agent_thread, NULL );
+    pthread_mutex_lock( &agent_mutex );   /* (a password window can still answer) */
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
+    pthread_mutex_unlock( &agent_mutex );
+    p_dbus_connection_flush( agent_conn );   /* (the loop has ended) */
     p_dbus_connection_close( agent_conn );
     p_dbus_connection_unref( agent_conn );
     agent_conn = NULL;
@@ -4479,6 +4771,7 @@ STUB( net_set_ip, struct net_set_ip_params )
 STUB( net_action, struct net_action_params )
 STUB( net_rename, struct net_rename_params )
 STUB( net_join_wifi, struct net_join_wifi_params )
+STUB( net_wifi_state, struct net_wifi_state_params )
 STUB( dns_flush, struct dns_flush_params )
 STUB( users_list, struct users_list_params )
 STUB( locale_set, struct locale_set_params )
@@ -4489,6 +4782,7 @@ STUB( console_session, struct console_session_params )
 STUB( power_info_get, struct power_info_get_params )
 STUB( power_profile_set, struct power_profile_set_params )
 STUB( sleep_delay, struct sleep_delay_params )
+STUB( idle_inhibit, struct power_hold_params )
 STUB( account_get, struct account_get_params )
 STUB( account_set_picture, struct account_set_picture_params )
 STUB( update_status, struct update_status_params )

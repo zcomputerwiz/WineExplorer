@@ -259,25 +259,22 @@ static bool is_banner_line(const char *s)
     return strncmp(s, "=== ", 4) == 0 || strcmp(s, "===") == 0;
 }
 
-bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size_t max_cols)
+size_t wex_last_meaningful_lines(const char *path, char out[][WEX_LOG_LINE], size_t max, size_t max_cols)
 {
-    if (!out || out_size == 0) {
-        return false;
-    }
-    out[0] = '\0';
-    if (!path || !path[0]) {
-        return false;
+    size_t count = 0;
+
+    if (!out || max == 0 || !path || !path[0]) {
+        return 0;
     }
 
     FILE *f = fopen(path, "r");
     if (!f) {
-        return false;
+        return 0;
     }
 
     char raw[1024];
-    char clean[512];
-    char last_meaningful[512] = "";
-    char last_nonblank[512] = "";
+    char clean[WEX_LOG_LINE];
+    char last_nonblank[WEX_LOG_LINE] = "";
 
     while (fgets(raw, sizeof(raw), f)) {
         size_t rlen = strlen(raw);
@@ -290,34 +287,28 @@ bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size
         if (clean[0] != '\0') {
             snprintf(last_nonblank, sizeof(last_nonblank), "%s", clean);
             if (!is_banner_line(clean)) {
-                snprintf(last_meaningful, sizeof(last_meaningful), "%s", clean);
+                if (count == max) {
+                    memmove(out[0], out[1], (max - 1) * sizeof(out[0]));
+                    --count;
+                }
+                memcpy(out[count++], clean, sizeof(clean));
             }
         }
     }
     fclose(f);
 
-    const char *chosen = last_meaningful[0] ? last_meaningful : last_nonblank;
-    if (!chosen[0]) {
-        return false;
+    if (count == 0 && last_nonblank[0]) {
+        memcpy(out[count++], last_nonblank, sizeof(last_nonblank));
     }
-
-    size_t limit = max_cols;
-    if (limit == 0 || limit >= out_size) {
-        limit = out_size - 1;
-    }
-    size_t clen = strlen(chosen);
-    if (clen > limit) {
-        memcpy(out, chosen, limit);
-        out[limit] = '\0';
-        if (limit >= 3) {
-            out[limit - 3] = '.';
-            out[limit - 2] = '.';
-            out[limit - 1] = '.';
+    for (size_t i = 0; i < count; ++i) {
+        if (max_cols != 0 && strlen(out[i]) > max_cols) {
+            out[i][max_cols] = '\0';
+            if (max_cols >= 3) {
+                memcpy(out[i] + max_cols - 3, "...", 3);
+            }
         }
-    } else {
-        memcpy(out, chosen, clen + 1);
     }
-    return true;
+    return count;
 }
 
 bool wex_uefi_start_missing(const char *path)

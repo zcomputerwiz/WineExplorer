@@ -140,7 +140,8 @@ image() {
     for a in 32 64; do
         cc=x86_64-w64-mingw32-gcc; [ $a = 32 ] && cc=i686-w64-mingw32-gcc
         $cc -O2 -o "/var/tmp/wex-probes/safeboot-probe$a.exe" "$REPO/installer/tests/safeboot-probe.c" -ladvapi32 -luser32 &&
-            $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 ||
+            $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 &&
+            $cc -O2 -I"$REPO/src/include" -o "/var/tmp/wex-probes/accounts-chain-probe$a.exe" "$REPO/scripts/accounts_chain_probe.c" ||
             return 1
     done
     x86_64-w64-mingw32-gcc -O2 -municode -o /var/tmp/wex-probes/tierprobe64.exe "$REPO/scripts/system-tier-probe.c" -ladvapi32 -lntdll || return 1

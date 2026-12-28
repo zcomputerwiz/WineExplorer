@@ -80,7 +80,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
     FUNC(XLookupKeysym) FUNC(XGrabPointer) FUNC(XUngrabPointer) FUNC(XCreateFontCursor) FUNC(XFreeCursor) \
-    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard)
+    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard) FUNC(XCreateWindow)
 /* libXext, optional: without it no client gets _NET_WM_SYNC_REQUEST */
 #define XSYNC_FUNCS \
     FUNC(XSyncQueryExtension) FUNC(XSyncInitialize) FUNC(XSyncQueryCounter) FUNC(XSyncCreateAlarm) \
@@ -131,6 +131,7 @@ struct client
     BOOL   managed;
     int    ignore_unmaps; /* unmaps caused by reparenting a mapped window */
     RECT   screen;        /* client area on the screen, as last configured */
+    POINT  place;         /* its place in the host's X window */
     /* EWMH _NET_WM_SYNC_REQUEST, for clients that list it and give a counter (sync_request) */
     XSyncCounter sync_counter;   /* None without the protocol */
     XSyncAlarm   sync_alarm;     /* fires when the counter reaches sync_base + sync_count */
@@ -882,6 +883,7 @@ static void *wm_loop( void *arg )
 {
     struct pollfd fds[2];
     BOOL pending;
+    DWORD ended;
 
     fds[0].fd = ConnectionNumber( display );
     fds[1].fd = wake_pipe[0];
@@ -896,6 +898,7 @@ static void *wm_loop( void *arg )
             handle_event( &event );
         }
         compose_paint();
+        if ((ended = compose_ended())) push_simple( WEX_WM_COMPOSITION, 0, ended );
         pXFlush( display );
         /* Queries made while painting can read events into Xlib's queue. Do
          * not sleep waiting for socket bytes that Xlib has already consumed. */
@@ -1098,7 +1101,7 @@ NTSTATUS composition_set( void *args )
         if (!params->enabled) params->err = ERROR_SUCCESS;
         return STATUS_SUCCESS;
     }
-    params->err = compose_set( display, root, desktop_window, &x_error, params->enabled );
+    params->err = compose_set( display, root, desktop_window, &x_error, params->enabled, params->slow_ms );
     end_call();
     return STATUS_SUCCESS;
 }
@@ -1217,6 +1220,8 @@ NTSTATUS x11_wm_manage( void *args )
             client->managed = TRUE;
             client->parent = params->parent;
             client->screen = params->screen;
+            client->place.x = rc->left;
+            client->place.y = rc->top;
             grab_input( window, TRUE );
             pXSync( display, False );
             if (x_error) WARN( "input grabs on %lx failed, error %d\n", window, x_error );
@@ -1234,6 +1239,15 @@ NTSTATUS x11_wm_manage( void *args )
     }
     end_call();
     return STATUS_SUCCESS;
+}
+
+/* Has the program draw its window again, with all windows in it: a window without a background covers it and goes. */
+static void redraw_client( const struct client *client, const RECT *rc )
+{
+    Window cover = pXCreateWindow( display, client->parent, rc->left, rc->top, max( 1, rc->right - rc->left ),
+                                   max( 1, rc->bottom - rc->top ), 0, CopyFromParent, InputOutput, CopyFromParent, 0, NULL );
+    pXMapWindow( display, cover );
+    pXDestroyWindow( display, cover );
 }
 
 NTSTATUS x11_wm_configure( void *args )
@@ -1254,6 +1268,11 @@ NTSTATUS x11_wm_configure( void *args )
         if (resize) sync_request( client );   /* EWMH: before the resize */
         pXMoveResizeWindow( display, client->window, rc->left, rc->top, max( 1, rc->right - rc->left ),
                             max( 1, rc->bottom - rc->top ) );
+        /* A frame with another caption or border was painted before this, over the edge of the program's window at its old
+         * place, and the X server moves those pixels along (BINT-96). A program that gets another size draws anyway. */
+        if (!resize && (rc->left != client->place.x || rc->top != client->place.y)) redraw_client( client, rc );
+        client->place.x = rc->left;
+        client->place.y = rc->top;
         send_configure( client );
     }
     end_call();
@@ -1445,7 +1464,7 @@ NTSTATUS x11_wm_stop( void *args )
     params->err = ERROR_SUCCESS;
     if (!running) return STATUS_SUCCESS;
     pthread_mutex_lock( &x_mutex );
-    compose_set( display, root, desktop_window, &x_error, FALSE );
+    compose_set( display, root, desktop_window, &x_error, FALSE, 0 );
     while (client_count) release_client( &clients[0], &clients[0].screen );
     pXDeleteProperty( display, root, atoms[NET_SUPPORTING_WM_CHECK] );
     pXDeleteProperty( display, root, atoms[NET_CLIENT_LIST] );

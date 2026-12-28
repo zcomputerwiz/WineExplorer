@@ -311,6 +311,100 @@ static int tamper( const char *path, const char *spare )
     return 0;
 }
 
+/* Two real services for the names of the service manager's control pipes. "svcnames OUT", in a low account, makes the names that the next
+ * services would get and waits for a client: "client=none", or the client's SID and what the maker may do as it. "svcplain OUT" runs and
+ * says which name it was given. */
+static const char *svc_out;
+static BOOL svc_names;
+static SERVICE_STATUS_HANDLE svc_handle;
+
+static void svc_line( const char *format, ... )
+{
+    FILE *out = fopen( svc_out, "a" );
+    va_list args;
+
+    if (!out) return;
+    va_start( args, format );
+    vfprintf( out, format, args );
+    va_end( args );
+    fclose( out );
+}
+
+static void svc_state( DWORD state )
+{
+    SERVICE_STATUS status = { SERVICE_WIN32_OWN_PROCESS, state };
+
+    SetServiceStatus( svc_handle, &status );
+}
+
+static void WINAPI svc_control( DWORD control )
+{
+}
+
+static DWORD svc_current_name(void)
+{
+    DWORD value = 0, len = sizeof(value);
+
+    RegGetValueA( HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent", NULL, RRF_RT_REG_DWORD, NULL, &value, &len );
+    return value;
+}
+
+static void svc_make_names(void)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    HANDLE pipes[3], events[3];
+    OVERLAPPED ov[3] = {{0}};
+    DWORD value = svc_current_name(), len, i, made = 0, got;
+    char name[64], *str;
+    BYTE buf[256];
+
+    ConvertStringSecurityDescriptorToSecurityDescriptorA( "D:(A;;GA;;;SY)(A;;GA;;;LS)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL );
+    for (i = 0; i < 3; i++)
+    {
+        sprintf( name, "\\\\.\\pipe\\net\\NtControlPipe%lu", value + 1 + i );
+        pipes[i] = CreateNamedPipeA( name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE | PIPE_WAIT, 10, 256, 256, 10000, &sa );
+        if (pipes[i] != INVALID_HANDLE_VALUE) made++;
+        events[i] = ov[i].hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
+        if (!ConnectNamedPipe( pipes[i], &ov[i] ) && GetLastError() == ERROR_PIPE_CONNECTED) SetEvent( events[i] );
+    }
+    svc_line( "made=%lu first=%lu\n", made, value + 1 );
+    got = WaitForMultipleObjects( 3, events, FALSE, 15000 );
+    if (got >= 3) svc_line( "client=none\n" );
+    else
+    {
+        SECURITY_IMPERSONATION_LEVEL level = 0;
+        HANDLE token = NULL;
+
+        strcpy( name, "?" );   /* (no read before: a service that has connected waits for its start message and writes nothing) */
+        if (ImpersonateNamedPipeClient( pipes[got] ) && OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
+        {
+            if (GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ) && ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &str ))
+                lstrcpynA( name, str, sizeof(name) );
+            GetTokenInformation( token, TokenImpersonationLevel, &level, sizeof(level), &len );
+        }
+        RevertToSelf();
+        svc_line( "client=%s level=%u\n", name, level );
+    }
+}
+
+static void WINAPI svc_main( DWORD argc, char **argv )
+{
+    svc_handle = RegisterServiceCtrlHandlerA( "", svc_control );
+    svc_state( SERVICE_RUNNING );
+    if (svc_names) svc_make_names();
+    else svc_line( "plain=running current=%lu\n", svc_current_name() );
+    svc_state( SERVICE_STOPPED );
+}
+
+static int svc( const char *path, BOOL names )
+{
+    SERVICE_TABLE_ENTRYA table[] = { { (char *)"", svc_main }, { NULL, NULL } };
+
+    svc_out = path;
+    svc_names = names;
+    return StartServiceCtrlDispatcherA( table ) ? 0 : 1;
+}
+
 int main( int argc, char **argv )
 {
     if (argc == 4 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), 0 );
@@ -318,8 +412,10 @@ int main( int argc, char **argv )
     if (argc == 4 && !strcmp( argv[1], "tamper" )) return tamper( argv[2], argv[3] );
     if (argc == 2 && !strcmp( argv[1], "silent" )) return silent();
     if (argc == 3 && !strcmp( argv[1], "squat" )) return squat( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "svcnames" )) return svc( argv[2], TRUE );
+    if (argc == 3 && !strcmp( argv[1], "svcplain" )) return svc( argv[2], FALSE );
     if (argc == 5 && !strcmp( argv[1], "shexec" )) return shexec( argv[2], argv[3], argv[4] );
-    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | squat OUT | tamper FILE SPARE | shexec IMAGE ARGS OUT\n" );
+    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | squat OUT | svcnames OUT | svcplain OUT | tamper FILE SPARE | shexec IMAGE ARGS OUT\n" );
     return 2;
 }
 

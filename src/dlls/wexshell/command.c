@@ -25,6 +25,7 @@
 #include <shlwapi.h>
 #include "wexshell.h"
 #include "wexbrowse.h"
+#include "wexsearch.h"
 #include "wexfilenames.h"
 #include "wextheme.h"
 #include "wexpower.h"
@@ -40,24 +41,28 @@ typedef struct parametersTAG {
     WCHAR   selection[MAX_PATH];
 } parameters_struct;
 
-static WCHAR *copy_path_string(WCHAR *target, WCHAR *source)
+/* A path that is too long for the target (a deep folder of the Linux file system) leaves it empty, as if none were given:
+ * its beginning would be another folder. */
+static WCHAR *copy_path_string(WCHAR *target, size_t size, WCHAR *source)
 {
-    INT i = 0;
+    const WCHAR *path;
+    WCHAR end = ',';
+    size_t len;
 
     while (iswspace(*source)) source++;
+    if (*source == '\"') end = *source++;
+    path = source;
+    while (*source && *source != end) source++;
+    len = source - path;
+    if (end == '\"' && *source) source++;
 
-    if (*source == '\"')
+    if (len >= size)
     {
-        source ++;
-        while (*source && *source != '\"') target[i++] = *source++;
-        target[i] = 0;
-        if (*source) source++;
+        WARN("path of %Iu characters left out: %s\n", len, debugstr_wn(path, len));
+        len = 0;
     }
-    else
-    {
-        while (*source && *source != ',') target[i++] = *source++;
-        target[i] = 0;
-    }
+    memcpy(target, path, len * sizeof(WCHAR));
+    target[len] = 0;
     PathRemoveBackslashW(target);
     return source;
 }
@@ -95,6 +100,7 @@ static void copy_path_root(LPWSTR root, LPWSTR path)
  * [/cd,object] Specifies the root level of the view
  * [/root,object] Specifies the root level of the view
  * [/select,object] parent folder is opened and specified object is selected
+ * [::{E17D4FC0-...},folder] Search Results, with the folder to look in (SHFindFiles); it is kept as the selection
  */
 static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
 {
@@ -137,17 +143,17 @@ static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
         else if (wcsnicmp(p, arg_cd, len_cd )==0)
         {
             p += len_cd;
-            p = copy_path_string(parameters->root,p);
+            p = copy_path_string(parameters->root, ARRAY_SIZE(parameters->root), p);
         }
         else if (wcsnicmp(p, arg_root, len_root )==0)
         {
             p += len_root;
-            p = copy_path_string(parameters->root,p);
+            p = copy_path_string(parameters->root, ARRAY_SIZE(parameters->root), p);
         }
         else if (wcsnicmp(p, arg_select, len_select )==0)
         {
             p += len_select;
-            p = copy_path_string(parameters->selection,p);
+            p = copy_path_string(parameters->selection, ARRAY_SIZE(parameters->selection), p);
             if (!parameters->root[0])
                 copy_path_root(parameters->root,
                                parameters->selection);
@@ -158,7 +164,7 @@ static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
             WCHAR file[MAX_PATH];
             p += 7;
             while (*p == ' ') p++;
-            copy_path_string(file, p);
+            copy_path_string(file, ARRAY_SIZE(file), p);
             theme_apply_file(file);
             ExitProcess(0);
         }
@@ -187,7 +193,9 @@ static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
         else
         {
             /* left over command line is generally the path to be opened */
-            copy_path_string(parameters->root,p);
+            p = copy_path_string(parameters->root, ARRAY_SIZE(parameters->root), p);
+            if (*p == ',' && !wcsicmp(parameters->root, FIND_FOLDER_PATH))
+                copy_path_string(parameters->selection, ARRAY_SIZE(parameters->selection), p + 1);
             break;
         }
     }

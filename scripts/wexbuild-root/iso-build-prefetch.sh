@@ -7,7 +7,7 @@ R=/root/WE-prefetch
 cd "$R"
 echo "=== assemble $(date)"; bash scripts/assemble.sh
 mkdir -p build/wow64 && cd build/wow64
-echo "=== configure $(date)"; ../../wine/configure --enable-archs=i386,x86_64 --prefix="$PWD/install"
+echo "=== configure $(date)"; bash "$R/installer/configure-wine.sh"
 echo "=== make $(date)"; make -j16
 cd "$R"
 echo "=== package $(date)"; BUILD_DIR="$R/build/wow64" bash installer/package-wine.sh

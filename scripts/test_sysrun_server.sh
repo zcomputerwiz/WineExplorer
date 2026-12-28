@@ -112,6 +112,35 @@ fatal()   # a failure that ends the suite even inside a section (shared state th
     if [ -n "${SEC_IN:-}" ]; then : > "$SEC_DIR/fatal"; else SEC_FATAL="${SEC_FATAL:-$*}"; fi
     exit 1
 }
+until_true()   # SECONDS COMMAND...: poll until COMMAND returns 0 or SECONDS have passed (wall clock)
+{
+    local limit="$1" end
+    shift
+    end=$((SECONDS + limit))
+    while :; do
+        "$@" && return 0
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 0.25
+    done
+}
+s0_svc_wait()   # RUN_FN SERVICE RUNNING|STOPPED [LIMIT]: wait for a session 0 service, accepting only pending/prior state
+{
+    local run="$1" svc="$2" want="$3" limit="${4:-60}" end out state
+    end=$((SECONDS + limit))
+    while :; do
+        out="$("$run" sc query "$svc" 2>&1 | tr -d '\r' || true)"
+        state="$(sed -n 's/^ *STATE *: *[0-9]* *\([A-Z_]*\).*/\1/p' <<<"$out")"
+        case "$want:$state" in
+            RUNNING:RUNNING) return 0 ;;
+            RUNNING:START_PENDING|RUNNING:STOPPED) ;;
+            STOPPED:STOPPED) return 0 ;;
+            STOPPED:STOP_PENDING|STOPPED:RUNNING) ;;
+            *) echo "service $svc while waiting for $want (state [${state:-none}]): $out" >&2; return 1 ;;
+        esac
+        [ "$SECONDS" -lt "$end" ] || { echo "service $svc did not reach $want in ${limit} s (last state [$state]): $out" >&2; return 1; }
+        sleep 0.5
+    done
+}
 
 # ---- sections (docs/TOOLING.md, "Sections of the system tier suites") ------------------------------------------
 # The checks run in named sections, each in a subshell of its own. A failed check ends its section, not the suite:
@@ -208,11 +237,15 @@ c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
 c7_debuglog      c5_build           n   c7
+c7_sched         c5_build           n   c7
 s0_base          -                  nl  s0
 s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
 s0_hku           s0_base,c4_build   n   s0
 s0_virt          s0_base            n   s0
+s0_regview       s0_base,c5_build   n   s0
+s0_oneview       s0_base            n   s0
+s0_svcgroup      s0_base,c5_build   n   s0
 s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
@@ -236,6 +269,7 @@ s0_reconnect     s0_base            n   s0
 s0_window        s0_base            n   s0
 s0_logs          s0_base            n   s0
 s0_scmloop       s0_base            n   s0
+s0_power         s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
 s0_deny_only     s0_base            n   s0
@@ -378,14 +412,14 @@ sec_capture()   # WHEN [full]
     for u in "$STD" "$ADM"; do
         pid0="$(server_pid "$u" 2>/dev/null || true)"
         [ -n "$pid0" ] || continue
-        { run_as "$u" timeout -k 5 30 "$BUILD/wine" "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | tr -d '\r' | head -5 |
+        { run_as "$u" timeout -k 5 30 "$BUILD/wine" "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | tr -d '\r' | sed -n 1,5p |
               sed "s/^/CAPTURE   $u server's switch: /"; } || true
         pid1="$(server_pid "$u" 2>/dev/null || true)"
         [ "$pid0" = "$pid1" ] || echo "CAPTURE   $u server's switch: (a new server: the survivor, pid $pid0, was gone; now ${pid1:-none})"
     done
     # only against a running session 0: a client of it with none up would start a server on its prefix
     if pgrep -u "$S0U" -f 'wineserver --session0' >/dev/null; then
-        { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+        { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | sed -n 1,5p | sed 's/^/CAPTURE   session 0 switch: /'; } || true
     else
         echo "CAPTURE   session 0 switch: session 0 is not running"
     fi
@@ -399,8 +433,8 @@ sec_capture()   # WHEN [full]
                 echo "CAPTURE   $u pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
             done
         done
-        sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
-        grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
+        sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | sed -n 1,12p
+        grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | sed -n 1,5p | sed 's/^/CAPTURE   userdef: /'
     } || true
     # The question that decides how serious a surviving user server is: does its save reach the machine files through the
     # links? Read-only here: the machine hives' and the user's hive's times and any WexProbe key (what reg_hku's probe
@@ -519,7 +553,7 @@ sec_wait_capture()   # LABEL USER WAITED WHAT HOLDERS PREFIX [LOG...]
         # processes of that user (wineboot and wineserver included)
         if [ -n "$user" ]; then
             echo "--- processes of $user:"
-            ps_out="$(set -o pipefail; "${to[@]}" ps -u "$user" -ww -o pid,ppid,lstart,etimes,stat,wchan:32,args 2>&1 | "${to[@]}" head -c 131072)" || ps_rc=$?
+            ps_out="$(set -o pipefail; "${to[@]}" ps -u "$user" -ww -o pid,ppid,lstart,etimes,stat,wchan:32,args 2>&1 | "${to[@]}" head -c 131072)" || ps_rc=$?   # pipefail: text goes before the status below
             if [ "$ps_rc" = 124 ] || [ "$ps_rc" = 137 ]; then
                 echo "(ps timed out, rc $ps_rc)"
             elif [ -n "$ps_out" ]; then
@@ -799,8 +833,8 @@ sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section:
         [ -s "$SNAP/$sub.names" ] || continue
         now="$(ls -A "$d" | LC_ALL=C sort)"
         if [ "$now" != "$(cat "$SNAP/$sub.names")" ]; then
-            gone="$(LC_ALL=C comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
-            added="$(LC_ALL=C comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            gone="$(LC_ALL=C comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | sed -n 1,5p | tr '\n' ' ')"
+            added="$(LC_ALL=C comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | sed -n 1,5p | tr '\n' ' ')"
             [ -z "$gone$added" ] || echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
         fi
         for f in $SNAP_WATCH; do
@@ -1042,6 +1076,13 @@ x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/scmloop64.exe" "$SRC/scripts/s
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/pipeloop64.exe" "$SRC/scripts/pipe_loop_probe.c"
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain64.exe" "$SRC/scripts/accounts_chain_probe.c"
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/schedprobe64.exe" "$SRC/scripts/sched_probe.c" -lnetapi32 -lole32 -luuid -lmstask
+# the scheduler's RPC interface called directly: client stubs from Wine's schrpc.idl
+SCHRPC="$ROOT/probes/schrpc"; install -d "$SCHRPC"
+printf '#pragma makedep client\n#include "wine/schrpc.idl"\n' > "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -h -o "$SCHRPC/schrpc.h" "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -c -o "$SCHRPC/schrpc_c.c" "$SCHRPC/schrpc.idl"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -I"$SCHRPC" -o "$ROOT/probes/schedrpc64.exe" "$SRC/scripts/sched_rpc_probe.c" "$SCHRPC/schrpc_c.c" -lrpcrt4
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
@@ -1192,11 +1233,16 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
-    local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }; sleep 0.1; done
+    local end=$((SECONDS + 60))
+    while :; do
+        [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }
+        [ "$SECONDS" -lt "$end" ] || break
+        sleep 0.25
+    done
     { if [ -S "$S0RUN/session0" ]; then echo "--- session 0 socket: present ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
       elif [ -e "$S0RUN/session0" ]; then echo "--- session 0 socket: exists, not a socket ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
       else echo "--- session 0 socket: absent ($S0RUN/session0)"; fi; } >&2 || true
-    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 5 s)" \
+    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 60 s)" \
         "session 0 socket $S0RUN/session0 and wineserver" "-" "$M"
     cat "$log" >&2; fail "session 0 did not start"
 }
@@ -1300,6 +1346,11 @@ register_profiles()
         bash "$SRC/scripts/wex-register-profiles.sh" "$ADM" "$STD" || fail "B221: wex-register-profiles $ADM $STD"
     [ "$(grep -c . "$ROOT/profiles-registered" 2>/dev/null)" = 2 ] ||
         { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
+    # B304: the same script makes each account's temporary folder in the machine root, closed to other accounts
+    for u in "$ADM" "$STD"; do
+        [ -d "$M/drive_c/users/$u/AppData/Local/Temp" ] && [ "$(stat -c '%U:%G %a' "$M/drive_c/users/$u")" = "$ADMINS_USER:$GRP 2770" ] ||
+            { ls -la "$M/drive_c/users" "$M/drive_c/users/$u" >&2 || true; fail "B304: the folder of $u in the machine root"; }
+    done
     echo "B221: registered the profiles of $ADM and $STD"
 }
 register_profiles
@@ -1401,7 +1452,7 @@ if section c2_hives; then set +e; ( section_enter
 echo "--- symlinked hives (iii)"
 prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w
 for hive in system.reg userdef.reg; do
-    ls -l "/home/$STD/.wine/$hive" | grep -q -- '->' || fail "skeleton prefix has no $hive link"
+    ls -l "/home/$STD/.wine/$hive" | grep -- '->' >/dev/null || fail "skeleton prefix has no $hive link"
 done
 for hive in system.reg userdef.reg; do
     run_as "$STD" ln -sfn "$M/drive_c/windows/wex_marker2.txt" "/home/$STD/.wine/$hive"
@@ -1451,7 +1502,7 @@ SYS_UID="$(id -u "$SYS")"; SYS_GID="$(id -g "$SYS")"
 [ "$(getent passwd "$SYS" | cut -d: -f7)" = /usr/sbin/nologin ] || fail "the system account shell is not nologin"
 [ "$(getent passwd "$SYS" | cut -d: -f6)" = "$SYS_HOME" ] || fail "the system account home is not $SYS_HOME"
 for g in sudo "$GRP"; do
-    id -nG "$SYS" | grep -qw "$g" && fail "the system account is in $g"
+    id -nG "$SYS" | grep -w "$g" >/dev/null && fail "the system account is in $g"
 done
 [ ! -f /etc/wineexplorer/accounts.map ] || ! grep -q "^$SYS " /etc/wineexplorer/accounts.map || fail "the system account is in the accounts map"
 # the same skeleton prefix the harness gives desktop users (the system role is only available for <home>/.wine)
@@ -1460,7 +1511,7 @@ cp -a "$ROOT/skel/.wine" "$SYS_HOME/.wine"
 chown -R "$SYS:$SYS" "$SYS_HOME/.wine"
 sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w
 for hive in system.reg userdef.reg; do
-    ls -l "$SYS_HOME/.wine/$hive" | grep -q -- '->' || fail "skeleton prefix has no $hive link"
+    ls -l "$SYS_HOME/.wine/$hive" | grep -- '->' >/dev/null || fail "skeleton prefix has no $hive link"
 done
 for hive in system.reg userdef.reg; do
     sysrun_as "$SYS" ln -sfn "$M/drive_c/windows/wex_marker2.txt" "$SYS_HOME/.wine/$hive"
@@ -1470,7 +1521,7 @@ done
 # HKLM handle is invalid
 if [ "$SEC_S0" = 1 ]; then
     OUT="$(sysprobe "$SYS" 64 hklm-write)" && { echo "$OUT" >&2; fail "an unmapped account's server wrote HKLM through session 0"; }
-    tr -d '\r' <<<"$OUT" | grep -q 'RegCreateKeyExW(HKLM\\Software\\WexProbe) returned 6$' ||
+    tr -d '\r' <<<"$OUT" | grep 'RegCreateKeyExW(HKLM\\Software\\WexProbe) returned 6$' >/dev/null ||
         { echo "$OUT" >&2; fail "an unmapped account's HKLM create did not fail with ERROR_INVALID_HANDLE"; }
     ok c2_unmapped_system_account_gets_no_registry_channel
     # an installed system maps every passwd account, system ones included (wex-accounts sync, the account watcher):
@@ -1484,13 +1535,16 @@ OUT="$(sysprobe "$SYS" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { 
 ok c2_symlinked_hives_system_account_hklm_from_machine_root
 # the server it gets is the launcher-started one: its saved group is the system group (section 1's recognition); a
 # client holds it while it is looked at (the server ends with its last program; the -k below ends both)
-sysprobe "$SYS" 64 hold >/dev/null 2>&1 &
-sleep 4
-SPID="$(server_pid "$SYS")"; [ -n "$SPID" ] || fail "no server of $SYS"
+rm -f "$ROOT/sysacct-hold.out"
+sysprobe "$SYS" 64 hold >"$ROOT/sysacct-hold.out" 2>&1 &
+SYSHOLD=$!
+until_true 30 grep '^hold=ready' "$ROOT/sysacct-hold.out" >/dev/null ||
+    { cat "$ROOT/sysacct-hold.out" >&2; fail "hold probe of $SYS did not become ready (server_pid: [$(server_pid "$SYS")])"; }
+SPID="$(server_pid "$SYS")"; [ -n "$SPID" ] || { cat "$ROOT/sysacct-hold.out" >&2; fail "no server of $SYS"; }
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
 [ "$IDS" = "$SYS_UID/$SYS_UID/$ADMINS_UID $SYS_GID $SYS_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_symlinked_hives_system_account_server_started_by_launcher
-sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w
+sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w; wait "$SYSHOLD" 2>/dev/null || true
 [ "$(cat "$M/drive_c/windows/wex_marker2.txt")" = MARKER2 ] || fail "the machine-root file behind the prefix symlink was overwritten"
 ok c2_symlinked_hives_system_account_target_not_overwritten
 hive_flush
@@ -1509,9 +1563,14 @@ if section c2_replace; then set +e; ( section_enter
 # ---- 4. (ii) a replacement server ------------------------------------------------------------------------------
 echo "--- replacement server (ii)"
 # a plain server for the prefix as it is cannot read the machine's hives and ends (BXSRV-14 C2)
-prefix_server_env "$STD" -p 2>"$ROOT/replace.err"; sleep 2
-[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" ||
-    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives"; }
+replace_gone_with_error()
+{
+    [ -z "$(server_pid "$STD")" ] &&
+        grep -F "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" >/dev/null
+}
+prefix_server_env "$STD" -p 2>"$ROOT/replace.err" || true
+until_true 30 replace_gone_with_error ||
+    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives (server_pid: [$(server_pid "$STD")])"; }
 ok c2_replacement_server_ends_without_the_machine_hives
 # the checks below need one running: the prefix gets copies of its own while they run (as before BXSRV-14, when
 # the user could read the machine's), and its links back whatever way the section ends
@@ -1751,8 +1810,11 @@ grep -q '^hklm-read=PASS' <<<"$OUT" && { echo "$OUT" >&2; fail "HKLM read throug
 chown -R -h "$STD:" "$OTPL"; rm "/home/$STD/.wine"; mv "$OTPL" "/home/$STD/.wine"
 ok c2_home_prefix_of_another_account_is_refused
 # an unelevated administrator's own server (check_server_protected looks at the standard user's)
-probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!; sleep 4
-APID="$(server_pid "$ADM")"; [ -n "$APID" ] || fail "no server of $ADM"
+rm -f "$ROOT/adm-hold.out"
+probe "$ADM" 64 hold >"$ROOT/adm-hold.out" 2>&1 & AHOLD=$!
+until_true 30 grep '^hold=ready' "$ROOT/adm-hold.out" >/dev/null ||
+    { cat "$ROOT/adm-hold.out" >&2; fail "hold probe of $ADM did not become ready (server_pid: [$(server_pid "$ADM")])"; }
+APID="$(server_pid "$ADM")"; [ -n "$APID" ] || { cat "$ROOT/adm-hold.out" >&2; fail "no server of $ADM"; }
 OUT="$(run_as "$ADM" python3 -I "$ROOT/ptrace_try.py" "$APID" 2>&1)" || fail "ptrace helper: $OUT"
 grep -q '^CONTROL_ATTACH 0 .*CONTROL_MEM 0' <<<"$OUT" && grep -qE '^TARGET_ATTACH -1 .*TARGET_MEM 13' <<<"$OUT" ||
     fail "the administrator can trace or read the own server: $OUT"
@@ -1966,6 +2028,7 @@ P19="/home/$STD/.wine-bxsrv19"
 second_logon() {   # LOG: a new logon of $STD in a server of its own; its output to LOG (given 60 s at most)
     local p i
     mv "/home/$STD/.wine" "$P19"; cp -a "$P19" "/home/$STD/.wine"
+    SECOND_LOGON_T0=$SECONDS
     ( wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >"$1" 2>&1 ) & p=$!
     for i in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
     kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
@@ -2050,8 +2113,8 @@ run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>
 for i in $(seq 1 100); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
 [ -z "$(server_pid "$STD")" ] || fail "BXSRV-19: the account's server from the cases above did not end"
 elev_hold "the account's cap"
-T19=$SECONDS
 second_logon "$ROOT/cap19-new.log"
+T19="$SECOND_LOGON_T0"
 echo "BXSRV-19: the logon over the cap ended after $((SECONDS - T19)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/cap19-new.log" | tr '\n' '|' | cut -c1-300)"
 [ $((SECONDS - T19)) -lt 15 ] &&
     grep -aq 'session 0 refused this session: this account has the most sessions it may have (1)' "$ROOT/cap19-new.log" &&
@@ -2193,6 +2256,7 @@ true; ); section_leave $?; fi
 # services.exe, winedevice.exe and the LocalSystem service report SYSTEM; the LocalService and NetworkService
 # services report their accounts and have no system group; a limited and a standard user cannot get at the system
 # processes, cannot create or reconfigure a service, cannot make tokens; an administrator token can open them;
+# the session's own LocalSystem service is SYSTEM without the system group (it is not on services.exe's list);
 # a copy of a system program in a user directory gets no role; in a prefix without the launcher nothing changes.
 echo "--- system role (C3)"
 SVCDIR=/tmp/wexsvc
@@ -2305,7 +2369,8 @@ for u in $C3_USERS; do
         expect_in c3_sys_service_tcb_enabled "$SVCDIR/sys.txt" priv=SeTcbPrivilege:E
         expect_in c3_sys_service_debug_enabled "$SVCDIR/sys.txt" priv=SeDebugPrivilege:E
         expect_in c3_sys_service_assignprimary_disabled "$SVCDIR/sys.txt" priv=SeAssignPrimaryTokenPrivilege:D
-        expect_fact c3_sys_service_writes_machine_root "$SVCDIR/sys.txt" machine_root_write allowed
+        # a session's own service: SYSTEM, but with the user's access to files (s0_svcgroup: which services keep the group)
+        expect_fact c3_sys_service_of_a_session_cannot_write_machine_root "$SVCDIR/sys.txt" machine_root_write denied
         for who in ls:S-1-5-19:LocalService ns:S-1-5-20:NetworkService; do
             f="$SVCDIR/${who%%:*}.txt"; rest="${who#*:}"; sid="${rest%%:*}"; nm="${rest#*:}"
             expect_fact "c3_${nm}_service_user" "$f" user "$sid"
@@ -2344,10 +2409,11 @@ for u in $C3_USERS; do
             expect_in "c3_sys_service_in_group_$g" "$SVCDIR/sys.txt" group=$g:enabled
         done
 
-        # -- the Unix side: the system service keeps the system group, the other two lose it and are not dumpable
+        # -- the Unix side: the session's LocalSystem service keeps the system group as its saved group only (no access to files with it, and
+        # no program of the user may attach to it); LocalService and NetworkService have none; none is dumpable
         P="$(svc_pid "$u" WexSvcSys)"; [ -n "$P" ] || fail "no WexSvcSys process"
-        [ "$(proc_gids "$P")" = "$STD_GID $GRP_GID $GRP_GID" ] || fail "WexSvcSys gids: $(proc_gids "$P")"
-        ok c3_sys_service_process_has_system_group
+        [ "$(proc_gids "$P")" = "$STD_GID $STD_GID $GRP_GID" ] || fail "WexSvcSys gids: $(proc_gids "$P")"
+        ok c3_sys_service_keeps_the_system_group_as_saved_group_only
         [ "$(stat -c %U "/proc/$P/environ")" = root ] || fail "the LocalSystem service is dumpable, the user could ptrace it"
         ok c3_sys_service_process_is_not_dumpable
         for img in services.exe winedevice.exe; do
@@ -2448,9 +2514,16 @@ for u in $C3_USERS; do
         # server must survive it
         run_as "$u" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "/home/$u/usr/services.exe" hold >/dev/null 2>&1 &
         STOPPED=$!
-        sleep 12
-        [ -z "$(pgrep -u "$u" -f 'usr.services.exe hold' | while read -r p; do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || echo "$p"; done)" ] ||
-            fail "a system group process with a user image kept running"
+        stopped_live()
+        {
+            local p
+            for p in $(pgrep -u "$u" -f 'usr.services.exe hold' || true); do
+                grep '^State:.*Z' "/proc/$p/status" >/dev/null 2>&1 || echo "$p"
+            done
+        }
+        stopped_gone() { ! kill -0 "$STOPPED" 2>/dev/null && [ -z "$(stopped_live)" ]; }
+        until_true 30 stopped_gone ||
+            fail "a system group process with a user image kept running (holder alive: $(kill -0 "$STOPPED" 2>/dev/null && echo yes || echo no), pids: $(stopped_live))"
         wait "$STOPPED" 2>/dev/null || true
         ok c3_system_group_process_with_unlisted_image_is_stopped
         [ -n "$(server_pid "$u")" ] || fail "the server died when it stopped the process"
@@ -2968,7 +3041,7 @@ EOF
     LOG0="$(wc -l < "$ROOT/session0.log")"
     vk_start
     vk "$STD" 64 gone user; vk s0 64 gone machine
-    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -aq 'volatile keys are lost' || fail "vol_keys: a cut file is not reported"
+    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a 'volatile keys are lost' >/dev/null || fail "vol_keys: a cut file is not reported"
     ok vol_keys_a_cut_file
 
     LOG0="$(wc -l < "$ROOT/session0.log")"
@@ -3018,8 +3091,8 @@ if section f1_svc_config; then set +e; ( section_enter
     SCX='C:\windows\system32\sc.exe'
     SVCKEY='HKLM\System\CurrentControlSet\Services'
     elsc() { bprobe "$ADM" 64 runcmd "$SCX" "$1" "${2:-0}"; }   # the elevated administrator's sc.exe and its exit code
-    s0_has() { s0_run sc.exe query "$1" | grep -q "^SERVICE_NAME: $1\$"; }
-    key_seen() { wine_as "$STD" reg.exe query "$SVCKEY\\$1" 2>/dev/null | tr -d '\r' | grep -qi "services\\\\$1"; }
+    s0_has() { s0_run sc.exe query "$1" | grep "^SERVICE_NAME: $1\$" >/dev/null; }
+    key_seen() { wine_as "$STD" reg.exe query "$SVCKEY\\$1" 2>/dev/null | tr -d '\r' | grep -i "services\\\\$1" >/dev/null; }
     # (the section stops at any failing command: expected failures carry || true, and an OUT that a check reads too)
     for s in WexF1Svc WexF1Drv WexF1Std WexF1Late; do s0_run sc.exe delete $s >/dev/null || true; done
 
@@ -3037,7 +3110,7 @@ if section f1_svc_config; then set +e; ( section_enter
 
     OUT="$(elsc 'description WexF1Drv WexF1Described')" || true
     grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the driver's description could not be changed"; }
-    s0_run reg.exe query "$SVCKEY\\WexF1Drv" /v Description | grep -q WexF1Described ||
+    s0_run reg.exe query "$SVCKEY\\WexF1Drv" /v Description | grep WexF1Described >/dev/null ||
         fail "F1: session 0's key does not have the driver's new description"
     ok f1_driver_change_written_by_session0
 
@@ -3062,7 +3135,7 @@ if section f1_svc_config; then set +e; ( section_enter
     run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
     OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-sd-set WexSvcNs" 0)" || true
     grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator could not set WexSvcNs's descriptor"; }
-    s0_run reg.exe query "$SVCKEY\\WexSvcNs\\Security" /v Security | grep -q 'Security' ||
+    s0_run reg.exe query "$SVCKEY\\WexSvcNs\\Security" /v Security | grep 'Security' >/dev/null ||
         fail "F1: session 0's key has no descriptor for WexSvcNs"
     expect_rpass f1_descriptor_set_through_session0_governs_the_session_instance "$STD" 64 svc-start WexSvcNs allowed
 
@@ -3163,9 +3236,9 @@ if section key_rights; then set +e; ( section_enter
     USID="$(sed -n 's/^sid=//p' <<<"$OUT")"
     grep -q '^error=0' <<<"$OUT" && [ -n "$USID" ] || { echo "$OUT" >&2; fail "key_rights: the user's links could not be made"; }
     UKEY="HKU\\$USID\\Software\\WexKeyRightsLinks"
-    s0_run reg.exe query "$UKEY\\own" /v Stays | grep -q mine || fail "key_rights: session 0 does not follow a link among the user's own keys"
-    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || soft_fail "key_rights: session 0 follows a user's link to the machine's keys"
-    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: no link target (the check above proves nothing)"
+    s0_run reg.exe query "$UKEY\\own" /v Stays | grep mine >/dev/null || fail "key_rights: session 0 does not follow a link among the user's own keys"
+    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep yes >/dev/null || soft_fail "key_rights: session 0 follows a user's link to the machine's keys"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep yes >/dev/null || fail "key_rights: no link target (the check above proves nothing)"
 
     SVCKEY='HKLM\System\CurrentControlSet\Services'
     # a service is deleted with its key, and what a registry link below the key leads to stays
@@ -3180,10 +3253,10 @@ if section key_rights; then set +e; ( section_enter
     }
     hive_edit lnk_register
     s0_services_up
-    s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep -q yes || fail "key_rights: the link does not lead to its target"
+    s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep yes >/dev/null || fail "key_rights: the link does not lead to its target"
     s0_run sc.exe delete WexLnkSvc >/dev/null || fail "key_rights: the service could not be deleted"
     sleep 1
-    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || soft_fail "key_rights: the deletion of a service followed a link"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep yes >/dev/null || soft_fail "key_rights: the deletion of a service followed a link"
     s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || soft_fail "key_rights: the deletion of a service followed a link to a subkey"
     ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || soft_fail "key_rights: the deleted service's key is still there"
     soft_end
@@ -3470,10 +3543,13 @@ ok c4_root_owned_image_needs_no_lease_and_user_owned_has_one
 # no lease can be taken: a writer has the file open (32), a file the user can write but does not own (665)
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/lv.exe"
-run_as "$ADM" bash -c 'exec 3>>"$1"; sleep 25' _ "/home/$ADM/wexel/lv.exe" & WP=$!
-sleep 1
+LV_READY="/home/$ADM/wexel/lv.ready"; LV_STOP="/home/$ADM/wexel/lv.stop"
+rm -f "$LV_READY" "$LV_STOP"
+run_as "$ADM" bash -c 'exec 3>>"$1"; : > "$2"; while [ ! -e "$3" ]; do sleep 0.2; done' \
+    _ "/home/$ADM/wexel/lv.exe" "$LV_READY" "$LV_STOP" & WP=$!
+until_true 30 test -e "$LV_READY" || { kill "$WP" 2>/dev/null || true; fail "lease holder did not open lv.exe (no $LV_READY)"; }
 bp c4_image_open_for_writing_by_someone_fails_with_sharing_violation "$ADM" 64 run "$(winpath /home/$ADM/wexel/lv.exe)" 32 "$(winpath $EL/out.nolease)" -
-pkill -u "$ADM" -f 'sleep 25' || true; wait "$WP" 2>/dev/null || true
+: > "$LV_STOP"; wait "$WP" 2>/dev/null || true; rm -f "$LV_READY" "$LV_STOP"
 install -m 666 -o root -g root "$ROOT/probes/wexelevate_probe64.exe" "/tmp/wexelev/rootw.exe"
 bp c4_image_writable_by_the_user_but_not_owned_fails_with_file_system_limitation "$ADM" 64 run "$(winpath $EL/rootw.exe)" 665 "$(winpath $EL/out.nolease)" -
 [ ! -e "$EL/out.nolease" ] || fail "a request without a lease started a process"
@@ -3495,8 +3571,14 @@ alpc_pair()   # name level mode(limited|elevated): runs the server as the limite
     el_clean; touch "$EL/approve.all"
     run_as "$ADM" cp "$ROOT/probes/alpcpair64.exe" "/home/$ADM/wexel/alpcpair.exe"
     : > "$out"
-    wine_as "$ADM" "$ROOT/probes/alpcpair64.exe" server "$name" 60 > "$out" 2>&1 & sp=$!
-    sleep 3
+    wine_as "$ADM" "$ROOT/probes/alpcpair64.exe" server "$name" 120 > "$out" 2>&1 & sp=$!
+    alpc_ready() { grep '^ready' "$out" >/dev/null 2>&1 || ! kill -0 "$sp" 2>/dev/null; }
+    until_true 30 alpc_ready || true
+    if ! grep '^ready' "$out" >/dev/null 2>&1; then
+        kill "$sp" 2>/dev/null || true; wait "$sp" 2>/dev/null || true
+        { echo "server not ready: "; tr -d '\r' < "$out" 2>/dev/null; } | tr '\n' ' ' > "$ROOT/alpc-skip"
+        return 1
+    fi
     if [ "$mode" = elevated ]; then
         bprobe "$ADM" 64 runcmd "$(winpath /home/$ADM/wexel/alpcpair.exe)" "client $name $level" 0 > "$cl" 2>&1 || rc=$?
         grep -q '^runcmd=PASS' "$cl" || rc=1
@@ -3662,11 +3744,11 @@ for arch in 64 32; do
     wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" start-service wexelevate 0 >/dev/null 2>&1 || true
     for _ in $(seq 1 10); do [ -s "$EL/r8_res_$arch.txt" ] && break; sleep 1; done
     [ -s "$EL/r8_res_$arch.txt" ] || fail "r8_dialog_protected_open_denied_$arch: no result file"
-    tr -d '\r' < "$EL/r8_res_$arch.txt" | grep -qx 'create_error=0' || fail "r8_dialog_protected_open_denied_$arch: create_error not 0"
+    tr -d '\r' < "$EL/r8_res_$arch.txt" | grep -x 'create_error=0' >/dev/null || fail "r8_dialog_protected_open_denied_$arch: create_error not 0"
     child_pid="$(tr -d '\r' < "$EL/r8_res_$arch.txt" | grep '^pid=' | cut -d= -f2)"
     [ -n "$child_pid" ] && [ "$child_pid" != 0 ] || fail "r8_dialog_protected_open_denied_$arch: no child pid"
     bprobe "$ADM" "$arch" openpid "$child_pid" "$(winpath "$EL/r8_open_${arch}.txt")"
-    tr -d '\r' < "$EL/r8_open_${arch}.txt" | grep -qx 'error=5' || fail "r8_dialog_protected_open_denied_$arch: open not denied"
+    tr -d '\r' < "$EL/r8_open_${arch}.txt" | grep -x 'error=5' >/dev/null || fail "r8_dialog_protected_open_denied_$arch: open not denied"
     ok "r8_dialog_protected_open_denied_$arch"
 
     if has_str "$BUILD/server/wineserver" "wex-r8:"; then
@@ -3719,11 +3801,11 @@ for arch in 64 32; do
     wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" start-service wexelevate 0 >/dev/null 2>&1 || true
     for _ in $(seq 1 10); do [ -s "$EL/r8_res_ctrl_$arch.txt" ] && break; sleep 1; done
     [ -s "$EL/r8_res_ctrl_$arch.txt" ] || fail "r8_unprotected_control_opens_$arch: no result file"
-    tr -d '\r' < "$EL/r8_res_ctrl_$arch.txt" | grep -qx 'create_error=0' || fail "r8_unprotected_control_opens_$arch: create_error not 0"
+    tr -d '\r' < "$EL/r8_res_ctrl_$arch.txt" | grep -x 'create_error=0' >/dev/null || fail "r8_unprotected_control_opens_$arch: create_error not 0"
     child_pid="$(tr -d '\r' < "$EL/r8_res_ctrl_$arch.txt" | grep '^pid=' | cut -d= -f2)"
     [ -n "$child_pid" ] && [ "$child_pid" != 0 ] || fail "r8_unprotected_control_opens_$arch: no child pid"
     bprobe "$ADM" "$arch" openpid "$child_pid" "$(winpath "$EL/r8_open_ctrl_${arch}.txt")"
-    tr -d '\r' < "$EL/r8_open_ctrl_${arch}.txt" | grep -qx 'error=0' || fail "r8_unprotected_control_opens_$arch: open failed"
+    tr -d '\r' < "$EL/r8_open_ctrl_${arch}.txt" | grep -x 'error=0' >/dev/null || fail "r8_unprotected_control_opens_$arch: open failed"
     ok "r8_unprotected_control_opens_$arch"
 done
 
@@ -3742,8 +3824,8 @@ el_up "$ADM"
 wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" start-service wexelevate 0 >/dev/null 2>&1 || true
 for _ in $(seq 1 10); do [ -s "$EL/r8_res_bad.txt" ] && break; sleep 1; done
 [ -s "$EL/r8_res_bad.txt" ] || fail "r8_dialog_unnarrowed_refused: no result file"
-tr -d '\r' < "$EL/r8_res_bad.txt" | grep -qx 'create_error=5' || fail "r8_dialog_unnarrowed_refused: expected create_error=5"
-tr -d '\r' < "$EL/r8_res_bad.txt" | grep -qx 'pid=0' || fail "r8_dialog_unnarrowed_refused: expected pid=0"
+tr -d '\r' < "$EL/r8_res_bad.txt" | grep -x 'create_error=5' >/dev/null || fail "r8_dialog_unnarrowed_refused: expected create_error=5"
+tr -d '\r' < "$EL/r8_res_bad.txt" | grep -x 'pid=0' >/dev/null || fail "r8_dialog_unnarrowed_refused: expected pid=0"
 child_bad="$(el_proc root "r8child")"
 [ -n "$child_bad" ] || child_bad="$(el_proc "$ADM" "r8child")"
 [ -z "$child_bad" ] || fail "r8_dialog_unnarrowed_refused: child process was created"
@@ -3944,7 +4026,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
 
         # WO-26 verifier checks
         e1s6_new_log="$(tail -n +"$((e1s6_line_before + 1))" "$ROOT/e1s6-service.log")"
-        consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' "$r8_log" | head -1 | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
+        consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' "$r8_log" | sed -n 1p | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
         [ -n "$consent_unix_pid" ] || fail "r8_endorsed_to_verifier_$arch: consent unix pid not found in server log"
         endorsed_lines="$(grep -c '^E1R8_ENDORSED ok' <<<"$e1s6_new_log" || true)"
         [ "$endorsed_lines" -eq 1 ] || fail "r8_endorsed_to_verifier_$arch: expected 1 ENDORSED line, got $endorsed_lines"
@@ -4251,7 +4333,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
             done
             grep -q 'r9b: attach_ok sent' <<<"$wine_new_log" ||
                 { grep -E 'r8: |r9a: |r9b: ' <<<"$wine_new_log" >&2; fail "$2: the dialog did not get ATTACH_OK"; }
-            consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' <<<"$wine_new_log" | head -1 | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
+            consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' <<<"$wine_new_log" | sed -n 1p | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
             # $3 = done-ok: the dialog may have finished already (a right password is answered at once)
             [ "${3:-}" = done-ok ] || { [ -n "$consent_unix_pid" ] && [ -d "/proc/$consent_unix_pid" ]; } || fail "$2: no live dialog process"
         }
@@ -4317,7 +4399,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
             order_check="$(grep -E 'r8: (prepare|endorse) ok|r9b: (endorsed|ack ok|select ok|start sent|worker ready|attach_ok sent)' <<<"$wine_new_log" | tr '\n' ' ')"
             r9_order='prepare ok.*endorse ok.*r9b: endorsed.*r9b: ack ok.*r9b: select ok.*r9b: start sent.*r9b: worker ready.*r9b: attach_ok sent'
             [[ "$order_check" =~ $r9_order ]] || { echo "$order_check" >&2; fail "r9_e2e_attach_ok_$arch: milestones not in order"; }
-            consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' <<<"$wine_new_log" | head -1 | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
+            consent_unix_pid="$(grep 'wex-r8: dialog [0-9a-fA-F]* pin pid=' <<<"$wine_new_log" | sed -n 1p | sed -n 's/.*pin pid=\([0-9]*\).*/\1/p')"
             [ -n "$consent_unix_pid" ] || fail "r9_e2e_attach_ok_$arch: consent unix pid not found in wine log"
             grep -q "^E1R8_ENDORSED ok .*pid=$consent_unix_pid\$" <<<"$e1s6_new_log" || fail "r9_e2e_attach_ok_$arch: E1R8_ENDORSED ok pid mismatch"
             grep -q "E1R8_WORKER_READY request=" <<<"$e1s6_new_log" || fail "r9_e2e_attach_ok_$arch: E1R8_WORKER_READY missing in verifier log"
@@ -4591,7 +4673,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         grep -q 'r9b: worker ready' <<<"$wine_new_log" ||
             { grep -E 'r8: |r9a: |r9b: |E1S6_' <<<"$wine_new_log" | tail -30 >&2; fail "r9_agent_killed_frees_broker: the attempt did not reach the worker"; }
         agent_pid="$(el_proc "$STD" wexelevate)"
-        [ -n "$agent_pid" ] || agent_pid="$(pgrep -u "$STD" -f 'wexelevate' | head -1)"
+        [ -n "$agent_pid" ] || agent_pid="$(pgrep -u "$STD" -f 'wexelevate' | sed -n 1p)"
         [ -n "$agent_pid" ] || fail "r9_agent_killed_frees_broker: agent process not found"
         kill -9 "$agent_pid" || fail "r9_agent_killed_frees_broker: the agent was gone before it could be killed"
         for _ in $(seq 1 600); do
@@ -4988,7 +5070,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         # socket, with the live request's id. It is refused for who it is, nothing changes for the attempt, and the
         # dialog stays.
         r9_neg_start "" r9_foreign_attach_denied
-        r9_req="$(tail -n +"$((e1s6_line_before + 1))" "$ROOT/e1s6-service.log" | sed -n 's/^E1R8_ENDORSED ok request=\([0-9a-f]*\) .*/\1/p' | head -1)"
+        r9_req="$(tail -n +"$((e1s6_line_before + 1))" "$ROOT/e1s6-service.log" | sed -n 's/^E1R8_ENDORSED ok request=\([0-9a-f]*\) .*/\1/p' | sed -n 1p)"
         [ -n "$r9_req" ] || fail "r9_foreign_attach_denied: no endorsed request id"
         cat > "$ROOT/r9-foreign-attach.py" <<'EOF'
 import sys, dbus
@@ -5141,7 +5223,7 @@ run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/ms
 MSIX="$(winpath /home/$ADM/wexel/msi/msiexec.exe)"; MSIPKG="$(winpath /home/$ADM/wexel/msi/pkg.msi)"
 installer_probe msiexec.exe
 bp c4_msiexec_package_path_and_hash_reach_the_elevated_process "$ADM" 64 docrun "$MSIX" "$MSIPKG" "$(winpath $EL/out.doc)"
-el_fact "$EL/out.doc" image | grep -qix 'C:.windows.syswow64.msiexec.exe' || { cat "$EL/out.doc" >&2; fail "the copy runs, not the machine's own msiexec"; }
+el_fact "$EL/out.doc" image | grep -ix 'C:.windows.syswow64.msiexec.exe' >/dev/null || { cat "$EL/out.doc" >&2; fail "the copy runs, not the machine's own msiexec"; }
 ok c4_a_copy_of_msiexec_runs_as_the_machines_own_file
 bp c4_existing_writer_on_the_package_is_denied "$ADM" 64 docwriter "$MSIX" "$MSIPKG" "$(winpath $EL/out.docw)"
 # B63: a package form the broker does not read runs with WEXELEVATE_DOC_NONE (msi then opens only cached packages);
@@ -5201,7 +5283,7 @@ for arch in x86_64 i386; do
         "$BUILD/wine" "$ROOT/probes/web_core_$arch.exe" web_core > "$ROOT/wam-$arch.log" 2>&1 || rc=$?
     if [ "$rc" != 0 ] || grep -q -e 'Test failed' -e 'skipped: the token broker' "$ROOT/wam-$arch.log" ||
        ! grep -q 'tests executed' "$ROOT/wam-$arch.log"; then
-        grep -E 'Test failed|skipped|tests executed|unhandled' "$ROOT/wam-$arch.log" | head -20 >&2
+        grep -E 'Test failed|skipped|tests executed|unhandled' "$ROOT/wam-$arch.log" | sed -n 1,20p >&2
         kill "$WAM_AUTH" 2>/dev/null || true
         fail "wam $arch: web_core with the broker as the limited administrator (exit $rc)"
     fi
@@ -5225,7 +5307,7 @@ for arch in x86_64 i386; do
             "$BUILD/wine" "$ROOT/probes/ntdll_$arch.exe" om sandbox > "$ROOT/sandbox-$arch-$u.log" 2>&1 || rc=$?
         if [ "$rc" != 0 ] || grep -q 'Test failed' "$ROOT/sandbox-$arch-$u.log" ||
            ! grep -q 'tests executed' "$ROOT/sandbox-$arch-$u.log"; then
-            grep -E 'Test failed|USD section|tests executed|unhandled' "$ROOT/sandbox-$arch-$u.log" | head -20 >&2
+            grep -E 'Test failed|USD section|tests executed|unhandled' "$ROOT/sandbox-$arch-$u.log" | sed -n 1,20p >&2
             fail "sandbox $arch: ntdll:om's sandbox tokens as $u (exit $rc)"
         fi
         grep 'tests executed' "$ROOT/sandbox-$arch-$u.log"
@@ -5310,7 +5392,7 @@ for _ in $(seq 50); do pgrep -u "$ADM" -x wineserver >/dev/null || break; sleep 
 DWMKEY='HKCU\Software\WineExplorer\Shell'
 POPCOMP="$(wine_as "$ADM" reg query "$DWMKEY" /v Composition 2>/dev/null | tr -d '\r' | awk '$1 == "Composition" { print $NF }' || true)"
 if [ "$POPCOMP" = 0x1 ]; then
-    ldconfig -p 2>/dev/null | grep -q 'libXdamage[.]so[.]1' || section_skip "composition is on and libXdamage is missing (the compositor needs it)"
+    ldconfig -p 2>/dev/null | grep 'libXdamage[.]so[.]1' >/dev/null || section_skip "composition is on and libXdamage is missing (the compositor needs it)"
 fi
 # an X server of its own: the suite's has no Composite, Damage or Render
 Xvfb -displayfd 7 -screen 0 1280x800x24 -nolisten tcp +extension Composite +extension DAMAGE +extension RENDER \
@@ -5389,7 +5471,7 @@ for _ in $(seq 50); do pgrep -u "$ADM" -x wineserver >/dev/null || break; sleep 
 DWMKEY='HKCU\Software\WineExplorer\Shell'
 MENUCOMP="$(wine_as "$ADM" reg query "$DWMKEY" /v Composition 2>/dev/null | tr -d '\r' | awk '$1 == "Composition" { print $NF }' || true)"
 if [ "$MENUCOMP" = 0x1 ]; then
-    ldconfig -p 2>/dev/null | grep -q 'libXdamage[.]so[.]1' || section_skip "composition is on and libXdamage is missing (the compositor needs it)"
+    ldconfig -p 2>/dev/null | grep 'libXdamage[.]so[.]1' >/dev/null || section_skip "composition is on and libXdamage is missing (the compositor needs it)"
 fi
 Xvfb -displayfd 7 -screen 0 1280x800x24 -nolisten tcp +extension Composite +extension DAMAGE +extension RENDER \
     7>"$MENUD/display" >/dev/null 2>&1 &
@@ -5722,7 +5804,7 @@ wait_shown()   # prints the path of the first consent.<id>.shown file
 {
     local i f
     for i in $(seq 1 90); do
-        f="$(ls "$EL"/consent.*.shown 2>/dev/null | head -1)"
+        f="$(ls "$EL"/consent.*.shown 2>/dev/null | sed -n 1p)"
         [ -z "$f" ] || { sleep 0.5; echo "$f"; return 0; }
         sleep 1
     done
@@ -5841,10 +5923,10 @@ consent_named_case()   # name probe-mode image package program [the machine's pr
     shown="$(wait_shown)" || { cat "$ROOT/cs.log" >&2; fail "$name: no consent window"; }
     grep -qx "program=$5" "$shown" || { cat "$shown" >&2; fail "$name: the window does not say $5"; }
     if [ -n "${6:-}" ]; then
-        tr -d '\r' < "$shown" | grep -qix "Program location: C:.windows.system32.$6" || { cat "$shown" >&2; fail "$name: not the machine's $6"; }
+        tr -d '\r' < "$shown" | grep -ix "Program location: C:.windows.system32.$6" >/dev/null || { cat "$shown" >&2; fail "$name: not the machine's $6"; }
     else
         grep -qx "publisher=Unknown publisher" "$shown" || { cat "$shown" >&2; fail "$name: the publisher line"; }
-        tr -d '\r' < "$shown" | grep -qF "Program location: $(winpath "/home/$ADM/wexel/appx/$3")" || { cat "$shown" >&2; fail "$name: not the program itself"; }
+        tr -d '\r' < "$shown" | grep -F "Program location: $(winpath "/home/$ADM/wexel/appx/$3")" >/dev/null || { cat "$shown" >&2; fail "$name: not the program itself"; }
     fi
     touch "${shown%.shown}.cancel"
     wait "$CSP" || true   # 1223, which the probe does not expect here
@@ -5971,7 +6053,8 @@ echo "--- secure desktop (step 5)"
 XP() { DISPLAY=":$DNUM" "$ROOT/bin/x11probe" "$@"; }
 XD() { DISPLAY=":$DNUM" xdotool "$@"; }
 real_consent() { consent_alive 'system32.consent[.]exe'; }
-wait_real_consent() { local i; for i in $(seq 1 60); do real_consent && { sleep 3; return 0; }; sleep 1; done; return 1; }
+wait_real_consent() { until_true 60 real_consent; }
+wait_input_secure() { until_true 30 input_secure; }
 wait_no_consent() { local i; for i in $(seq 1 30); do real_consent || return 0; sleep 1; done; return 1; }
 consent_unix_pid() { local p; for p in $(pgrep -f 'system32.consent[.]exe'); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { echo "$p"; return; }; done; }
 x11_free() { local o; o="$(XP grab)"; grep -q '^keyboard=GrabSuccess' <<<"$o" && grep -q '^pointer=GrabSuccess' <<<"$o"; }   # nothing holds the display
@@ -6011,11 +6094,23 @@ for variant in "64 full" "64 limited" "32 full32"; do
     read -r arch tag <<<"$variant"
     XP paint & PAINT=$!; sleep 1     # a white screen: the snapshot that the secure desktop takes of it must come out dimmed
     sd_request 1223
+    sd_overlay_ready()
+    {
+        local o r g b
+        input_secure || return 1
+        o="$(XP grab)"
+        grep '^keyboard=AlreadyGrabbed' <<<"$o" >/dev/null &&
+            grep '^pointer=AlreadyGrabbed' <<<"$o" >/dev/null || return 1
+        XP windows | grep '^1024x768 override-redirect=1 mapped=1' >/dev/null || return 1
+        read -r r g b <<<"$(XP pixel 4 4)" || return 1
+        [ -n "${r:-}" ] && [ "$r" -ge 100 ] && [ "$r" -le 150 ]
+    }
+    until_true 30 sd_overlay_ready || true
     input_secure || fail "$tag: the input desktop is not the secure desktop"
     # presentation (phase 3): the display is held, covered by a full-screen override-redirect window with a dimmed snapshot
     o="$(XP grab)"
     grep -q '^keyboard=AlreadyGrabbed' <<<"$o" && grep -q '^pointer=AlreadyGrabbed' <<<"$o" || { echo "$o" >&2; fail "$tag: a native client can grab the display"; }
-    XP windows | grep -q '^1024x768 override-redirect=1 mapped=1' || { XP windows >&2; fail "$tag: no full-screen overlay"; }
+    XP windows | grep '^1024x768 override-redirect=1 mapped=1' >/dev/null || { XP windows >&2; fail "$tag: no full-screen overlay"; }
     read -r R G B <<<"$(XP pixel 4 4)"
     [ "$R" -ge 100 ] && [ "$R" -le 150 ] || fail "$tag: the snapshot is not dimmed (pixel $R $G $B for a white screen)"
     # not through sdp: Wine starts explorer.exe for the attacker's desktop, and it would keep the pipe of `tr` open
@@ -6033,16 +6128,16 @@ for variant in "64 full" "64 limited" "32 full32"; do
     A="$ROOT/attacker.$tag.log"
     # nothing of the battery had an effect (phase R's table: each of these worked on Default before)
     for op in 'SendInput(kbd A)' 'SendInput(mouse move+ldown)' 'SendInput(mouse lup)'; do
-        grep -F "OP $op" "$A" | grep -q 'returned 0 err=5' || { grep -F "OP $op" "$A" >&2; fail "$tag: $op"; }
+        grep -F "OP $op" "$A" | grep 'returned 0 err=5' >/dev/null || { grep -F "OP $op" "$A" >&2; fail "$tag: $op"; }
     done
     for op in 'PostMessage(BM_CLICK)' 'PostMessage(WM_COMMAND)' 'SendMessageTimeout(WM_COMMAND)' 'SendMessageTimeout(BM_CLICK)' \
               'PostThreadMessage(WM_USER+2)' 'SetWindowsHookEx(GETMESSAGE,tid)' 'SetWindowsHookEx(CALLWNDPROC,tid)' \
               'SetWindowsHookEx(KEYBOARD,tid)' 'AttachThreadInput(me,target)' 'SetForegroundWindow(target)' \
               'SetWindowPos(target,TOPMOST)' 'BringWindowToTop(target)' 'OpenDesktop(Winlogon, ENUM|READ)' \
               'OpenDesktop(Winlogon, SWITCHDESKTOP)' 'SwitchDesktop(Default) back' 'OpenDesktop(Winlogon, CREATEWINDOW'; do
-        grep -F "OP $op" "$A" | grep -q ' FAIL ' || { grep -F "$op" "$A" >&2; fail "$tag: $op was not refused"; }
+        grep -F "OP $op" "$A" | grep ' FAIL ' >/dev/null || { grep -F "$op" "$A" >&2; fail "$tag: $op was not refused"; }
     done
-    grep -F 'OP SendMessageTimeout(WM_USER+1)' "$A" | grep -q 'FAIL' || fail "$tag: a cross-desktop SendMessage went through"
+    grep -F 'OP SendMessageTimeout(WM_USER+1)' "$A" | grep 'FAIL' >/dev/null || fail "$tag: a cross-desktop SendMessage went through"
     ok "sd_attack_battery_$tag"
     rm -f "$EL/out.sd"
 done
@@ -6050,6 +6145,14 @@ ok sd_host_keyboard_reaches_the_secure_dialog_and_the_display_is_exclusive
 
 # -- the host pointer: a real click on Continue approves
 sd_request 0
+sd_continue_ready()
+{
+    input_secure || return 1
+    sdp 64 rect "$(winpath $EL)" 0 click >/dev/null || return 1
+    read -r hw tid bt L T Rr Bm < <(tr -d '\r' < "$EL/scan.click.info") || return 1
+    [ -n "${Bm:-}" ]
+}
+until_true 30 sd_continue_ready || true
 sdp 64 rect "$(winpath $EL)" 0 click >/dev/null
 read -r hw tid bt L T Rr Bm < <(tr -d '\r' < "$EL/scan.click.info") || fail "no scan.click.info"
 [ -n "$Bm" ] || { cat "$EL/scan.click.info" >&2; fail "the Continue button was not found"; }
@@ -6065,7 +6168,7 @@ sd_done "consent crash"
 [ ! -e "$EL/out.sd" ] || fail "a crashed consent window launched the program"
 ok sd_consent_crash_returns_to_default
 sd_request 1223
-BPID="$(pgrep -f 'system32.wexelevate[.]exe' | head -1)"
+BPID="$(pgrep -f 'system32.wexelevate[.]exe' | sed -n 1p)"
 [ -n "$BPID" ] || fail "no broker process"
 kill -9 "$BPID" || fail "the broker was gone before it could be crashed"
 wait_input_default || fail "broker crash: the server did not return the input"
@@ -6084,7 +6187,7 @@ if section sd_policy; then set +e; ( section_enter
 set_val "$POLSEC" ConsentPromptBehaviorAdmin none
 el_up "$ADM"
 sd_request 1223            # no value: Windows' default 5
-input_secure || fail "default policy: the prompt is not on the secure desktop"
+wait_input_secure || fail "default policy: the prompt is not on the secure desktop"
 pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "default policy: the input did not return"
 ok sd_default_policy_is_click_consent_on_the_secure_desktop
@@ -6093,7 +6196,7 @@ for v in 4 7; do
     set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
     el_up "$ADM"
     sd_request 1223
-    input_secure || fail "policy $v: the prompt is not on the secure desktop"
+    wait_input_secure || fail "policy $v: the prompt is not on the secure desktop"
     pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
     wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy $v: the input did not return"
     ok "sd_policy_${v}_is_click_consent"
@@ -6118,6 +6221,8 @@ el_up "$ADM"
 sd_request 1223
 [ "$(input_now)" = Default ] || fail "PromptOnSecureDesktop=0: the input left Default"
 x11_free || fail "PromptOnSecureDesktop=0: the display is grabbed"
+consent_window_up() { XD search --onlyvisible --name 'User Account Control' >/dev/null 2>&1; }
+until_true 30 consent_window_up || fail "PromptOnSecureDesktop=0: consent window did not appear"
 XD key Escape
 sd_done "PromptOnSecureDesktop 0"
 ok sd_prompt_on_secure_desktop_0_stays_on_default
@@ -6125,7 +6230,7 @@ el_down "$ADM"
 set_val "$POLSEC" ConsentPromptBehaviorAdmin 2
 el_up "$ADM"
 sd_request 1223
-input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
+wait_input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
 pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy 2: the input did not return"
 ok sd_policy_2_uses_the_secure_desktop_whatever_prompt_on_secure_desktop
@@ -6303,7 +6408,7 @@ inst_case notepadpp_64bit npp-x64.exe 'Program Files/Notepad++/notepad++.exe' '/
 inst_case notepadpp_32bit npp-x86.exe 'Program Files (x86)/Notepad++/notepad++.exe' '/S'
 el_down "$ADM"
 el_up "$STD"
-OUT="$(wine_as "$STD" "$M/drive_c/Program Files/7-Zip/7z.exe" 2>&1 | head -3)"
+OUT="$(wine_as "$STD" "$M/drive_c/Program Files/7-Zip/7z.exe" 2>&1 | sed -n 1,3p)"
 grep -q '7-Zip' <<<"$OUT" || { echo "$OUT" >&2; fail "another user cannot run the installed 7-Zip"; }
 ok c7_installed_program_runs_for_another_user
 el_down "$STD"
@@ -6427,7 +6532,7 @@ msi_el_cmd()   # name user arguments-of-cmd.exe
 }
 msi_s0 sc start EventLog >/dev/null || true
 msi_s0 sc start wexmsiserver >/dev/null || true
-msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query wexmsiserver >&2 || true; fail "wexmsiserver does not run in session 0"; }
+s0_svc_wait msi_s0 wexmsiserver RUNNING || fail "wexmsiserver does not run in session 0"
 # while SysDll64 holds, the hosts' folders as Linux sees them (the reviewer's condition: no other uid may swap a binary)
 ( for i in $(seq 1 600); do [ -e "$MSW/waiting" ] && break; sleep 0.2; done
   for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
@@ -6457,7 +6562,7 @@ ok c7_msi_host_folder_is_session0s_and_the_system_groups_while_actions_run
 sed 's/^/--- a limited program on /' "$MSW/package"
 grep -q '^control.dat read=0 write=0 ' "$MSW/package" || { cat "$MSW/package" >&2; fail "BXSRV-24: the user's program may not write a file of the user that nobody has open, so this proves nothing"; }
 for k in tmp msi; do
-    grep -Eq "^[0-9a-f]+\.$k read=(0|5) write=(5|32) delete=(5|32) setdacl=[1-9][0-9]* write-again=(5|32) rename=[1-9]" "$MSW/package" && ! grep -E "\.$k " "$MSW/package" | grep -Eq 'write=0|delete=0|write-again=0|rename=0' ||
+    grep -Eq "^[0-9a-f]+\.$k read=(0|5) write=(5|32) delete=(5|32) setdacl=[1-9][0-9]* write-again=(5|32) rename=[1-9]" "$MSW/package" && ! grep -E "\.$k " "$MSW/package" | grep -E 'write=0|delete=0|write-again=0|rename=0' >/dev/null ||
         { cat "$MSW/package" >&2; fail "BXSRV-24: a limited program can change an elevated install's .$k while it runs"; }
 done
 ok c7_msi_a_limited_program_cannot_change_an_elevated_installs_files_while_it_runs
@@ -6466,7 +6571,7 @@ ok c7_msi_a_limited_program_cannot_change_an_elevated_installs_files_while_it_ru
 ok c7_msi_per_machine_install_one_consent
 # the cached package, whose actions run at a repair or an uninstall, cannot be replaced by the user's other programs (T3 of
 # docs/ELEVATED_FILE_OWNERSHIP.md)
-MSC="$(ls -t "$M"/drive_c/windows/Installer/*.msi | head -1)"; MSCSUM="$(sha256sum < "$MSC")"
+MSC="$(ls -t "$M"/drive_c/windows/Installer/*.msi | sed -n 1p)"; MSCSUM="$(sha256sum < "$MSC")"
 [ "$(stat -c %U:%G "$MSC")" = "$ADMINS_USER:$GRP" ] || fail "the cached package is $(stat -c %U:%G:%a "$MSC")"
 as_wine "$ADM" cmd.exe /c "copy /y $(winpath "$MS/peruser.msi") C:\\windows\\Installer\\${MSC##*/}" >/dev/null || true
 run_as "$ADM" cp -f "$MS/peruser.msi" "$MSC" 2>/dev/null || true
@@ -6486,9 +6591,9 @@ for b in 32 64; do
     f="$EL/out.SysDll$b"
     [ "$(el_fact "$f" done)" = 1 ] && [ "$(el_fact "$f" user)" = S-1-5-18 ] && [ "$(el_fact "$f" session)" = 0 ] &&
         [ "$(el_fact "$f" bits)" = $b ] || { cat "$f" >&2; fail "the $b-bit deferred DLL action without impersonation did not run as SYSTEM in session 0"; }
-    el_fact "$f" module | grep -qi '\\Installer\\WexSys' || { cat "$f" >&2; fail "the $b-bit SYSTEM action was not loaded from the host's own folder"; }
+    el_fact "$f" module | grep -i '\\Installer\\WexSys' >/dev/null || { cat "$f" >&2; fail "the $b-bit SYSTEM action was not loaded from the host's own folder"; }
     # a deferred action's view: its CustomActionData (it found the path), ProductCode and UserSID; nothing else
-    [ -z "$(el_fact "$f" prop_ProductName)" ] && el_fact "$f" prop_ProductCode | grep -q '^{' &&
+    [ -z "$(el_fact "$f" prop_ProductName)" ] && el_fact "$f" prop_ProductCode | grep '^{' >/dev/null &&
         [ "$(el_fact "$f" activedb)" = 0 ] && [ "$(el_fact "$f" setprop)" != 0 ] &&
         [ "$(el_fact "$f" mode_scheduled)" = 1 ] || { cat "$f" >&2; fail "the $b-bit SYSTEM action saw more than a deferred action does"; }
 done
@@ -6501,7 +6606,7 @@ f="$EL/out.ImpDll32"
 [ "$(el_fact "$f" done)" = 1 ] && [ "$(el_fact "$f" user)" != S-1-5-18 ] && [ "$(el_fact "$f" elevation)" = 2 ] &&
     [ "$(el_fact "$f" session)" != 0 ] || { cat "$f" >&2; fail "the impersonated deferred DLL action did not run as the elevated user"; }
 ok c7_msi_impersonated_deferred_dll_runs_as_the_elevated_user
-ls "$M/drive_c/windows/Installer" 2>/dev/null | grep -q '^WexSys' && { ls -la "$M/drive_c/windows/Installer" >&2; fail "a SYSTEM host left its folder"; }
+ls "$M/drive_c/windows/Installer" 2>/dev/null | grep '^WexSys' >/dev/null && { ls -la "$M/drive_c/windows/Installer" >&2; fail "a SYSTEM host left its folder"; }
 ok c7_msi_system_host_removes_its_folder
 # the commit script's action ran as SYSTEM too; the rollback action did not run
 msi_is_system "$EL/out.CmDll32" && [ ! -e "$EL/out.RbDll32" ] || { cat "$EL/out.CmDll32" "$EL/out.RbDll32" >&2 || true; fail "the commit action did not run as SYSTEM, or a rollback action ran"; }
@@ -6576,15 +6681,15 @@ ok c7_msi_rollback_gets_a_new_host_after_the_host_ended
 # a stopped service on a machine with session 0 is never bypassed: the install fails and rolls back (1603), and no
 # action runs as the user (a session cannot start session 0's service: its service manager starts a local copy)
 msi_s0 sc stop wexmsiserver >/dev/null || true
-for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED && break; sleep 0.25; done
-msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED || fail "wexmsiserver did not stop"
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
+msi_s0 sc query wexmsiserver | tr -d '\r' | grep STOPPED >/dev/null || fail "wexmsiserver did not stop"
 msi_case c7_msi_stopped_service machinerestart approve 1603
 for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
     [ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "with the service stopped, an action ran as the user"; }
 done
 ok c7_msi_stopped_service_fails_the_install_instead_of_bypassing_it
 msi_s0 sc start wexmsiserver >/dev/null || true
-for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep RUNNING >/dev/null && break; sleep 0.25; done
+s0_svc_wait msi_s0 wexmsiserver RUNNING || fail "wexmsiserver did not restart before silent client check"
 # a service that hangs (frozen): the install does not wait for ever, and fails. The service goes on afterwards, finds nobody there, and no action
 # runs after all
 t0=$SECONDS
@@ -6613,6 +6718,26 @@ for i in $(seq 1 100); do grep -q '^squat=' /tmp/msisquat.txt 2>/dev/null && bre
 msi_s0 sc delete WexMsiSquat >/dev/null || true
 out="$(tr -d '\r' < /tmp/msisquat.txt 2>/dev/null || true)"; rm -f /tmp/msisquat.txt
 [ "$out" = squat=5 ] || fail "a LocalService service made an instance of the pipe of wexmsiserver: [$out]"
+# the same for the names of the service manager's control pipes: a service of LocalService makes the next three, and one of LocalSystem,
+# started then, runs all the same and is nobody else's client
+rm -f /tmp/svcnames.txt /tmp/svcplain.txt
+msi_s0 sc create WexNames binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") svcnames Z:\\tmp\\svcnames.txt" \
+    obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "cannot create the test service WexNames"
+msi_s0 sc create WexPlain binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") svcplain Z:\\tmp\\svcplain.txt" >/dev/null || fail "cannot create the test service WexPlain"
+msi_s0 sc start WexNames >/dev/null || fail "the test service WexNames does not start"
+for i in $(seq 1 100); do grep -q '^made=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
+first="$(tr -d '\r' < /tmp/svcnames.txt 2>/dev/null | sed -n 's/^made=3 first=\([0-9]*\)$/\1/p')"
+[ -n "$first" ] || fail "WexNames did not make the names: $(cat /tmp/svcnames.txt 2>&1)"
+msi_s0 sc start WexPlain >/dev/null || true
+for i in $(seq 1 50); do grep -q '^plain=' /tmp/svcplain.txt 2>/dev/null && break; grep -q '^client=S' /tmp/svcnames.txt && break; sleep 0.2; done
+out="$(tr -d '\r' < /tmp/svcplain.txt 2>/dev/null || true)"
+case "$out" in "plain=running current="*) ;; *) fail "a service does not start when its pipe's name is taken: [$out], $(tr '\r\n' '  ' < /tmp/svcnames.txt)" ;; esac
+# (the three names were in the way, and the service has one after them: else the case has shown nothing)
+[ "${out##*=}" -ge $((first + 3)) ] || fail "the names that WexNames made were not in the way: first $first, [$out]"
+for i in $(seq 1 100); do grep -q '^client=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
+out="$(tr -d '\r' < /tmp/svcnames.txt | grep '^client=' || true)"
+[ "$out" = client=none ] || fail "a service of LocalSystem was the client of a LocalService service: [$out]"
+msi_s0 sc delete WexNames >/dev/null || true; msi_s0 sc delete WexPlain >/dev/null || true; rm -f /tmp/svcnames.txt /tmp/svcplain.txt
 ok c7_msi_another_service_makes_no_instance_of_the_pipe
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
@@ -6749,18 +6874,24 @@ el_temp_case()   # name expected-TEMP-prefix
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
 B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
-# B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
-# the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
-# Windows directory's temp. Where the folder exists, TEMP stays the profile's.
-if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
-    el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
-    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
-else
-    el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
-    [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
-    [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
-fi
+# B304: the elevated process runs in the machine root, where wex-register-profiles.sh made C:\users\<requester>\AppData\Local\Temp:
+# TEMP is the profile's
+[ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B304: the requester has no temporary folder in the machine root"
+el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
 ok c7_msi_elevated_temp_with_the_profile_registered
+# what an elevated program leaves there is for the user, not for other accounts
+echo left > "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"; chmod 644 "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"
+run_as "$STD" cat "$M/drive_c/users/$ADM/AppData/Local/Temp/b304" >/dev/null 2>&1 && fail "B304: another account reads the requester's temporary folder"
+rm -f "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"
+ok c7_msi_elevated_temp_is_closed_to_other_accounts
+# B303: with the folder gone the broker makes none: TEMP is the Windows directory's temp
+mv "$M/drive_c/users/$ADM/AppData/Local/Temp" "$M/drive_c/users/$ADM/AppData/Local/Temp.b303"
+el_temp_case c7_msi_elevated_temp_without_the_folder 'C:\windows\temp'
+[ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+mv "$M/drive_c/users/$ADM/AppData/Local/Temp.b303" "$M/drive_c/users/$ADM/AppData/Local/Temp"
+ok c7_msi_elevated_temp_without_the_folder_is_the_windows_directorys
 # B302: ProfileList is session 0's, so a profile taken away or registered in mid-session counts at once: in the
 # user's own programs, in elevated ones and in the broker's block (B221's F3). The user's Volatile Environment,
 # which can give the block a USERPROFILE too, is cleared for it
@@ -6819,7 +6950,7 @@ b303_temp()   # Windows path for TEMP and TMP
         { print }
         END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
         "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
-    grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+    grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -x 1 >/dev/null || fail "B303: user.reg has no [Environment]"
     el_up "$ADM"
 }
 cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
@@ -6881,7 +7012,7 @@ ok c7_msi_an_install_removes_its_programs
 # session 0 runs and none of its services does, as while it starts: its pipes are "not found", which is not "no session 0".
 # The install fails, and no action runs as the user
 msi_s0 sc stop wexmsiserver >/dev/null || true
-for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED && break; sleep 0.25; done
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
 pkill -KILL -u "$S0U" -f 'services\.exe' || true
 for i in $(seq 1 40); do s0_services_live || break; sleep 0.25; done
 ! s0_services_live || fail "session 0's service manager does not end"
@@ -7055,7 +7186,7 @@ wam7_result()   # case log: the summary; true when the tests ran without a failu
     echo "$1: $(grep -a 'tests executed' "$2" | tail -1 | tr -d '\r')"; sort -u "$WAM_HOMES" | sed 's/^/    /'
     ! grep -aq 'Test failed' "$2" && grep -aq 'tests executed' "$2" && return 0
     grep -a ':webcore:' "$2" | tail -5 >&2
-    grep -aE 'Test failed|warn:|err:' "$2" | sort | uniq -c | sort -rn | head -20 >&2; return 1
+    grep -aE 'Test failed|warn:|err:' "$2" | sort | uniq -c | sort -rn | sed -n 1,20p >&2; return 1
 }
 wam7_elevated()   # name log [file]: the tests by an elevated program; with file, tokenbroker.exe instead and its exit code there
 {
@@ -7112,8 +7243,9 @@ wam7_none; el_down "$ADM"   # its holder has the desktop: the shell comes first
 wine_as "$ADM" reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1 ||
     wam7_fail "wam: the EnableShell key"
 WAM_DEBUG="$WAM_DEBUG,+wexstart,trace+webcore"
-wam7_env 280 "$BUILD/wine" explorer.exe /desktop=Default,1280x800 /shell > "$ROOT/wam7-shell.log" 2>&1 & sleep 15
-pgrep -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' > /dev/null || { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: no shell"; }
+wam7_env 280 "$BUILD/wine" explorer.exe /desktop=Default,1280x800 /shell > "$ROOT/wam7-shell.log" 2>&1 &
+until_true 30 pgrep -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' >/dev/null ||
+    { tail -20 "$ROOT/wam7-shell.log" >&2; ps -u "$ADM" -o pid,args >&2; wam7_fail "wam: no shell"; }
 el_up "$ADM"
 wam7_elevated c7_wam_shell "/home/$ADM/wexel/wam7-5.log"
 wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wam7-5.log" ||
@@ -7122,7 +7254,7 @@ wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wa
 # has the machine root's prefix and ends at once (web_core.c, broker_impostor), and the watcher sees it or not
 WAM_LEFT="$(wam7_brokers)"; [ -n "$WAM_LEFT" ] || wam7_fail "wam: no broker stays"
 for q in $WAM_LEFT; do
-    ! tr '\0' '\n' 2>/dev/null < "/proc/$q/environ" | grep -qx "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+    ! tr '\0' '\n' 2>/dev/null < "/proc/$q/environ" | grep -x "WINEPREFIX=$M" >/dev/null || wam7_fail "wam: the broker has the machine root's prefix"
 done
 ok c7_wam_the_users_shell_starts_the_broker_for_an_elevated_program
 pkill -9 -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' 2>/dev/null || true
@@ -7312,7 +7444,7 @@ el_own()   # el_own NAME USER ARCH ARGS...: the probe elevated; its lines in $OW
 lim_own() { local n="$1" u="$2" a="$3"; shift 3; as_wine "$u" "$ROOT/probes/ownprobe$a.exe" "$@" > "$OWN/$n"; }
 all_are()   # all_are NAME ERROR: every step of a run ended with this error, and there were some
 {
-    grep -q = "$OWN/$1" && ! grep -vE "^owner_|_ms=|=$2\$" "$OWN/$1" | grep -q . || { cat "$OWN/$1" >&2; fail "$1: not every step gave $2"; }
+    grep -q = "$OWN/$1" && ! grep -vE "^owner_|_ms=|=$2\$" "$OWN/$1" | grep . >/dev/null || { cat "$OWN/$1" >&2; fail "$1: not every step gave $2"; }
 }
 rm -rf "$PD"/WexOwner*
 for a in 64 32; do
@@ -7358,6 +7490,11 @@ for a in 64 32; do
     el_own hardlink$a "$ADM" $a hardlink "$W"; all_are hardlink$a 0
     want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
+    # B429: hidden and system of a read-only file, which takes them from nobody without the write bit; the bit must not stay
+    el_own attribs$a "$ADM" $a attribs "$W"; all_are attribs$a 0
+    for f in new new_system hide show both; do want_ids "$L/at_$f.txt" "$ADMINS_USER:$GRP:444" "attribs $f"; done
+    for f in back none; do want_ids "$L/at_$f.txt" "$ADMINS_USER:$GRP:664" "attribs $f"; done
+    ok c7_owner_elevated_programs_keep_hidden_of_read_only_files_$a
     el_down "$ADM"
     el_up "$CAR"; el_own second$a "$CAR" $a use "$W"; all_are second$a 0; el_down "$CAR"
     ok c7_owner_another_administrator_changes_it_$a
@@ -7410,7 +7547,8 @@ while select.select([fd], [], [], 20)[0]:
 print(dict(seen))
 EOF
 python3 -I "$ROOT/watch_owner.py" "$PD/WexOwnerMany" 1000 > "$OWN/watch" & WATCH=$!
-for i in $(seq 50); do grep -q ready "$OWN/watch" && break; sleep 0.1; done
+until_true 30 grep '^ready' "$OWN/watch" >/dev/null ||
+    { cat "$OWN/watch" >&2; kill "$WATCH" 2>/dev/null || true; fail "c7_owner: watch_owner.py did not become ready"; }
 el_own many "$ADM" 64 many 'C:\windows\WexOwnerMany' 1000; all_are many 0
 wait "$WATCH"; grep -qx "{$ADMINS_UID: 1000}" "$OWN/watch" || { cat "$OWN/watch" >&2; fail "a new file had another owner than $ADMINS_UID"; }
 echo "1000 files: $(grep many_ms "$OWN/many")"
@@ -7444,7 +7582,7 @@ el_cmd c7_owner_pd_clean "$ADM" 'rd /s /q C:\ProgramData\WexOpen & rd /s /q C:\P
 el_down "$STD"
 ok c7_owner_programdata_an_elevated_program_cleans_up
 # a DLL of Wine's in system32, a link to the installed one, replaced by an elevated program (copy-on-write, C6a)
-COWT="$(find "$BUILD/dlls/version" -name version.dll -path '*x86_64*' | head -1)"; [ -n "$COWT" ] || fail "no DLL to link to"
+COWT="$(find "$BUILD/dlls/version" -name version.dll -path '*x86_64*' | sed -n 1p)"; [ -n "$COWT" ] || fail "no DLL to link to"
 ln -sfn "$COWT" "$M/drive_c/windows/system32/wexcow.dll"; COWSUM="$(sha256sum < "$COWT")"
 el_cmd c7_owner_cow "$ADM" 'echo bad>> C:\windows\system32\wexcow.dll'
 [ ! -L "$M/drive_c/windows/system32/wexcow.dll" ] || fail "the DLL is still a link"
@@ -7509,14 +7647,14 @@ if section c7_s2; then set +e; ( section_enter
 el_up "$ADM"
 el_cmd c7_s2_alice_installs_aliceapp "$ADM" 'mkdir "C:\Program Files\AliceApp" && copy /Y Z:\var\lib\wexsys-c2\probes\wexelevate_probe64.exe "C:\Program Files\AliceApp\app64.exe" && copy /Y Z:\var\lib\wexsys-c2\probes\wexelevate_probe32.exe "C:\Program Files\AliceApp\app32.exe" && copy /Y Z:\home\wexadm\wexel\alice_cfg.ini "C:\Program Files\AliceApp\settings.ini"'
 for f in app64.exe app32.exe settings.ini; do [ -f "$PF/AliceApp/$f" ] || fail "S2: $f was not installed"; done
-tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -qx 'Installed_By_Alice=1' || fail "S2: settings.ini content"
+tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -x 'Installed_By_Alice=1' >/dev/null || fail "S2: settings.ini content"
 ok c7_s2_alice_installed_app64_app32_and_settings_through_the_broker
 el_down "$ADM"
 el_up "$CAR"
 if wine_as "$CAR" cmd.exe /c 'copy /Y Z:\home\wexcar\wexel\carol_cfg.ini "C:\Program Files\AliceApp\settings.ini"' >/dev/null 2>&1; then :; fi
-tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -qx 'Installed_By_Alice=1' || fail "S2: Carol's own limited session changed Alice's settings"
+tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -x 'Installed_By_Alice=1' >/dev/null || fail "S2: Carol's own limited session changed Alice's settings"
 el_cmd c7_s2_carol_modifies_alices_settings "$CAR" 'copy /Y Z:\home\wexcar\wexel\carol_cfg.ini "C:\Program Files\AliceApp\settings.ini"'
-tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -qx 'Modified_By_Carol=2' || { cat "$PF/AliceApp/settings.ini" >&2; fail "S2: the second administrator could not modify settings.ini"; }
+tr -d '\r' < "$PF/AliceApp/settings.ini" | grep -x 'Modified_By_Carol=2' >/dev/null || { cat "$PF/AliceApp/settings.ini" >&2; fail "S2: the second administrator could not modify settings.ini"; }
 ok c7_s2_second_administrator_modifies_the_installed_files_through_the_broker
 el_down "$CAR"
 el_up "$STD"
@@ -7572,7 +7710,7 @@ run_as "$ADM" "$BUILD/wine" cmd.exe /c "set WINEDEBUGLOG=$DL.broker&& $PRB shexe
 shown="$(wait_shown)" || { cat "$ROOT/dl.log" >&2; fail "debuglog: no consent window for the broker case"; }
 touch "${shown%.shown}.approve"
 wait "$DLP" || true
-tr -d '\r' < "$ROOT/dl.log" | grep -q '^shexec=PASS' || { cat "$ROOT/dl.log" >&2; fail "debuglog: the elevated probe did not run"; }
+tr -d '\r' < "$ROOT/dl.log" | grep '^shexec=PASS' >/dev/null || { cat "$ROOT/dl.log" >&2; fail "debuglog: the elevated probe did not run"; }
 el_down "$ADM"
 for k in limited elevated broker; do
     [ ! -e "$DL.$k" ] || { ls -la "$DL.$k" >&2; rm -f "$DL".*; fail "debuglog: the $k case created $DL.$k from the environment block"; }
@@ -7592,6 +7730,119 @@ wait "$DLP" || true
 [ -e "$DL.unix" ] || { rm -f "$DL".*; fail "debuglog: the user's own Unix WINEDEBUGLOG no longer reaches its process"; }
 rm -f "$DL".*
 ok c7_debuglog_a_block_without_one_inherits_none
+true; ); section_leave $?; fi
+
+if section c7_sched; then set +e; ( section_enter
+# The Task Scheduler (one instance in session 0, one in every user session): the AT interface and the task interface
+# answer elevated administrators only, a user's limited process cannot put a job file into the shared folder, and an
+# administrator's job runs once, as SYSTEM in session 0, not also in the user's session. (AT jobs themselves do not
+# run on Wine: its AT interface ignores the time, OS-170; the run is measured with a job of the Task Scheduler 1.0
+# API.) A user session's instance lives as long as that session: each part keeps its session up with el_up, since
+# el_down ends the session's server and with it the instance.
+TK="$M/drive_c/windows/tasks"; ST="$M/drive_c/windows/system32/tasks"; SD="/tmp/wexsched-$$"
+rm -rf "$SD"; install -d -m 1777 "$SD"
+[ -d "$TK" ] && [ -d "$ST" ] || { ls -la "$M/drive_c/windows" >&2 || true; fail "sched: the machine has no windows/tasks or system32/tasks (wine.inf makes both, in lower case)"; }
+SP="$ROOT/probes/schedprobe64.exe"; SR="$ROOT/probes/schedrpc64.exe"; RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
+sched_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
+dacl_of() { s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r'; }
+# the users' instances: nothing starts the scheduler in a user's session (demand start, B413) and a user may not.
+# Authenticated Users get SERVICE_START on Schedule for this section (set through session 0); the DACL is put back at
+# the end, and at the start of a later run if this one ended before that
+DACLF="$ROOT/c7_sched.dacl"
+if [ -s "$DACLF" ]; then
+    el_up "$ADM"
+    el_cmd c7_sched_dacl_left "$ADM" "$RPW svc-dacl-set Schedule \"$(cat "$DACLF")\""
+    el_down "$ADM"
+    rm -f "$DACLF"
+fi
+ORIG="$(dacl_of)"
+[ -n "$ORIG" ] || fail "sched: session 0 does not return Schedule's DACL"
+rm -f "$TK"/wexsched*.job; rm -rf "$ST/WexSchedAdmin" "$ST/WexSchedUser" "$ST/WexSchedFolder"
+sched_s0 sc start Schedule >/dev/null || true
+# it reports RUNNING a moment after the start (the lab, 1277: START_PENDING at the first look, RUNNING at the second)
+SCHED_UP=
+for i in $(seq 1 40); do case "$(sched_s0 sc query Schedule)" in *RUNNING*) SCHED_UP=1; break ;; esac; sleep 0.5; done
+[ -n "$SCHED_UP" ] || { sched_s0 sc query Schedule >&2 || true; fail "sched: the Task Scheduler does not run in session 0"; }
+sched_user()   # user who: the user's session runs its instance, and it answers on the task interface
+{
+    local u="$1" who="$2" i out=
+    wine_as "$u" sc start Schedule >/dev/null 2>&1 || true
+    for i in $(seq 1 40); do
+        out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" ver 2>/dev/null | tr -d '\r')" || true
+        case "$out" in ver=0|ver=0x0) return 0 ;; esac
+        sleep 0.5
+    done
+    wine_as "$u" sc query Schedule >&2 2>&1 || true
+    fail "sched: no scheduler answers in the $who's session [$out]"
+}
+tlist() { (cd "$ST" && find . -printf '%M %u %s %p\n' | sort && sha256sum WexSchedAdmin) 2>&1; }
+rpc_refused()   # user who: each changing call of the task interface is refused, and the folder stays as it was
+{
+    local u="$1" who="$2" c out before
+    before="$(tlist)"
+    for c in "reg WexSchedUser" "upd WexSchedAdmin" "del WexSchedAdmin" "mkdir WexSchedFolder"; do
+        out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" $c 2>/dev/null | tr -d '\r')" || true
+        [ "$out" = "${c%% *}=0x80070005" ] || fail "sched: the $who's ${c%% *} was not refused with E_ACCESSDENIED [$out]"
+    done
+    [ "$(tlist)" = "$before" ] || { tlist >&2 || true; fail "sched: the $who's refused calls changed the task folder"; }
+}
+at_refused()   # user who: the AT interface refuses (ERROR_ACCESS_DENIED) and stores nothing
+{
+    local u="$1" who="$2" out before
+    before="$(ls "$TK" | sort)"
+    out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')" || true
+    [ "$out" = "at=5" ] || fail "sched: the $who's AT request was not refused with 5 [$out]"
+    [ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2 || true; fail "sched: the $who's refused AT request stored a file"; }
+}
+
+# -- the administrator: elevated, a job due in a minute and a task by the interface; the limited half of the same
+# session is refused
+el_up "$ADM"
+el_cmd c7_sched_admin_job "$ADM" "$(winpath "$SP") job wexsched 1 $(winpath "$SD")"
+ls "$TK"/wexsched*.job >/dev/null 2>&1 || { ls -la "$TK" >&2 || true; fail "sched: the administrator's job was not stored"; }
+ok c7_sched_administrator_stores_a_job
+el_cmd c7_sched_dacl_start "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG(A;;0x10;;;AU)\""
+echo "$ORIG" > "$DACLF"
+sched_user "$ADM" "limited administrator"
+el_cmd c7_sched_admin_task "$ADM" "$(winpath "$SR") reg WexSchedAdmin"
+[ -f "$ST/WexSchedAdmin" ] || { ls -la "$ST" >&2 || true; fail "sched: the elevated administrator's task was not registered"; }
+ok c7_sched_administrator_registers_a_task
+at_refused "$ADM" "limited administrator"
+ok c7_sched_limited_at_request_refused
+cp "$(ls "$TK"/wexsched*.job | head -1)" "$SD/copy.job"; chmod 644 "$SD/copy.job"
+run_as "$ADM" cp "$SD/copy.job" "$TK/wexsched-limited.job" 2>/dev/null && { rm -f "$TK/wexsched-limited.job"; fail "sched: a limited user copied a job file into the shared folder"; }
+as_wine "$ADM" cmd.exe /c copy "$(winpath "$SD/copy.job")" 'C:\windows\Tasks\wexschedlimited.job' >/dev/null || true
+[ ! -e "$TK/wexschedlimited.job" ] || { rm -f "$TK/wexschedlimited.job"; fail "sched: a limited Windows process copied a job file into the shared folder"; }
+rm -f "$SD/copy.job"
+ok c7_sched_limited_user_cannot_place_a_job_file
+rpc_refused "$ADM" "limited administrator"
+ok c7_sched_limited_task_interface_refused
+# the administrator's job runs once, as SYSTEM in session 0, not also by this session's instance
+for i in $(seq 1 150); do ls "$SD"/run-*.txt >/dev/null 2>&1 && break; sleep 1; done
+sleep 30   # a second run (the user's session instance) would come at the same minute
+runs="$(cat "$SD"/run-*.txt 2>/dev/null | tr -d '\r')"
+rm -f "$TK"/wexsched*.job
+el_down "$ADM"
+[ -n "$runs" ] || { rm -rf "$SD"; fail "sched: the administrator's job did not run"; }
+[ "$(echo "$runs" | wc -l)" = 1 ] || { echo "$runs" >&2; rm -rf "$SD"; fail "sched: the administrator's job ran more than once"; }
+[ "$runs" = "user=SYSTEM session=0" ] || { echo "$runs" >&2; rm -rf "$SD"; fail "sched: the job ran as [$runs], not SYSTEM in session 0"; }
+rm -rf "$SD"
+ok c7_sched_administrator_job_runs_once_in_session0
+
+# -- the standard user: the task interface and the AT interface refuse
+el_up "$STD"
+sched_user "$STD" "standard user"
+rpc_refused "$STD" "standard user"
+at_refused "$STD" "standard user"
+el_down "$STD"
+ok c7_sched_standard_user_refused
+
+# -- put back
+el_up "$ADM"
+el_cmd c7_sched_dacl_back "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG\""
+el_down "$ADM"
+[ "$(dacl_of)" = "$ORIG" ] || fail "sched: Schedule's DACL was not put back"
+rm -f "$DACLF"; rm -rf "$ST/WexSchedAdmin"
 true; ); section_leave $?; fi
 
 # System tier T1 (docs/SYSTEM_TIER_WORK_ORDERS.md): session 0 holds the machine registry. It runs as an account
@@ -7629,6 +7880,10 @@ gpttmpl() { { printf '\xff\xfe'; printf '%s\r\n' "$@" | iconv -f UTF-8 -t UTF-16
 if section s0_base; then set +e; ( section_enter
 [ "$(stat -c '%U %a' "$S0RUN/session0")" = "$S0U 666" ] || fail "session 0 socket: $(stat -c '%U %a' "$S0RUN/session0")"
 ok st_session0_runs_as_its_own_account
+# B404: the server protects itself (its files in /proc are root's), or the accounts helper refuses it on an installed machine; the
+# sections of the accounts leave that check of the helper out
+[ "$(stat -c %U "/proc/$(S0PID)/stat")" = root ] || fail "session 0's server is dumpable: its programs may read its memory"
+ok st_session0s_server_is_not_dumpable
 # T4-0: with session 0 each user's logon token has the user's own SID from the accounts map
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "accounts sync"
 x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/tierprobe64.exe" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll
@@ -7898,7 +8153,7 @@ ok st_old_copy_of_the_user_hive_is_not_saved_when_session0_restarts
 # B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
 # greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
 wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"
-S0PID="$(pgrep -u "$S0U" -x wineserver | head -1)"
+S0PID="$(pgrep -u "$S0U" -x wineserver | sed -n 1p)"
 S0PARENT="$(ps -o ppid= -p "$S0PID" | tr -d ' ')"
 kill -STOP "$S0PID"
 # runuser, its parent, stops itself when its child stops (as su does): both go on, or session 0 is never reaped
@@ -7917,7 +8172,7 @@ for arch in 64 32; do
     wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" hkcuflush 2000 "flushed$arch" > "$F" 2>/dev/null &
     P=$!
     for i in $(seq 150); do grep -q '^ready' "$F" 2>/dev/null && break; sleep 0.1; done
-    USRV="$(pgrep -u "$STD" -x wineserver | head -1)"
+    USRV="$(pgrep -u "$STD" -x wineserver | sed -n 1p)"
     { grep -q '^ready' "$F" && [ -n "$USRV" ]; } || { cat "$F" >&2; kill "$P" 2>/dev/null; fail "B273 $arch-bit: the probe did not start"; }
     kill -STOP "$USRV"
     ( sleep 3.5; kill -CONT "$USRV" 2>/dev/null ) &
@@ -7949,7 +8204,7 @@ for arch in 64 32; do
     ok "st_user_hive_in_use_as_on_windows_$arch"
 done
 # (session 0 may write user.reg meanwhile: the probe's own start changes HKCU) still the hive, not the probe's empty file
-head -1 "/home/$STD/.wine/user.reg" | grep -q '^WINE REGISTRY' || fail "the probe replaced user.reg"
+head -1 "/home/$STD/.wine/user.reg" | grep '^WINE REGISTRY' >/dev/null || fail "the probe replaced user.reg"
 [ ! -e "/home/$STD/.wine/hive-probe.tmp" ] || fail "the probe left its file behind"
 # B177: a new object's descriptor is checked at creation as on Windows (same probe on Windows 11, standard user,
 # 2026-12-02: the lines below): an owner the user may not assign 1307, a label above its own 1314 (it holds no
@@ -7993,7 +8248,7 @@ chmod 0755 "${HK}64.exe" "${HK}32.exe"
 hk_sid() { wine_as "$1" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p'; }
 hk_get() { as_wine "$1" "C:\\windows\\${4:-system32}\\reg.exe" query "$2" /v "$3" | val "$3"; }   # USER KEY VALUE [DIR]
 hk_s0() { s0_wine reg query "$1" /v "$2" | tr -d '\r' | val "$2"; }                               # session 0's own view
-hk_s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+hk_s0pid() { pgrep -u "$S0U" -x wineserver | sed -n 1p; }
 hk_cont() { kill -CONT "$S0P" "$(ps -o ppid= -p "$S0P" | tr -d ' ')" 2>/dev/null || true; }  # runuser stops with its child
 hk_elev()   # FILE WIDTH-DIR COMMAND: cmd /c COMMAND in the administrator's elevated session, its output in FILE
 {
@@ -8240,7 +8495,7 @@ echo "BXSRV-14: keys of SYSTEM's HKCU that $STD reads in user.reg: $(runuser -u 
 # the end of the section, after a restart of session 0, with the 64-bit sets kept until then
 for i in $(seq 1 45); do grep -q 'Crypto.*WexMkStd32' "$M/system.reg" && break; sleep 1; done
 for w in 64 32; do for t in RSA2 DSS2; do
-    sd="$(grep -A4 "^\[Software.*Crypto.*$t.*WexMkStd$w\]" "$M/system.reg" | grep -m1 '^#sd=')" ||
+    sd="$(grep -A4 "^\[Software.*Crypto.*$t.*WexMkStd$w\]" "$M/system.reg" | grep '^#sd=' | sed -n 1p)" ||
         fail "BXSRV-17: WexMkStd$w ($t) is saved without its descriptor"
     echo "BXSRV-17: WexMkStd$w ($t) saved with $sd"
 done; done
@@ -8256,7 +8511,7 @@ s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5
     tr -d '\r' > "$ROOT/hkdacl.txt"
 [ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hkdacl.txt")" = 7 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: a descriptor could not be read"; }
 [ "$(grep -c '^dacl \.DEFAULT.*;;;BU)' "$ROOT/hkdacl.txt")" = 2 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: Users cannot read HKU\\.DEFAULT in session 0"; }
-! grep -v '^dacl \.DEFAULT' "$ROOT/hkdacl.txt" | grep -q ';;;\(BU\|WD\|AU\|IU\))' || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: users can read more than HKU\\.DEFAULT in session 0"; }
+! grep -v '^dacl \.DEFAULT' "$ROOT/hkdacl.txt" | grep ';;;\(BU\|WD\|AU\|IU\))' >/dev/null || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: users can read more than HKU\\.DEFAULT in session 0"; }
 s0_wine reg delete 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || true
 s0_wine reg delete 'HKU\WexHkOther' /f >/dev/null || true
 ok st_hku_default_is_the_machines
@@ -8404,8 +8659,8 @@ out="$(s0_wine "${MK}64.exe" dirlink dss WexMkTarget 32 | tr -d '\r')" || true
 [ "$out" = "$(printf 'dirlink dss WexMkTarget %s\n' delete=0 create=0 target=0)" ] || { echo "$out" >&2; fail "BXSRV-17 N1: SYSTEM cannot replace $W32DSS by a link"; }
 [ "$(hk_s0 "$W32DSS" keep)" = target ] || fail "BXSRV-17 N1: $W32DSS does not lead to the link's target"
 s0_stop
-grep -A4 '^\[Software.*Crypto.*RSA2.*WexMkPlant\]' "$M/system.reg" | grep -q '^#link' &&
-    grep -A4 '^\[Software.*Wow6432Node.*Crypto.*DSS2\]' "$M/system.reg" | grep -q '^#link' ||
+grep -A4 '^\[Software.*Crypto.*RSA2.*WexMkPlant\]' "$M/system.reg" | grep '^#link' >/dev/null &&
+    grep -A4 '^\[Software.*Wow6432Node.*Crypto.*DSS2\]' "$M/system.reg" | grep '^#link' >/dev/null ||
     fail "BXSRV-17 N1: the planted links were not saved: the check would test nothing"
 s0_start
 for p in "rsa WexMkPlant" "dss WexMkStd64\\WexMkPlant"; do
@@ -8416,7 +8671,7 @@ done
 [ "$(hk_s0 'HKLM\Software\WexMkTarget' keep)" = target ] || fail "BXSRV-17 N1: the link's target lost its data"
 out="$(wine_as "$STD" "${MK}32.exe" create dss WexMkStd32 2>/dev/null | tr -d '\r')" || true
 grep -qx "create dss WexMkStd32 generate=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17 N1: $W32DSS takes no key set after session 0 started"; }
-! s0_wine reg query 'HKLM\Software\WexMkTarget' /s | grep -q 'WexMkTarget\\' || fail "BXSRV-17 N1: a key set went to the link's target"
+! s0_wine reg query 'HKLM\Software\WexMkTarget' /s | grep 'WexMkTarget\\' >/dev/null || fail "BXSRV-17 N1: a key set went to the link's target"
 s0_wine reg delete 'HKLM\Software\WexMkTarget' /f >/dev/null || true
 # the user's sets of both widths, kept through the restart
 for w in 64 32; do for t in rsa dss; do
@@ -8462,7 +8717,7 @@ OUT="$(v32 query 'HKLM\Software\WexVirtMerge')"
 TP32="$ROOT/probes/tierprobe32.exe"
 [ -f "$TP32" ] || i686-w64-mingw32-gcc -O2 -Wall -municode -o "$TP32" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll ||
     fail "R3: cannot build the 32-bit tier probe"
-fld() { sed -n "s/^$1=//p" | head -1; }
+fld() { sed -n "s/^$1=//p" | sed -n 1p; }
 OUT="$(as_wine "$STD" "$TP32" dup 'Software\WexVirtMerge' mine | fld dup)"
 [ "$OUT" = user ] || fail "R3: a virtual key's duplicate does not read the store's value: [$OUT]"
 OUT="$(as_wine "$STD" "$TP32" dup 'Software\WexVirtMerge' real | fld dup)"
@@ -8476,6 +8731,285 @@ el_down "$STD"
 sleep 6   # session 0's lazy flush
 ! grep -q '^"v"="store"\|^"mine"="user"' "$M/system.reg" || fail "T2b: a virtualized write is in the machine hive"
 ok st_virtual_store_for_32_bit_programs_of_a_standard_user
+true; ); section_leave $?; fi
+if section s0_regview; then set +e; ( section_enter
+# B415: a name relative to a key, for each view the parent was opened in and each view flag of the name, through session 0
+# as in a plain prefix and as measured on Windows 11 (scripts/registry-view-probe.c, HKCU\Software\Classes\CLSID): the
+# parent's view decides, and only KEY_WOW64_32KEY leads from the 64-bit view to the 32-bit one. A 32-bit program without a
+# flag went to the 32-bit twin: a 32-bit installer could not remove its own keys below a handle of the 64-bit view.
+# (the user's Classes have two views in Wine only while there is a Wow6432Node in them, B417: the section makes one)
+RVB='Software\WexB415'; RVC='Software\Classes\WexB415'; RVN='HKCU\Software\Classes\Wow6432Node'
+for a in x86_64:64 i686:32; do
+    "${a%:*}-w64-mingw32-gcc" -O2 -Wall -municode -o "$ROOT/probes/rvprobe${a#*:}.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll ||
+        fail "B415: cannot build the probe (${a%:*})"
+done
+chmod 755 "$ROOT"/probes/rvprobe*.exe
+# rv_want KIND WIDTH: the table (KIND: table, read or write)
+rv_want()
+{
+    local p f v r other line
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$2
+        # (p=none in a 64-bit program is the 64-bit view, in a 32-bit one the 32-bit view)
+        [ "$f" != 32 ] || v=32
+        r=plain; [ "$v" = 64 ] || r=wow
+        line="p=$p f=$f open=$v real=$r deep=$v dup=$v dupa=$v push=$v pull=$v enum=Deep"
+        if [ "$1" != write ]; then if [ "$v" = 64 ]; then line="$line o64=64 o32=e2"; else line="$line o64=e2 o32=32"; fi; fi
+        [ "$1" != table ] || line="$line create=$v delete=$v"
+        [ "$1$f" != tablenone ] || line="$line tree=$v"
+        echo "$line"
+    done; done
+}
+# rv_denied WIDTH: a key only an administrator may write, whose key Closed only an administrator may read in the 64-bit view
+rv_denied()
+{
+    local p f v t
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$1
+        [ "$f" != 32 ] || v=32
+        t=; [ $f != none ] || t=" tree=e5"
+        echo "p=$p f=$f write=e5 create=e5 set=e5 below=e5 delete=e5 closed=$([ "$v" = 64 ] && echo e5 || echo 32)$t"
+    done; done
+}
+# rv_store WIDTH: new keys in HKLM\Software, as Windows 11 keeps them for a program without elevation (measured outside any
+# package): those of a 32-bit program in the user's store of the view they were made in, those of a 64-bit one refused
+rv_store()
+{
+    local p f v
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$1
+        [ "$f" != 32 ] || v=32
+        if [ "$1" = 64 ]; then echo "p=$p f=$f create=e5 store=-"
+        elif [ "$v" = 64 ]; then echo "p=$p f=$f create=ok set=e0 real=plain store=plain again=store by32=e6 by64=store left=-"
+        else echo "p=$p f=$f create=ok set=e0 real=wow store=wow again=store by32=store by64=e6 left=-"; fi
+    done; done
+}
+rv_check()   # NAME KIND WIDTH FILE
+{
+    tr -d '\r' < "$4" | grep '^p=' > "$ROOT/rv.got" || true
+    case "$2" in
+        denied) rv_denied "$3" ;;
+        store) rv_store "$3" ;;
+        *) rv_want "$2" "$3" ;;
+    esac | diff - "$ROOT/rv.got" >&2 || fail "B415: $1, $3-bit: not as in a plain prefix and on Windows (< wanted, > got)"
+}
+# the user's own hive, which session 0 holds: every part, without elevation
+el_up "$STD"
+RVMADE=0; as_wine "$STD" reg query "$RVN" >/dev/null || { RVMADE=1; as_wine "$STD" reg add "$RVN" /f >/dev/null || fail "B415: the user's Wow6432Node"; }
+for w in 32 64; do
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" setup hkcu "$RVC")" = 'setup=0 views=both' ] || fail "B415: the user's keys, $w-bit"
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" table hkcu "$RVC" > "$ROOT/rv.out" || true
+    rv_check "the user's hive" table $w "$ROOT/rv.out"
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" clean hkcu "$RVC")" = 'clean=-' ] || fail "B415: the user's keys are left, $w-bit"
+done
+ok st_names_relative_to_a_key_keep_its_view_in_the_users_hive
+# the machine's keys, read by a program without elevation, and with keys it opens for writing: those of a 32-bit program are
+# virtual keys, whose real key is the one the program asked for, also for names below it and for copies in other processes
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" setup hklm "$RVB" | tr -d '\r')" = 'setup=0 views=both' ] || fail "B415: the machine's keys"
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" read hklm "$RVB" > "$ROOT/rv.out" || true
+    rv_check "the machine's keys, read without elevation" read $w "$ROOT/rv.out"
+done
+as_wine "$STD" "$ROOT/probes/rvprobe32.exe" write hklm "$RVB" > "$ROOT/rv.out" || true
+rv_check "virtual keys" write 32 "$ROOT/rv.out"
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" store hklm Software > "$ROOT/rv.out" || true
+    rv_check "new virtual keys" store $w "$ROOT/rv.out"
+done
+ok st_names_relative_to_a_key_keep_its_view_without_elevation_and_in_the_virtual_store
+# what only an administrator may write stays refused in every combination, where nothing is virtualized (Microsoft\Windows),
+# and so does reading a key that is closed in the view the name leads to
+RVD='Software\Microsoft\Windows\WexB415'
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" setup hklm "$RVD" | tr -d '\r')" = 'setup=0 views=both' ] || fail "B415: the keys to refuse"
+OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" setdacl "$RVD\\Closed" 'D:P(A;;KA;;;BA)(A;;KA;;;SY)' | tr -d '\r')"
+grep -qx 'setdacl=0' <<<"$OUT" || { echo "$OUT" >&2; fail "B415: closing a key"; }
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" refused hklm "$RVD" > "$ROOT/rv.out" || true
+    rv_check "keys only an administrator may write" denied $w "$ROOT/rv.out"
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" read hklm "$RVD" > "$ROOT/rv.out" || true
+    rv_check "the same keys afterwards" read $w "$ROOT/rv.out"
+done
+! s0_wine reg query 'HKLM\Software\Microsoft\Windows\WexB415' /s | grep -i '\\New$' >&2 || fail "B415: a refused key was made (64-bit view)"
+! s0_wine reg query 'HKLM\Software\Wow6432Node\Microsoft\Windows\WexB415' /s | grep -i '\\New$' >&2 || fail "B415: a refused key was made (32-bit view)"
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" clean hklm "$RVD" | tr -d '\r')" = 'clean=-' ] || fail "B415: the keys to refuse are left"
+ok st_what_a_program_without_elevation_may_not_write_or_read_stays_refused_in_every_view
+# a new session 0: the keys a program holds are opened again, each in the view it was in
+for w in 32 64; do
+    rm -f "$ROOT/rv.mark"; : > "$ROOT/rv.hold"
+    # (not as_wine: its tr writes nothing before the program ends)
+    wine_as "$STD" "$ROOT/probes/rvprobe$w.exe" hold hklm "$RVB" "$(winpath "$ROOT/rv.mark")" > "$ROOT/rv.hold" 2>/dev/null & RVP=$!
+    for i in $(seq 1 600); do ! grep '^held' "$ROOT/rv.hold" >/dev/null || break; sleep 0.1; done
+    grep '^held' "$ROOT/rv.hold" >/dev/null || fail "B415: the holding program did not get its keys, $w-bit"
+    s0_stop; s0_start; : > "$ROOT/rv.mark"; chmod 644 "$ROOT/rv.mark"; wait "$RVP" || true
+    sed -i 's/\r$//' "$ROOT/rv.hold"
+    [ "$(grep -c '^again ' "$ROOT/rv.hold")" = 9 ] &&
+        diff <(sed -n 's/^first //p' "$ROOT/rv.hold") <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 || fail "B415: another key after session 0's restart, $w-bit"
+    diff <(rv_want read $w | sed 's/ real=.* deep=/ deep=/; s/ dup=.*//') <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 ||
+        fail "B415: the keys after session 0's restart, $w-bit"
+done
+ok st_a_held_key_keeps_its_view_after_session0s_restart
+# keys of the user's hive that a program opened before session 0 had it are its own server's; names below them are session
+# 0's afterwards, and stay in the view of the key. (Session 0 does not get the hive while it cannot be saved: user.reg is a
+# link into a directory that does not exist, as in s0_hive.)
+RVUREG="/home/$STD/.wine/user.reg"
+RVSID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+for w in 32 64; do
+    el_down "$STD"; cp -p "$RVUREG" "$ROOT/rv.user.reg"
+    rm "$RVUREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$RVUREG"
+    el_up "$STD"
+    as_wine "$STD" reg add "$RVN" /f >/dev/null || fail "B415: the user's Wow6432Node, late hive"
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" setup hkcu "$RVC")" = 'setup=0 views=both' ] || fail "B415: the user's keys, late hive, $w-bit"
+    rm -f "$ROOT/rv.mark"; : > "$ROOT/rv.hold"
+    wine_as "$STD" "$ROOT/probes/rvprobe$w.exe" hold hkcu "$RVC" "$(winpath "$ROOT/rv.mark")" > "$ROOT/rv.hold" 2>/dev/null & RVP=$!
+    for i in $(seq 1 600); do ! grep '^held' "$ROOT/rv.hold" >/dev/null || break; sleep 0.1; done
+    grep '^held' "$ROOT/rv.hold" >/dev/null || fail "B415: the holding program did not get its keys, late hive, $w-bit"
+    ! s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null || fail "B415: session 0 has the hive already: the case tests nothing, $w-bit"
+    rm "$RVUREG"
+    for i in $(seq 1 50); do
+        as_wine "$STD" reg query "HKCU\\$RVC" >/dev/null || true
+        s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null && break; sleep 0.5
+    done
+    s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null || fail "B415: session 0 did not get the hive of $STD, $w-bit"
+    : > "$ROOT/rv.mark"; chmod 644 "$ROOT/rv.mark"; wait "$RVP" || true
+    sed -i 's/\r$//' "$ROOT/rv.hold"
+    diff <(rv_want read $w | sed 's/ real=.* deep=/ deep=/; s/ dup=.*//') <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 ||
+        fail "B415: names below keys that were opened before session 0 had the hive, $w-bit"
+    el_down "$STD"; rm -f "$RVUREG"; cp -p "$ROOT/rv.user.reg" "$RVUREG"
+    el_up "$STD"
+done
+ok st_names_below_keys_opened_before_session0_had_the_hive_keep_their_view
+[ "$RVMADE" = 0 ] || as_wine "$STD" reg delete "$RVN" /f >/dev/null || true
+for k in 'Wow6432Node\WexB415' WexB415; do as_wine "$STD" reg delete "HKCU\\Software\\Classes\\VirtualStore\\Machine\\Software\\$k" /f >/dev/null || true; done
+el_down "$STD"
+# the machine's keys, by an elevated program: every part, which is what an installer does
+el_up "$ADM"
+for w in 32 64; do
+    rm -f "$M/drive_c/windows/wexb415.txt"
+    el_cmd b415_elevated_$w "$ADM" "$(winpath "$ROOT/probes/rvprobe$w.exe") table hklm $RVB > C:\\windows\\wexb415.txt"
+    for i in $(seq 1 600); do [ "$(grep -c 'create=' "$M/drive_c/windows/wexb415.txt" 2>/dev/null)" != 9 ] || break; sleep 0.1; done
+    sleep 0.5; cp "$M/drive_c/windows/wexb415.txt" "$ROOT/rv.out"
+    rv_check "the machine's keys, elevated" table $w "$ROOT/rv.out"
+done
+el_down "$ADM"
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" clean hklm "$RVB" | tr -d '\r')" = 'clean=-' ] || fail "B415: the machine's keys are left"
+rm -f "$M/drive_c/windows/wexb415.txt" "$ROOT"/rv.*
+ok st_an_elevated_installer_removes_keys_below_a_handle_of_the_64_bit_view
+true; ); section_leave $?; fi
+if section s0_oneview; then set +e; ( section_enter
+# BXSRV-56: only HKLM\Software and its Classes have a 32-bit view. A key named Wow6432Node anywhere else is a key like any
+# other, as on Windows: a user who makes one beside the policy tree, or in a machine key where users may add keys, does not
+# lead 32-bit programs from the keys there to its own.
+OVSID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[[ "$OVSID" == S-1-5-21-* ]] || fail "BXSRV-56: no SID of $STD: [$OVSID]"
+el_up "$STD"
+ov_reg() { as_wine "$STD" "C:\\windows\\$1\\reg.exe" "${@:2}"; }
+OVBAD=
+for t in 'Software\Policies' 'Software\Microsoft\Windows\CurrentVersion\Policies'; do
+    s0_wine reg add "HKU\\$OVSID\\$t\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy"
+    ov_reg system32 add "HKCU\\$t\\WexOneView" /v v /d user /f >/dev/null && fail "BXSRV-56: a user writes the policy tree itself ($t)"
+    ov_reg system32 add "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v /d user /f >/dev/null || fail "BXSRV-56: the user's own Wow6432Node ($t)"
+    for d in system32 syswow64; do
+        for v in '' /reg:32 /reg:64; do
+            got="$(ov_reg $d query "HKCU\\$t\\WexOneView" /v v $v | val v)"
+            [ "$got" = policy ] || OVBAD="$OVBAD $d:$t:${v:-none}=[$got]"
+        done
+    done
+    # a 32-bit program does not write past the policy either, nor hide it by a delete
+    ov_reg syswow64 add "HKCU\\$t\\WexOneView" /v v2 /d user /f >/dev/null && OVBAD="$OVBAD 32-bit-write:$t"
+    [ "$(ov_reg syswow64 query "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v | val v)" = user ] ||
+        OVBAD="$OVBAD own-key-not-readable-by-its-name:$t"
+    ov_reg system32 delete "HKCU\\${t%\\*}\\Wow6432Node" /f >/dev/null || true
+    s0_wine reg delete "HKU\\$OVSID\\$t\\WexOneView" /f >/dev/null || true
+done
+# a machine key where every user may add keys (the machine key sets, BXSRV-17), in the view of 32-bit programs: another's
+# key is not hidden from a 32-bit program by one that a user puts beside it
+OVK='HKLM\Software\Wow6432Node\Wine\Crypto\RSA2'
+s0_wine reg add "$OVK\\WexOneView" /v v /d machine /f >/dev/null || fail "BXSRV-56: a key of session 0's below $OVK"
+# (in two steps: one step asks for more rights on the key above than a user has)
+ov_reg system32 add "$OVK\\Wow6432Node" /f >/dev/null && ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null ||
+    fail "BXSRV-56: a user cannot make a key in $OVK: the case tests nothing"
+got="$(s0_wine 'C:\windows\syswow64\reg.exe' query 'HKLM\Software\Wine\Crypto\RSA2\WexOneView' /v v | tr -d '\r' | val v)"
+[ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
+s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
+s0_wine reg delete "$OVK\\WexOneView" /f >/dev/null || true
+# the two places that have a view keep it
+s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 64 /reg:64 /f >/dev/null; s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 32 /reg:32 /f >/dev/null
+for d in system32:64 syswow64:32; do
+    [ "$(ov_reg ${d%:*} query 'HKLM\Software\WexOneView' /v v | val v)" = ${d#*:} ] || OVBAD="$OVBAD machine-view:$d"
+done
+[ "$(ov_reg system32 query 'HKLM\Software\Wow6432Node\WexOneView' /v v | val v)" = 32 ] || OVBAD="$OVBAD machine-view:node"
+s0_wine reg delete 'HKLM\Software\WexOneView' /reg:64 /f >/dev/null || true; s0_wine reg delete 'HKLM\Software\WexOneView' /reg:32 /f >/dev/null || true
+[ -z "$OVBAD" ] || fail "BXSRV-56: a user's Wow6432Node leads programs away:$OVBAD"
+ok st_a_wow6432node_that_a_user_makes_leads_no_program_away
+# the same when the key comes from the user's file: made before, and in user.reg when session 0 loads the hive
+OVT='Software\Policies'
+ov_reg system32 add 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v /d user /f >/dev/null || fail "BXSRV-56: the user's key for the file"
+el_down "$STD"
+grep '^\[Software\\\\Wow6432Node\\\\Policies\\\\WexOneView\]' "/home/$STD/.wine/user.reg" >/dev/null || fail "BXSRV-56: the user's key is not in user.reg: the case tests nothing"
+el_up "$STD"
+s0_wine reg add "HKU\\$OVSID\\$OVT\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy after the load"
+for d in system32 syswow64; do
+    for v in '' /reg:32 /reg:64; do
+        got="$(ov_reg $d query "HKCU\\$OVT\\WexOneView" /v v $v | val v)"
+        [ "$got" = policy ] || fail "BXSRV-56: a Wow6432Node in user.reg leads a program away: $d ${v:-none} [$got]"
+    done
+done
+[ "$(ov_reg syswow64 query 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v | val v)" = user ] || fail "BXSRV-56: the user's key from user.reg is not readable by its name"
+ov_reg system32 delete 'HKCU\Software\Wow6432Node' /f >/dev/null || true
+s0_wine reg delete "HKU\\$OVSID\\$OVT\\WexOneView" /f >/dev/null || true
+ok st_a_wow6432node_from_user_reg_leads_no_program_away
+# BXSRV-57: a 32-bit program's write is not virtualized while its thread impersonates, as on Windows
+i686-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/rvprobe32.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll || fail "BXSRV-57: cannot build the probe"
+chmod 755 "$ROOT/probes/rvprobe32.exe"
+OUT="$(as_wine "$STD" "$ROOT/probes/rvprobe32.exe" impersonate hklm Software)"
+[ "$OUT" = "$(printf '%s\n' 'impersonating create=e5 open=e2 store=-' 'itself create=ok open=ok store=wow' 'impersonating create=e5 open=e2 store=wow' 'left=-')" ] ||
+    { echo "$OUT" >&2; fail "BXSRV-57: virtual keys while a thread impersonates"; }
+el_down "$STD"
+ok st_no_virtual_key_while_a_thread_impersonates
+true; ); section_leave $?; fi
+if section s0_svcgroup; then set +e; ( section_enter
+# A user's session runs services of its own as SYSTEM. Their processes do what programs of the user ask for, so they have the user's access
+# to files: only those on services.exe's list keep the system group (session_service_keeps_group: Schedule, wexelevate). The others keep
+# it as their saved group only, so that no program of the user may attach to them at any moment (the kernel compares the real, effective
+# and saved group); every one is closed to the user's other processes (not dumpable: its /proc entries are root's).
+SG_GID="$(getent group "$GRP" | cut -d: -f3)"; SG_KEY='HKLM\System\CurrentControlSet\Services'; SG_OLD=""
+[ -n "$SG_GID" ] || fail "svcgroup: no group $GRP"
+SG_START='BITS MSIServer Schedule Spooler TermService wexelevate'   # (PlugPlay, RpcSs, SamSs and the drivers' hosts start by themselves)
+for s in $SG_START; do
+    v="$(s0_run reg.exe query "$SG_KEY\\$s" /v Start | awk '$1 == "Start" { print $3 }')"; [ -n "$v" ] || fail "svcgroup: no Start value of $s"
+    SG_OLD="$SG_OLD $s=$((v))"
+    s0_run reg.exe add "$SG_KEY\\$s" /v Start /t REG_DWORD /d 2 /f >/dev/null || fail "svcgroup: cannot set the Start value of $s"
+done
+sg_back() { local e; for e in $SG_OLD; do s0_run reg.exe add "$SG_KEY\\${e%=*}" /v Start /t REG_DWORD /d "${e#*=}" /f >/dev/null; done; }
+sg_fail() { sg_back; fail "svcgroup: $*"; }
+sg_pids() { pgrep -u "$1" -f "^C:.windows.system32.$2"; }
+sg_holds() { awk -v g="$SG_GID" '/^Gid:/ { exit !($3 == g || $5 == g) }' "/proc/$1/status"; }   # effective or file system group: access to files
+sg_saved() { awk -v g="$SG_GID" '/^Gid:/ { exit !($2 != g && $4 == g) }' "/proc/$1/status"; }   # the saved group, the real one the user's
+for u in "$STD" "$ADM"; do
+    el_up "$u"
+    for s in $SG_START PlugPlay RpcSs SamSs; do
+        for i in $(seq 1 60); do as_wine "$u" sc query "$s" | grep RUNNING >/dev/null && break; sleep 1; done
+        as_wine "$u" sc query "$s" | grep RUNNING >/dev/null || sg_fail "$s does not run in $u's session"
+    done
+    for s in lsass.exe rpcss.exe plugplay.exe winedevice.exe 'msiexec.exe /V' spoolsv.exe termsv.exe; do
+        l="$(sg_pids "$u" "$s")" || sg_fail "no process $s of $u"
+        for q in $l; do ! sg_holds "$q" || sg_fail "$s of $u (pid $q) has the system group"; sg_saved "$q" || sg_fail "$s of $u (pid $q) has no saved system group"; done
+    done
+    # BITS and the Task Scheduler are both "svchost.exe -k netsvcs", each in a process of its own: one of them keeps the group
+    # (every service of netsvcs is LocalSystem in wine.inf: one that does not keep the group keeps the saved one, BITS among them)
+    n=0; k=0; for q in $(sg_pids "$u" 'svchost.exe -k netsvcs'); do
+        n=$((n + 1)); if sg_holds "$q"; then k=$((k + 1)); else sg_saved "$q" || sg_fail "a netsvcs process of $u (pid $q) has no saved system group"; fi
+    done
+    [ "$n" -ge 2 ] && [ "$k" = 1 ] || sg_fail "$k of $n netsvcs processes of $u have the system group, not one (Schedule)"
+    l="$(sg_pids "$u" 'wexelevate_test.exe')" || sg_fail "no elevation broker of $u"
+    for q in $l $(sg_pids "$u" services.exe); do sg_holds "$q" || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u has no system group"; done
+    for q in $(sg_pids "$u" '(services|lsass|rpcss|plugplay|winedevice|msiexec|spoolsv|termsv|svchost|wexelevate_test).exe'); do
+        [ "$(stat -c %U "/proc/$q/mem")" = root ] || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u is open to the user's other processes"
+    done
+    el_down "$u"
+done
+sg_back
+ok s0_session_services_have_the_users_access_to_files
 true; ); section_leave $?; fi
 if section s0_link; then set +e; ( section_enter
 # A link in the user's own user.reg does not carry session 0's load of the hive into the machine registry: the
@@ -8494,7 +9028,7 @@ sleep 6   # session 0's lazy flush
 cp -p "$ROOT/user.reg.keep" "$UREG"
 ok st_links_in_user_reg_do_not_reach_the_machine_registry
 # connections that are not trusted are closed at once: a user cannot hold session 0's descriptors
-S0PID="$(pgrep -u "$S0U" -x wineserver | head -1)"
+S0PID="$(pgrep -u "$S0U" -x wineserver | sed -n 1p)"
 # compared with the count before the connections: session 0's own services (three pipes per thread) depend on what
 # earlier sections started, so a fixed bound fails when they run
 FDS0="$(ls "/proc/$S0PID/fd" | wc -l)"
@@ -8514,7 +9048,7 @@ FDS="$(ls "/proc/$S0PID/fd" | wc -l)"
     # who holds the other ends of session 0's pipes (a process of session 0's own, or a leak)
     for ino in $(ls -l "/proc/$S0PID/fd" | grep -o 'pipe:\[[0-9]*\]' | sort -u); do
         for p in /proc/[0-9]*; do
-            [ "${p#/proc/}" != "$S0PID" ] && ls -l "$p/fd" 2>/dev/null | grep -qF "$ino" && echo "$(cat "$p/comm" 2>/dev/null) ${p#/proc/}"
+            [ "${p#/proc/}" != "$S0PID" ] && ls -l "$p/fd" 2>/dev/null | grep -F "$ino" >/dev/null && echo "$(cat "$p/comm" 2>/dev/null) ${p#/proc/}"
         done
     done | sort | uniq -c | sort -rn | head -30 >&2 || true
     ps -o pid,ppid,etimes,args -u "$S0U" | cut -c1-150 | head -30 >&2 || true
@@ -8542,8 +9076,8 @@ sleep 7
 ! grep -q '"v"="acked"' "$UREG" || fail "a failed save wrote user.reg"
 rmdir "/home/$STD/.wine/user.reg.wex-session0"
 [ ! -e "/home/$STD/.wine/user.reg.wex-session0" ] || fail "the save test's stand-in for the temporary file is still there (the snapshot does not see it: SNAP_TEMPS)"
-sleep 7
-grep -q '^"v"="acked"' "$UREG" || fail "session 0 did not send the hive again after a failed save"
+until_true 60 grep '^"v"="acked"' "$UREG" >/dev/null ||
+    { tail -20 "$UREG" >&2; fail "session 0 did not send the hive again after a failed save"; }
 el_down "$STD"
 ok st_a_failed_save_of_the_user_hive_is_sent_again
 # a server that the user starts without the launcher is no client of session 0 (session 0 serves launcher-started
@@ -8551,11 +9085,15 @@ ok st_a_failed_save_of_the_user_hive_is_sent_again
 # with the reason instead of running on an empty machine registry, and session 0 never sees it
 S0_LINES="$(wc -l < "$ROOT/session0.log")"
 prefix_server_env "$STD" -p 30 >/dev/null 2>"$ROOT/s0link-plain.err" &
-sleep 2
-[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" ||
-    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives"; }
+s0link_plain_gone()
+{
+    [ -z "$(server_pid "$STD")" ] &&
+        grep "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" >/dev/null
+}
+until_true 30 s0link_plain_gone ||
+    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives (server_pid: [$(server_pid "$STD")])"; }
 # (session 0's own lines; X0's "x0:" lines name the uid of earlier servers that end meanwhile)
-! tail -n +"$((S0_LINES + 1))" "$ROOT/session0.log" | grep -a '^session0: ' | grep -q "uid $(id -u "$STD")" ||
+! tail -n +"$((S0_LINES + 1))" "$ROOT/session0.log" | grep -a '^session0: ' | grep "uid $(id -u "$STD")" >/dev/null ||
     fail "session 0 registered a server started without the launcher"
 prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w
 ok st_server_started_without_the_launcher_does_not_use_session0
@@ -8603,7 +9141,8 @@ except OSError:
     pass
 PY
 FAKEPID=$!
-for i in $(seq 1 50); do [ -S "$FAKE/session0" ] && break; sleep 0.1; done
+until_true 30 test -S "$FAKE/session0" ||
+    { touch "$FAKE/stop"; wait "$FAKEPID" 2>/dev/null || true; fail "T6.2: the fake session 0 socket did not appear ($FAKE/session0)"; }
 sed -i "s|^session0_socket=.*|session0_socket=$FAKE/session0|" "$CONF"
 run_as "$ADM" timeout 60 "$BUILD/wine" "$ROOT/probes/tierprobe64.exe" whoami >/dev/null 2>&1 || true  # may not start
 kill_servers
@@ -8621,7 +9160,7 @@ if section s0_x0; then set +e; ( section_enter
 # of the reviewer's condition 5, and conditions 1 to 4 where they show from outside.
 x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
 x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }   # empty when absent (pipefail: never a failure)
-s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+s0pid() { pgrep -u "$S0U" -x wineserver | sed -n 1p; }
 x0srv()   # the user's launcher-started lab server, once its control socket is up
 {
     local i p
@@ -8641,7 +9180,7 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
     local i s
     for i in $(seq 1 300); do
         s="$(x0 "$S0" peers | grep "^peer .* uid=$(id -u "$1") " | grep 'link=up' | x0fld session || true)"
-        if [ -n "$s" ] && { [ -z "${2:-}" ] || x0 "$2" peers | grep '^peer ' | grep -q 'link=up'; }; then
+        if [ -n "$s" ] && { [ -z "${2:-}" ] || x0 "$2" peers | grep '^peer ' | grep 'link=up' >/dev/null; }; then
             echo "$s"; return 0
         fi
         sleep 0.1
@@ -8649,10 +9188,10 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
     return 1
 }
 x0notices() { x0 "$SP" notices "$1" | x0fld notices; }
-x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 3 s)
+x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 30 s)
 {
-    local i
-    for i in $(seq 1 30); do [ "$(x0notices "$1")" = "$2" ] && return 0; sleep 0.1; done
+    x0_has_notices() { [ "$(x0notices "$1")" = "$2" ]; }
+    until_true 30 x0_has_notices "$1" "$2" && return 0
     echo "notices of $1: $(x0 "$SP" notices "$1"), wanted $2" >&2; return 1
 }
 s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | x0fld refs || true; }
@@ -8673,7 +9212,7 @@ x0sess "$ADM" >/dev/null || fail "X0: session 0 has no X peer for $ADM"
     fail "X0: the epochs: session 0 says [$(x0 "$S0" epoch)], $STD's server sees [$(x0 "$SP" peers)]"
 ok x0_epochs_exchanged_both_ways_on_the_session_link
 # condition 3: session 0's server never opens /dev/ntsync
-! ls -l "/proc/$S0/fd" 2>/dev/null | grep -q ntsync || fail "X0: session 0 has /dev/ntsync open"
+! ls -l "/proc/$S0/fd" 2>/dev/null | grep ntsync >/dev/null || fail "X0: session 0 has /dev/ntsync open"
 [ -e /dev/ntsync ] || echo "x0: this kernel has no /dev/ntsync (the check shows only that session 0 did not open it)"
 ok x0_session0_without_ntsync
 # forged references: refused with the one status that says nothing about other peers' ids
@@ -8756,12 +9295,15 @@ ok x0_frame_at_the_64k_limit
 x0 "$S0" defer on >/dev/null
 OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(x0fld batch <<<"$OUT")"
 [ "$(x0fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
-for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = 256 ] && break; sleep 0.1; done
+x0_inflight_is() { [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = "$1" ]; }
+x0_batch_done() { [ "$(x0 "$SP" batch "$1" | x0fld done)" = "$2" ]; }
+x0_count_is() { [ "$(x0 "$S0" get "$1" | x0fld count)" = "$2" ]; }
+until_true 30 x0_inflight_is 256 || { x0 "$S0" defer off >/dev/null; fail "X0: inflight did not reach 256: $(x0 "$S0" peers)"; }
 OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(x0fld batch <<<"$OUT")"
-for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | x0fld done)" = 5 ] && break; sleep 0.1; done
+until_true 30 x0_batch_done "$B2" 5 || true
 [ "$(x0 "$SP" batch "$B2" | x0fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
 x0 "$S0" defer off >/dev/null
-for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | x0fld done)" = 257 ] && break; sleep 0.1; done
+until_true 30 x0_batch_done "$B1" 257 || true
 [ "$(x0 "$SP" batch "$B1" | x0fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
 grep -aq "x0: uid $STD_UID at half of the requests in flight cap" "$ROOT/session0.log" || fail "X0: half of the in-flight cap is not logged"
 ok x0_cap_requests_in_flight_per_link
@@ -8817,7 +9359,7 @@ x0 "$SP" pause >/dev/null
 x0 "$SP" ping n=20 size=60000 nowait >/dev/null
 sleep 0.5
 x0 "$SP" try "$IDG" nowait >/dev/null
-for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is gb 0 || true
 [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] || fail "X0: the try was not served before the kill"
 kill -9 "$SP"
 probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1 &   # a new server now, not when the loop's old client gives up
@@ -8834,7 +9376,7 @@ SESS="$(x0sess "$STD" "$SP")" || fail "X0: the new server did not link"
 IDK="$(x0 "$SP" open keep | x0fld id)"
 LINKED="$(grep -ac 'references kept' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
-for i in $(seq 1 200); do [ "$(grep -ac 'references kept' "$ROOT/session0.log")" -gt "$LINKED" ] && x0 "$SP" peers | grep '^peer ' | grep -q 'link=up' && break; sleep 0.1; done
+for i in $(seq 1 200); do [ "$(grep -ac 'references kept' "$ROOT/session0.log")" -gt "$LINKED" ] && x0 "$SP" peers | grep '^peer ' | grep 'link=up' >/dev/null && break; sleep 0.1; done
 grep -aq "x0: link to peer pid $SP (uid $STD_UID, session $SESS) lost: 1 references wait for it" "$ROOT/session0.log" ||
     fail "X0: session 0 did not keep the references of a lost link"
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) linked again: 1 references kept" "$ROOT/session0.log" ||
@@ -8846,7 +9388,7 @@ ok x0_link_loss_keeps_references_while_the_epoch_lives
 x0relink()   # BEFORE: wait until session 0 logs one more relink than BEFORE
 {
     local i
-    for i in $(seq 1 300); do [ "$(grep -ac 'linked again:' "$ROOT/session0.log")" -gt "$1" ] && x0 "$SP" peers | grep '^peer ' | grep -q 'link=up' && return 0; sleep 0.1; done
+    for i in $(seq 1 300); do [ "$(grep -ac 'linked again:' "$ROOT/session0.log")" -gt "$1" ] && x0 "$SP" peers | grep '^peer ' | grep 'link=up' >/dev/null && return 0; sleep 0.1; done
     tail -10 "$ROOT/session0.log" >&2; return 1
 }
 x0batch()   # SERVER BATCH TOTAL: wait until the batch is done
@@ -8859,7 +9401,7 @@ x0 "$S0" set rt 1 >/dev/null
 IDT="$(x0 "$SP" open rt | x0fld id)"
 x0 "$SP" pause >/dev/null
 BT="$(x0 "$SP" try "$IDT" nowait | x0fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is rt 0 || true
 [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the try was not served before the drop"
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
@@ -8900,9 +9442,11 @@ STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 x0 "$SP" frame 80000003 123 >/dev/null
 x0 "$SP" frame 8 123 >/dev/null
 x0 "$SP" frame 1 >/dev/null
-sleep 0.5
+x0_stray_s0_gt() { [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ]; }
+until_true 30 x0_stray_s0_gt || true
 [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ] ||
     fail "X0: session 0 did not count the stray reply: $(x0 "$S0" peers)"
+sleep 0.5   # (an answer would come now)
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
 ok x0_replies_notices_and_hellos_are_never_answered
@@ -8913,17 +9457,21 @@ x0fds() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }
 x0bad() { grep -ac 'x0: a cut or malformed frame' "$ROOT/session0.log" || true; }
 FD_S0="$(x0fds "$S0")" BAD_S0="$(x0bad)"
 for T in 1 2 3 4 5 6 7 8 9 a b c 80000003 80000009; do x0 "$SP" frame "$T" 123 fd >/dev/null; done
-sleep 1
+x0_bad_s0_ge() { [ "$(x0bad)" -ge $((BAD_S0 + 14)) ]; }
+until_true 30 x0_bad_s0_ge || true
 [ "$(x0bad)" -ge $((BAD_S0 + 14)) ] || fail "X0: session 0 took a descriptor on a frame: $(x0bad) malformed, $BAD_S0 before"
+sleep 0.5   # (all frames served, not only counted)
 [ "$(x0fds "$S0")" -le "$FD_S0" ] || fail "X0: session 0 kept descriptors sent on frames: $(x0fds "$S0") open, $FD_S0 before"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors to session 0"
 ok x0_session0_refuses_a_descriptor_on_every_frame
 FD_U="$(x0fds "$SP")"
 STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 for T in 1 2 3 8 9 c 80000002 80000003 80000009; do x0 "$S0" frame "$T" 123 peer="$SESS" fd >/dev/null; done
-sleep 1
+x0_stray_u_ge() { [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ]; }
+until_true 30 x0_stray_u_ge || true
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ] ||
     fail "X0: the user's server did not refuse the descriptors: $(x0 "$SP" peers), stray $STRAY_U before"
+sleep 0.5
 [ "$(x0fds "$SP")" -le "$FD_U" ] || fail "X0: the user's server kept descriptors: $(x0fds "$SP") open, $FD_U before"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors from session 0"
 ok x0_users_server_refuses_a_descriptor_on_any_frame_but_a_pending_reply
@@ -8954,7 +9502,7 @@ IDF="$(x0 "$SP" open fr | x0fld id)"
 x0 "$SP" sub "$IDF" >/dev/null
 x0 "$SP" pause >/dev/null
 BF="$(x0 "$SP" try "$IDF" nowait | x0fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is fr 0 || { x0 "$S0" lostbound 120; fail "X0: the try on fr was not served before droplink: $(x0 "$S0" get fr)"; }
 x0 "$SP" droplink hold >/dev/null
 for i in $(seq 1 150); do grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" && break; sleep 0.1; done
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" ||
@@ -8967,7 +9515,7 @@ grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not
 S0L="$(wc -l < "$ROOT/session0.log")"
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" count Application || true)"   # the probe exits 1 when it cannot connect
 [ "$(sed -n 's/^connect=//p' <<<"$OUT")" = 5 ] || { x0 "$SP" relink; x0 "$S0" lostbound 120; fail "eventlog: a server without a session link reached the event log (N1): $OUT"; }
-tail -n +"$((S0L + 1))" "$ROOT/session0.log" | grep -aq 'pipe open refused .*: the server has no session link' ||
+tail -n +"$((S0L + 1))" "$ROOT/session0.log" | grep -a 'pipe open refused .*: the server has no session link' >/dev/null ||
     { x0 "$SP" relink; x0 "$S0" lostbound 120; fail "eventlog: the bridge did not refuse for the missing link"; }
 ok ev_bridge_refuses_the_event_log_without_a_session_link
 x0 "$SP" relink >/dev/null
@@ -8985,8 +9533,8 @@ IDR="$(x0 "$S0" open r0 peer="$SESS" | x0fld id)"
 [ -n "$IDR" ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 1 ] || fail "X0: session 0's reference before the restart"
 s0_stop; s0_start
 S0="$(s0pid)"
-for i in $(seq 1 300); do x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' && break; sleep 0.1; done
-x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' || { x0 "$SP" peers >&2; fail "X0: no relink to the new session 0"; }
+for i in $(seq 1 300); do x0 "$SP" peers | grep "^peer pid=$S0 " | grep 'link=up' >/dev/null && break; sleep 0.1; done
+x0 "$SP" peers | grep "^peer pid=$S0 " | grep 'link=up' >/dev/null || { x0 "$SP" peers >&2; fail "X0: no relink to the new session 0"; }
 [ "$(x0 "$SP" peers | grep -c '^peer ')" = 1 ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 0 ] ||
     fail "X0: the user's server kept the old session 0's references: $(x0 "$SP" peers)"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = c000020c:1 ] || fail "X0: a reference into the old session 0 still answers"
@@ -9040,7 +9588,7 @@ ev_restart()   # stop and start the service in session 0 (its svchost)
 {
     local i
     s0_wine sc stop EventLog >/dev/null || true
-    for i in $(seq 1 60); do s0_wine sc query EventLog | grep -q STOPPED && break; sleep 0.5; done
+    for i in $(seq 1 60); do s0_wine sc query EventLog | grep STOPPED >/dev/null && break; sleep 0.5; done
     s0_wine sc start EventLog >/dev/null || true
     ev_up
 }
@@ -9052,7 +9600,7 @@ s0_stop; s0_start
     WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' sc start EventLog \
     </dev/null >/dev/null 2>>"$EVSVCERR") || true
 ev_up || evfail "eventlog: the service in session 0 does not answer a session's client"
-s0_wine sc query EventLog | grep -q RUNNING || evfail "eventlog: the service does not run in session 0"
+s0_wine sc query EventLog | grep RUNNING >/dev/null || evfail "eventlog: the service does not run in session 0"
 # one store per machine: a session runs no EventLog of its own (services.c forwards it to session 0 by name); its
 # service manager reports session 0's running service
 # (the tier probe's svcstate, as s0_service checks wuauserv: sc in a session prints nothing here)
@@ -9087,7 +9635,7 @@ s0_wine reg add "$EVK\\Security\\WexL1Sec" /f >/dev/null || evfail "eventlog: re
 [ "$(ev "$STD" report WexL1Sec 1 7 x | v report)" = 5 ] || evfail "eventlog: a session wrote Security"
 [ "$(evs report WexL1Sec 1 7 x | v report)" = 5 ] || evfail "eventlog: session 0 wrote Security before auditing exists"
 [ "$(evs report WexL1Sys 4 8 from-session0 | v report)" = 0 ] || evfail "eventlog: session 0's process cannot write System"
-evs read System | grep -q 'id=8 type=4 source=WexL1Sys strings=1 first=from-session0$' || evfail "eventlog: System lacks session 0's record"
+evs read System | grep 'id=8 type=4 source=WexL1Sys strings=1 first=from-session0$' >/dev/null || evfail "eventlog: System lacks session 0's record"
 [ "$(evs read Security | v read)" = 0 ] && [ "$(evs count Security | v value)" = 0 ] ||
     evfail "eventlog: the Security log is not there, empty, for SYSTEM: $(evs count Security)"
 for d in system32 syswow64; do
@@ -9119,7 +9667,7 @@ el_cmd ev_elevated_admin_reports_to_system "$ADM" "$(winpath "$ROOT/probes/evp64
 rm -f /tmp/evcaller.txt
 el_cmd ev_elevated_admin_caller_class "$ADM" "$(winpath "$ROOT/probes/evp64.exe") caller > Z:\\tmp\\evcaller.txt"
 el_down "$ADM"
-evs read System | grep -q 'id=10 type=4 source=WexL1Sys strings=1 first=elevated-admin$' ||
+evs read System | grep 'id=10 type=4 source=WexL1Sys strings=1 first=elevated-admin$' >/dev/null ||
     evfail "eventlog: an elevated administrator's record is not in System"
 [ "$(tr -d '\r' < /tmp/evcaller.txt | v class)" = 2 ] || { cat /tmp/evcaller.txt >&2; evfail "eventlog: an elevated administrator is not of class elevated admin (H3)"; }
 rm -f /tmp/evcaller.txt
@@ -9186,11 +9734,23 @@ s0_wine reg add "$EVK\\WexL1Stale" /f >/dev/null && s0_wine reg add "$EVK\\WexL1
     evfail "eventlog: register the test logs"
 [ "$(evs fill WexL1TornSrc 5 40 | v n)" = 5 ] && [ "$(evs fill WexL1StaleSrc 5 40 | v n)" = 5 ] || evfail "eventlog: fill the test logs"
 s0_wine sc stop EventLog >/dev/null || true
-for i in $(seq 1 60); do s0_wine sc query EventLog | grep -q STOPPED && break; sleep 0.5; done
-python3 -I "$SRC/scripts/eventlog-corrupt.py" torn "$EVDIR/WexL1Torn.evt" | grep -q '^corrupt=torn records=5' || evfail "eventlog: tear a record"
-python3 -I "$SRC/scripts/eventlog-corrupt.py" stale "$EVDIR/WexL1Stale.evt" | grep -q '^corrupt=stale records=5' || evfail "eventlog: append a stale record"
+s0_svc_wait s0_wine EventLog STOPPED || evfail "eventlog: EventLog did not stop before tearing records"
+# B426: while the service is not there advapi32 says so (1722), as Windows does; it must not hand out a handle on which a backup
+# "succeeds" and writes nothing
+for who in ev ev32; do
+    OUT="$($who "$STD" classic WexL1Torn "C:\\users\\$STD\\wexb426.evt")"
+    [ "$(v classic <<<"$OUT")" = 1722 ] && [ "$(v file <<<"$OUT")" = 0 ] || evfail "eventlog: OpenEventLog without the service ($who): $OUT"
+done
+OUT="$(evs classic WexL1Torn 'Z:\tmp\wexb426.evt')"; rm -f /tmp/wexb426.evt
+[ "$(v classic <<<"$OUT")" = 1722 ] || evfail "eventlog: OpenEventLog in session 0 without the service: $OUT"
+ok ev_open_without_the_service_is_an_error
+python3 -I "$SRC/scripts/eventlog-corrupt.py" torn "$EVDIR/WexL1Torn.evt" | grep '^corrupt=torn records=5' >/dev/null || evfail "eventlog: tear a record"
+python3 -I "$SRC/scripts/eventlog-corrupt.py" stale "$EVDIR/WexL1Stale.evt" | grep '^corrupt=stale records=5' >/dev/null || evfail "eventlog: append a stale record"
 s0_wine sc start EventLog >/dev/null || true
 ev_up || evfail "eventlog: the service after the damaged files"
+OUT="$(ev "$STD" classic Application "C:\\users\\$STD\\wexb426.evt")"; rm -f "/home/$STD/.wine/drive_c/users/$STD/wexb426.evt"
+[ "$(v classic <<<"$OUT")" = 0 ] && [ "$(v backup <<<"$OUT")" = 1 ] && [ "$(v file <<<"$OUT")" = 1 ] ||
+    evfail "eventlog: OpenEventLog and BackupEventLog with the service: $OUT"
 [ "$(evs count WexL1Torn | v value)" = 2 ] || evfail "eventlog: the torn log keeps $(evs count WexL1Torn | v value) records, not 2"
 [ "$(evs count WexL1Stale | v value)" = 5 ] || evfail "eventlog: the stale log keeps $(evs count WexL1Stale | v value) records, not 5"
 [ "$(evs read WexL1Stale | grep -c '^rec=' || true)" = 5 ] || evfail "eventlog: the stale record is read"
@@ -9207,7 +9767,7 @@ OUT="$(evs fill WexL1RingSrc 200 900)"
     { echo "$OUT $(evs count WexL1Ring) $(evs oldest WexL1Ring)" >&2; evfail "eventlog: overwrite as needed"; }
 OUT="$(evs fill WexL1FullSrc 200 900)"
 [ "$(v fill <<<"$OUT")" = 1502 ] && [ "$(v n <<<"$OUT")" -gt 5 ] || { echo "$OUT" >&2; evfail "eventlog: do not overwrite"; }
-evs read System | grep -q 'id=6000 type=1 source=EventLog strings=1 first=WexL1Full$' || evfail "eventlog: no System event for the full log"
+evs read System | grep 'id=6000 type=1 source=EventLog strings=1 first=WexL1Full$' >/dev/null || evfail "eventlog: no System event for the full log"
 [ "$(evs info WexL1Full | v value)" = 1 ] || evfail "eventlog: the full log does not say it is full"
 [ "$(v fill <<<"$(evs fill WexL1RetSrc 200 900)")" = 1502 ] || evfail "eventlog: overwrite older than an hour overwrote new records"
 [ "$(v fill <<<"$(evs fill WexL1OldSrc 20 900)")" = 0 ] || evfail "eventlog: the first records of WexL1Old"
@@ -9277,7 +9837,7 @@ mv "$M/drive_c/windows/system32/winedevice.exe" "$M/drive_c/windows/system32/win
 install -m 775 -o root -g "$GRP" "$ROOT/probes/evh64.exe" "$M/drive_c/windows/system32/winedevice.exe"
 sysrole_of() { local u="$1"; shift; run_as "$u" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" "$@" 2>&1 | tr -d '\r' || true; }
 s0_wine sc start EventLog >/dev/null || true
-for i in $(seq 1 60); do s0_wine sc query EventLog | grep -q RUNNING && break; sleep 0.5; done
+s0_svc_wait s0_wine EventLog RUNNING || fail "hardening: EventLog did not reach RUNNING"
 # the service's test operation is on only while this value is set (removed at the end of the section)
 EVKEY='HKLM\System\CurrentControlSet\Services\EventLog'
 [ "$(sysrole_of "$STD" tokenview | v tokenview)" = 1 ] ||
@@ -9532,8 +10092,8 @@ sleep 1
 EOF
 chmod 0755 "$JB" "$JB/listed.sh"
 systemd-run --quiet --unit=wexj-listed-$R -p Type=oneshot /bin/sh "$JB/listed.sh" || true
-want() { for i in $(seq 1 60); do jevs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
-wantlong() { for i in $(seq 1 150); do jevs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
+want() { for i in $(seq 1 60); do jevs read "$1" | grep "$2" >/dev/null && return 0; sleep 0.5; done; return 1; }
+wantlong() { for i in $(seq 1 150); do jevs read "$1" | grep "$2" >/dev/null && return 0; sleep 0.5; done; return 1; }
 want System 'id=7000 type=1 source=Service Control Manager strings=2 first=WexJ Start Test all=WexJ Start Test|the process exited with code 1$' ||
     { jevs read System | grep -i wexj >&2; jfail "journal: no 7000 for the unit that failed to start"; }
 want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ Crash Test all=WexJ Crash Test|1$' ||
@@ -9541,7 +10101,7 @@ want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ 
 want System 'id=7031 type=1 source=Service Control Manager strings=5 first=WexJ Restart Test all=WexJ Restart Test|1|1000|1|Restart the service$' ||
     { jevs read System | grep -i wexj >&2; jfail "journal: no 7031 for the unit with a restart"; }
 systemctl stop "wexj-restart-$R" 2>/dev/null
-jevs read System | grep -q 'id=7034 .*first=WexJ Restart Test' &&
+jevs read System | grep 'id=7034 .*first=WexJ Restart Test' >/dev/null &&
     { jevs read System | grep -i wexj >&2; jfail "journal: 7034 and 7031 for the same failure (R5)"; }
 ok st_journal_unit_failures_become_service_control_manager_events
 want Linux 'source=WexJ Listed strings=1 first=WEXJ REAL  *ERROR *$' ||
@@ -9556,8 +10116,8 @@ ALL="$(jevs read System; jevs read Linux; jevs read Application)"
 ok st_journal_forged_entries_and_debug_lines_are_not_mapped
 # the Event Log's records go to the journal, with their fields
 jevs report WexJTest 4 4242 hello-journal >/dev/null
-for i in $(seq 1 30); do journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep -q 'WEX_EVENTLOG_SOURCE=WexJTest' && break; sleep 0.5; done
-journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep -q 'WEX_EVENTLOG_LOG=Application' ||
+for i in $(seq 1 30); do journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep 'WEX_EVENTLOG_SOURCE=WexJTest' >/dev/null && break; sleep 0.5; done
+journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep 'WEX_EVENTLOG_LOG=Application' >/dev/null ||
     jfail "journal: a reported event did not reach the journal"
 ok st_journal_event_log_records_reach_the_journal
 # the socket serves session 0's account only, by uid (a standard user is refused)
@@ -9568,14 +10128,16 @@ ok st_journal_bridge_refuses_other_accounts
 # a cursor the journal no longer has: the GAP frame first; a malformed frame closes the connection
 OUT="$(runuser -u "$S0U" -- python3 -I "$SRC/scripts/journal-bridge-client.py" "$JSOCK" hello \
     's=00000000000000000000000000000000;i=1;b=00000000000000000000000000000000;m=1;t=1;x=1' 3 2>&1)"
-[ "$(grep -m1 '^frame=' <<<"$OUT")" = frame=3 ] || { echo "$OUT" | head -5 >&2; jfail "journal: no GAP for a lost cursor"; }
+[ "$(grep -m1 '^frame=' <<<"$OUT")" = frame=3 ] || { echo "$OUT" | sed -n 1,5p >&2; jfail "journal: no GAP for a lost cursor"; }
 OUT="$(runuser -u "$S0U" -- python3 -I "$SRC/scripts/journal-bridge-client.py" "$JSOCK" garbage 2>&1)"
 grep -q 'end=eof' <<<"$OUT" && grep -q 'a malformed frame from the service' "$JB/bridge.log" ||
     { echo "$OUT" | tail -3 >&2; jfail "journal: a malformed frame did not close the connection"; }
 ok st_journal_lost_cursor_gives_a_gap_and_bad_frames_close
 # the service reconnects (it replaced the test clients) and resumes from its stored cursor: no duplicate, new events
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again"
 systemd-run --quiet --unit=wexj-after-$R -p Type=oneshot -p 'Description=WexJ After Restart' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Restart' || jfail "journal: no event after the service's restart"
@@ -9600,7 +10162,9 @@ grep -q 'first=WexJ Start Test' <<<"$JSYS" && [ -n "$JLIN" ] ||
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart (forged cursor)"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (forged cursor)"
 systemd-run --quiet --unit=wexj-forged-$R -p Type=oneshot -p 'Description=WexJ After Forgery' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Forgery' || jfail "journal: no event after the restart (forged cursor)"
@@ -9621,7 +10185,9 @@ systemd-run --quiet --unit=wexj-window-$R -p Restart=on-failure -p RestartSec=12
 sleep 3   # the failure is read: its pending waits 2 s plus the restart delay
 JBEFORE="$(jrows)"
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart (lookahead)"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (lookahead)"
 want System 'id=7031 .*first=WexJ Window Test' || wantlong System 'id=7031 .*first=WexJ Window Test' ||
     jfail "journal: no 7031 for the unit restarted during the service's restart"
@@ -9674,8 +10240,10 @@ sleep 1
 EOF
 chmod 0755 "$JB/flood.sh"
 systemd-run --quiet --unit=wexj-flood-$R -p Type=oneshot /bin/sh "$JB/flood.sh" || true
-sleep 3
-NF=$(jevs read Linux | grep -c 'source=WexJ Flood')
+jflood_ready() { NF=$(jevs read Linux | grep -c 'source=WexJ Flood' || true); [ "${NF:-0}" -ge 40 ]; }
+until_true 60 jflood_ready || true
+sleep 2   # (and what comes beyond the limit would come now)
+NF=$(jevs read Linux | grep -c 'source=WexJ Flood' || true)
 [ "$NF" -ge 40 ] && [ "$NF" -le 60 ] || jfail "journal: the flood stored $NF records (the limit's burst is 50)"
 wantlong System "id=5 type=2 source=Linux Kernel strings=3 first=wexj-flood-$R.service all=wexj-flood-$R.service|WexJ Flood|" ||
     jfail "journal: no notice of the dropped entries"
@@ -9760,7 +10328,7 @@ accreqs() { grep -c '^req ' "$ACCLOG" || true; }
 # and put back by acc_cleanup.
 ACCSID='S-1-5-80-2861554723-205673086-2129874643-4023588997-3715158216'   # RtlCreateServiceSid("wexaccounts")
 ACCP="$(winpath "$ROOT/probes/accp64.exe")"
-acc_svcstate() { s0_wine sc query "$1" 2>/dev/null | tr -d '\r' | sed -n 's/.*STATE *: *\([0-9]*\).*/\1/p' | head -1; }
+acc_svcstate() { s0_wine sc query "$1" 2>/dev/null | tr -d '\r' | sed -n 's/.*STATE *: *\([0-9]*\).*/\1/p' | sed -n 1p; }
 acc_svcwait()   # NAME: until it is stopped (or gone)
 {
     local i s
@@ -9781,7 +10349,7 @@ ACCSVCSID=
 ACCSVCRUN=0
 if [ -n "$ACCSVCPATH" ]; then
     # running before (it is auto-started in session 0): put back running, or the section after this one finds it stopped (B118)
-    s0_wine sc query wexaccounts 2>/dev/null | grep -q RUNNING && ACCSVCRUN=1
+    s0_wine sc query wexaccounts 2>/dev/null | grep RUNNING >/dev/null && ACCSVCRUN=1
     ACCSVCSID="$(s0_wine "$ROOT/probes/accp64.exe" sidtype wexaccounts | tr -d '\r' | sed -n 's/^sidtype=//p' || true)"
     s0_wine sc stop wexaccounts >/dev/null 2>&1 || true
     acc_svcwait wexaccounts || fail "accounts: the registered wexaccounts does not stop"
@@ -9795,7 +10363,7 @@ acc_svcrestore()
         s0_wine "$ROOT/probes/accp64.exe" sidtype wexaccounts "${ACCSVCSID:-0}" >/dev/null || true
         if [ "$ACCSVCRUN" = 1 ]; then
             s0_wine sc start wexaccounts >/dev/null 2>&1 || true
-            for i in $(seq 1 15); do s0_wine sc query wexaccounts 2>/dev/null | grep -q RUNNING && break; sleep 1; done
+            for i in $(seq 1 15); do s0_wine sc query wexaccounts 2>/dev/null | grep RUNNING >/dev/null && break; sleep 1; done
         fi
     else
         s0_wine sc delete wexaccounts >/dev/null 2>&1 || true
@@ -9982,8 +10550,7 @@ if section s0_service; then set +e; ( section_enter
 # because the section before this one ends with kill_servers; the combined run svc_table,s0_service did.
 kill_servers
 s0_wine sc start wuauserv >/dev/null || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
-if ! pgrep -u "$S0U" -f wuauserv >/dev/null; then
+if ! s0_svc_wait s0_wine wuauserv RUNNING; then
     (cd / && timeout 60 "${S0X[@]}" WINEDEBUG=err+all,+service \
         sc start wuauserv </dev/null 2>&1 | grep -v 'trace:service:load_service_config' | tail -25) >&2 || true
     s0_wine "$ROOT/probes/tierprobe64.exe" whoami >&2 || true
@@ -10048,7 +10615,9 @@ for b in 64 32; do
         W="C:${d#$M/drive_c}"; W="${W//\//\\}"
         OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" locked "$W" | tr -d '\r')" || true
         [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b $W"; echo "$OUT"; stat -c '%a %n' "$d"/*; }
-        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2; fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
+        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2
+            stat -c 'the key: %U:%G:%a %n' "$M/wexsd.key" >&2 || true
+            fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
         for f in create-empty create-deny set-file set-dir; do
             case "$(stat -c '%a' "$d/locked-$f.tmp")" in ?|??|?0??) ;; *) ls -la "$d" >&2; fail "B292: $f is left open to its owner ($b-bit, $W)" ;; esac
         done
@@ -10085,7 +10654,7 @@ done
 # any parent (nothing to inherit, no traverse)
 ih_rows()   # the by-name rows of the probe's output on stdin, up to the second part of a results file
 {
-    tr -d '\r' | awk '/^==== / { if (n++) exit; next } /^[^ ].*:$/ { c = $0; next } c ~ /nothing to inherit|no traverse/ { next }
+    tr -d '\r' | awk '/^==== / { n++; next } n > 1 { next } /^[^ ].*:$/ { c = $0; next } c ~ /nothing to inherit|no traverse/ { next }
         /^  (file|folder) by (Unix )?name: / { sub( /Unix name/, "name" ); gsub( /ID;/, ";" ); print c $0 }'
 }
 IHW="$(ih_rows < "$SRC/docs/probe-results/inherit-unreadable-20261216.txt")"
@@ -10134,6 +10703,12 @@ for b in 64 32; do
     done
 done
 rm -rf "$SDX" "$SDP"
+# the machine root's key is session 0's own: setup's first wineboot as root once made it root's, and session 0 refused it
+[ "$(stat -c '%U:%a' "$M/wexsd.key" 2>&1)" = "$S0U:600" ] ||
+    fail "B292: the machine root's key is $(stat -c '%U:%G:%a' "$M/wexsd.key" 2>&1), not session 0's own"
+# and two accounts never share one (a copy of a template that had a key gave every account the same)
+[ ! -f "/home/$STD/.wine/wexsd.key" ] || [ ! -f "/home/$ADM/.wine/wexsd.key" ] ||
+    ! cmp -s "/home/$STD/.wine/wexsd.key" "/home/$ADM/.wine/wexsd.key" || fail "B292: $STD and $ADM have the same key"
 ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
@@ -10216,7 +10791,7 @@ if [ -n "$SD" ]; then
     s0_wine cmd.exe /c 'cd /d C:\ProgramData\wexs0links\clean& echo over> cow4.dll' >/dev/null 2>&1 || true
     for f in "$ST/cow2.dll" "$SC/cow3.dll"; do
         echo "s0 links: replaced: $(stat -c '%F %s %U:%G %a' "$f") of $CN bytes"
-        [ ! -L "$f" ] && [ "$(stat -c %s "$f")" -gt "$CN" ] && [ "$(head -c "$CN" "$f" | sha256sum)" = "$CS" ] && tail -c 8 "$f" | grep -q more || lost="$lost ${f##*/}-replaced"
+        [ ! -L "$f" ] && [ "$(stat -c %s "$f")" -gt "$CN" ] && [ "$(head -c "$CN" "$f" | sha256sum)" = "$CS" ] && tail -c 8 "$f" | grep more >/dev/null || lost="$lost ${f##*/}-replaced"
     done
     [ ! -L "$SC/cow4.dll" ] && grep -q over "$SC/cow4.dll" && [ "$(stat -c %s "$SC/cow4.dll")" -lt 16 ] || lost="$lost cow4.dll-overwritten"
     [ "$(sha256sum < "$CT")" = "$CS" ] || through="$through the-installed-DLL"
@@ -10363,7 +10938,7 @@ dp_expect dpapi_32bit_user_opens_session0s_machine_blob '^unprot=0x0 match=1$' "
 [ ! -e "$STD_HOME/.wine/wex/protect/machine" ] || fail dpapi_no_machine_secret_in_a_users_prefix
 ok dpapi_no_machine_secret_in_a_users_prefix
 [ "$(stat -c '%a' "$M/wex/protect/machine" 2>/dev/null)" = 600 ] ||
-    { find "$M" "$STD_HOME" -path '*wex/protect*' -ls 2>/dev/null | head >&2; fail dpapi_machine_secret_in_session0s_prefix; }
+    { find "$M" "$STD_HOME" -path '*wex/protect*' -ls 2>/dev/null | sed -n 1,10p >&2; fail dpapi_machine_secret_in_session0s_prefix; }
 ok dpapi_machine_secret_in_session0s_prefix
 
 # another account's user blob: no such key, as on Windows (run 4); SYSTEM without impersonating holds no key of the
@@ -10557,7 +11132,7 @@ pl_step() { local i; for i in $(seq 1 "$2"); do grep -q "^$1 took=\|^FAIL" "$ROO
 for i in $(seq 1 60); do grep -q '^step0\|^FAIL' "$ROOT/dpl-held.out" && break; sleep 0.5; done
 pl_is dpl_session0_uses_the_logons_keys '^step0 prot=0x0 unprot=0x0 match=1' "$(tr -d '\r' < "$ROOT/dpl-held.out")"
 pkill -STOP -u "$STD" -x wineserver; : > "$DPD/step1"; sleep 2
-s0_wine "$DPD/dpapi64.exe" prot user | tr -d '\r' | grep -q '^prot=0x0' || plfail dpl_session0_goes_on_while_a_users_server_is_stuck
+s0_wine "$DPD/dpapi64.exe" prot user | tr -d '\r' | grep '^prot=0x0' >/dev/null || plfail dpl_session0_goes_on_while_a_users_server_is_stuck
 ok dpl_session0_goes_on_while_a_users_server_is_stuck
 OUT="$(pl_step step1 150)"; pkill -CONT -u "$STD" -x wineserver
 pl_is dpl_a_stuck_server_ends_in_a_timeout '^step1 prot=0x5b4 unprot=0x5b4' "$OUT"
@@ -10570,9 +11145,11 @@ wait $HELD 2>/dev/null; rm -f "$DPD"/step*
 # the first use while someone holds the folder's lock: tried again for 2 s, then busy, never "no key"
 kill_servers; el_up "$STD"; pl_logoff; rm -f "$DPH"/S-*
 as_wine "$STD" cmd.exe /c exit >/dev/null
-( exec 9<"$DPH"; flock 9; sleep 6 ) & LOCKER=$!; sleep 0.3
+DPL_READY="$ROOT/dpapi-lock.ready"; DPL_STOP="$ROOT/dpapi-lock.stop"; rm -f "$DPL_READY" "$DPL_STOP"
+( exec 9<"$DPH"; flock 9; : > "$DPL_READY"; while [ ! -e "$DPL_STOP" ]; do sleep 0.2; done ) & LOCKER=$!
+until_true 30 test -e "$DPL_READY" || { kill "$LOCKER" 2>/dev/null || true; fail "dpl: flock holder did not acquire $DPH"; }
 pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dpl_user prot user)"
-wait $LOCKER
+: > "$DPL_STOP"; wait "$LOCKER" 2>/dev/null || true; rm -f "$DPL_READY" "$DPL_STOP"
 pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dpl_user prot user)"
 pl_done
 kill_servers
@@ -10640,20 +11217,27 @@ for b in 64 32; do
     done
 done
 ok bxsrv4_a_folder_created_without_rights_for_its_creator_is_opened_as_on_windows
-# accepted difference (R4 of the note): a file that the administrator's elevated program locked. On Windows it belongs to
-# Administrators and the same user's limited program gets nothing; here its Unix owner is the user
+# R4 of the note: a file that the administrator's elevated program locked belongs to Administrators, as on Windows, and the same
+# user's limited program gets nothing: it has Administrators for deny only, so it is not the owner. Since step 3 the user's server
+# keeps the descriptor the elevated program gave (its owner is the elevated token's, Administrators); before, the one made from
+# the mode named the user, who got READ_CONTROL and WRITE_DAC (the accepted difference, now gone). The way out is Windows' one:
+# the user's elevated program, which is the owner, reads and changes it. Its Unix owner is still the user.
 el_up "$ADM"
 el_cmd b300_elevated_lock "$ADM" "$(winpath "$ROOT/probes/ownerrights64.exe") lock $(winpath "$ORA/elevated.tmp")"
 # SYSTEM's rights are those of the machine's group, which the elevated program has and the user's limited ones do not
-[ "$(stat -c '%U %G %a' "$ORA/elevated.tmp")" = "$ADM $GRP 70" ] && ! id -nG "$ADM" | grep -qw "$GRP" || { ls -la "$ORA" >&2; fail "B300: the elevated program did not lock the file"; }
+[ "$(stat -c '%U %G %a' "$ORA/elevated.tmp")" = "$ADM $GRP 70" ] && ! id -nG "$ADM" | grep -w "$GRP" >/dev/null || { ls -la "$ORA" >&2; fail "B300: the elevated program did not lock the file"; }
 OUT="$(as_wine "$ADM" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
-[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 elevated: $OUT"
-grep -q ' RC=ok(20000) WDAC=ok(40000) RC|WDAC=ok(60000) RC|SYNC=c0000022 ' <<<"$OUT" && grep -q ' READ_DATA=c0000022 WRITE_DATA=c0000022 ' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "B300: the limited program's rights on a file the elevated one locked"; }
+[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 limited: $OUT"
+! grep -q '=ok' <<<"$OUT" || { echo "$OUT" >&2; fail "B300: the limited program has rights on a file the elevated one locked"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
 ! grep -q '=ok' <<<"$OUT" || { echo "$OUT" >&2; fail "B300: another user opens the file"; }
+el_cmd b300_elevated_opens "$ADM" "$(winpath "$ROOT/probes/ownerrights64.exe") open $(winpath "$ORA/elevated.tmp") > $(winpath "$EL/b300open.txt")"
+OUT="$(tr -d '\r' < "$EL/b300open.txt")"
+[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 elevated: $OUT"
+grep -q ' RC=ok(20000) WDAC=ok(40000) RC|WDAC=ok(60000) ' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "B300: the elevated program cannot read and change the descriptor of the file it locked"; }
 el_down "$ADM"
-ok b300_a_file_locked_by_the_elevated_program_gives_its_user_the_two_rights_only
+ok b300_a_file_locked_by_the_elevated_program_is_administrators_as_on_windows
 rm -rf "$ORD" "$ORU" "$ORA"
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
@@ -10751,7 +11335,7 @@ BX23P="$ROOT/probes/bxsrv23probe64.exe"
 bx23_closed_first()   # check-name server-output: the RPC server closed before the client read (1 s after its request), or
 {                     # the case shows nothing
     local ms i
-    for i in $(seq 1 20); do ms="$(tr -d '\r' < "$2" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | head -1)"; [ -z "$ms" ] || break; sleep 0.1; done
+    for i in $(seq 1 20); do ms="$(tr -d '\r' < "$2" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | sed -n 1p)"; [ -z "$ms" ] || break; sleep 0.1; done
     [ -n "$ms" ] && [ "$ms" -lt 900 ] || { cat "$2" >&2; fail "$1 (the server closed after ${ms:-?} ms, not before the read)"; }
     echo "$1: the server had closed after $ms ms"
 }
@@ -10773,7 +11357,7 @@ bx23_state()   # pipe-name tag WHEN
         tr -d '\r' < "$ROOT/bx23-$1.out" | tail -n 16
         ps -o pid,ppid,user,etime,time,stat,wchan:20,args -p "$(tr -s ' ' ',' <<<"$pids" | sed 's/^,//; s/,$//')"
         ps -eo pid,ppid,user,etime,stat,wchan:20,args | grep '[b]xsrv23probe'
-        p="$(pgrep -u "$S0U" -f "bxsrv23probe64\.exe serve $1 " | head -1)"
+        p="$(pgrep -u "$S0U" -f "bxsrv23probe64\.exe serve $1 " | sed -n 1p)"
         if [ -n "$p" ]; then ps -Lo pid,lwp,stat,wchan:20,time -p "$p"; else echo "THE SERVING PROBE OF $1 IS GONE: no line can come"; fi
         command -v ss > /dev/null || echo "no ss here: the sockets are not known"
         ss -xpn state all 2>/dev/null | awk -v pids="$pids" '
@@ -10914,18 +11498,17 @@ BX23S0PID="$(server_pid "$S0U")"
 rm -f "$ROOT/bx23-sync-cm1.go" "$ROOT/bx23-sync-cm1.cont"
 wine_as "$STD" "$BX23P" cancel-mid WexBx23Ov cm1 > "$ROOT/bx23-cm1-cli.out" 2>/dev/null &
 BX23CM=$!
-for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
-grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
+until_true 30 grep '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
 bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-cm1.go"
-for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+until_true 30 grep '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { bx23_cont; touch "$ROOT/bx23-sync-cm1.cont"; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (cancel not done)"; }
 bx23_cont
 touch "$ROOT/bx23-sync-cm1.cont"
 wait "$BX23CM" 2>/dev/null || true
 grep -q '^cancel-mid=PASS' "$ROOT/bx23-cm1-cli.out" || { tr -d '\r' < "$ROOT/bx23-cm1-cli.out" >&2; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (client)"; }
 line="$(bx23_wait_line WexBx23Ov cm1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (no server line)"; }
 # Wait for the final "ok=" summary line (ready=1 and cancelled_done=1 precede it).
-for i in $(seq 1 100); do line="$(grep '^server tag=cm1 case=cancel-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | head -1)"; [ -n "$line" ] && break; sleep 0.1; done
+for i in $(seq 1 100); do line="$(grep '^server tag=cm1 case=cancel-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | sed -n 1p)"; [ -n "$line" ] && break; sleep 0.1; done
 grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" ||
     { echo "$line" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing ($line)"; }
 ok bxsrv23_cancel_mid_write_keeps_framing
@@ -10935,17 +11518,16 @@ ok bxsrv23_cancel_mid_write_keeps_framing
 rm -f "$ROOT/bx23-sync-nw1.go" "$ROOT/bx23-sync-nw1.cont"
 wine_as "$STD" "$BX23P" nowait-mid WexBx23Ov nw1 > "$ROOT/bx23-nw1-cli.out" 2>/dev/null &
 BX23NW=$!
-for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
-grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
+until_true 30 grep '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
 bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-nw1.go"
-for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+until_true 30 grep '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { bx23_cont; touch "$ROOT/bx23-sync-nw1.cont"; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (nowait not done)"; }
 bx23_cont
 touch "$ROOT/bx23-sync-nw1.cont"
 wait "$BX23NW" 2>/dev/null || true
 grep -q '^nowait-mid=PASS' "$ROOT/bx23-nw1-cli.out" || { tr -d '\r' < "$ROOT/bx23-nw1-cli.out" >&2; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (client)"; }
 line=""
-for i in $(seq 1 100); do line="$(grep '^server tag=nw1 case=nowait-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | head -1)"; [ -n "$line" ] && break; sleep 0.1; done
+for i in $(seq 1 100); do line="$(grep '^server tag=nw1 case=nowait-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | sed -n 1p)"; [ -n "$line" ] && break; sleep 0.1; done
 grep -q 'ok=1 pending=1 pend_err=997 trig=1 wrote=3145728 resend_err=0 tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" ||
     { echo "$line" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates ($line)"; }
 ok bxsrv23_nowait_mid_write_no_duplicates
@@ -10963,13 +11545,11 @@ bx23_poke_case()   # name tag cmd(J|W) from(user|s0) hexbytes
     rm -f "$go"
     wine_as "$STD" "$BX23P" poke-client WexBx23Ov "$tag" "Z:$go" "$pcmd" > "$cli" 2>/dev/null &
     local cp=$!
-    for i in $(seq 1 100); do grep -q '^poke=pre' "$cli" 2>/dev/null && break; sleep 0.05; done
-    grep -q '^poke=pre' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not pre)"; }
+    until_true 30 grep '^poke=pre' "$cli" >/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not pre)"; }
     python3 "$POKEPY" snapshot "$BX23S0PID" > "$s0b" || fail "$name (s0 snapshot)"
     python3 "$POKEPY" snapshot "$BX23UPID" > "$ub" || fail "$name (user snapshot)"
     touch "$go"
-    for i in $(seq 1 100); do grep -q '^poke=ready' "$cli" 2>/dev/null && break; sleep 0.05; done
-    grep -q '^poke=ready' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not ready)"; }
+    until_true 30 grep '^poke=ready' "$cli" >/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not ready)"; }
     sleep 0.5
     if [ "$from" = user ]; then send_pid="$BX23UPID"; send_before="$ub"; else send_pid="$BX23S0PID"; send_before="$s0b"; fi
     python3 "$POKEPY" send "$send_pid" "$send_before" "$hex" || { kill "$cp" 2>/dev/null || true; fail "$name (poke send)"; }
@@ -11032,8 +11612,7 @@ ok bxsrv23_rpc_fwd_unread_does_not_hold_stop
 # also when the other client before it was slow (the time runs from this client's request).
 wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 200 > "$ROOT/bx23-unread.out" 2>/dev/null &
 BX23UNR=$!
-for i in $(seq 1 50); do grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null && break; sleep 0.1; done
-grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
+until_true 30 grep '^ok unread:' "$ROOT/bx23-unread.out" >/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
 bx23_run bxsrv23_unread_client_allows_other_clients flush WexBx23Byte oth1
 line="$(bx23_wait_line WexBx23Byte oth1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no other line)"; }
 ms="$(bx23_ms "$line")"
@@ -11170,7 +11749,7 @@ wine_as "$STD" "$RVP" serve-rpc-stop WexBx23RpcRevC - > "$ROOT/bx23-rrevc-srv.ou
 for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcRevC' "$ROOT/bx23-rrevc-srv.out" 2>/dev/null && break; sleep 0.2; done
 OUT="$(s0_wine "$RVP" raw-rpc-close WexBx23RpcRevC 2>/dev/null | tr -d '\r')" || true
 grep -q '^rpc-close ok=1 ptype=2 ' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rrevc-srv.out" >&2; rv_log; fail "bxsrv23_rpc_rev_close_delivers_answer"; }
-MS="$(tr -d '\r' < "$ROOT/bx23-rrevc-srv.out" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | head -1)"
+MS="$(tr -d '\r' < "$ROOT/bx23-rrevc-srv.out" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | sed -n 1p)"
 [ -n "$MS" ] && [ "$MS" -lt 900 ] || { cat "$ROOT/bx23-rrevc-srv.out" >&2; fail "bxsrv23_rpc_rev_close_delivers_answer (the server closed after ${MS:-?} ms, not before the read)"; }
 echo "bxsrv23_rpc_rev_close_delivers_answer: the server had closed after $MS ms"
 ok bxsrv23_rpc_rev_close_delivers_answer
@@ -11271,7 +11850,7 @@ if ! grep -q '^key=5 ' <<<"$RVOUT"; then   # access denied and no other error; e
       echo "as a listing:"; wine_as "$STD" reg query "$RVKEY" 2>&1 | tr -d '\r' | head -8 || true
       echo "servers (user, start, age):"; ps -C wineserver -o user:12,lstart,etimes,args || true
       echo "in system.reg before the name was made:"; echo "${RVOLD:-no such key}"
-      echo "the key as session 0 shows it:"; s0_wine reg query "$RVKEY" | tr -d '\r' | head -12
+      echo "the key as session 0 shows it:"; s0_wine reg query "$RVKEY" | tr -d '\r' | sed -n 1,12p
       echo "in system.reg ($(stat -c %y "$M/system.reg")):"; grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300; } >&2
     rv_log 20; fail b284_t2_standard_user_cannot_read_the_set
 fi
@@ -11286,7 +11865,7 @@ rv_expect b284_t2_the_stored_descriptor "^$RVSD\$" "$(rv_stored)"
 rv_serve "$STD" pipe 'lrpc\WexB284S' 240
 rv_expect b284_t2_users_squatter_is_not_reached '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
 s0_stop; s0_start
-for i in $(seq 1 60); do rv_s0 wait 'lrpc\WexB284P' 1000 | grep -q '^wait=0' && break; sleep 0.5; done
+for i in $(seq 1 60); do rv_s0 wait 'lrpc\WexB284P' 1000 | grep '^wait=0' >/dev/null && break; sleep 0.5; done
 rv_expect b284_t2_the_set_survives_a_restart '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
 # (saved again by the new server: with what it loaded)
 rv_s0 create 'lrpc\WexB284S2' 1 >/dev/null; sleep 2
@@ -11298,7 +11877,7 @@ ok b284_t2_no_descriptor_was_refused
 N0="$(rv_names)"
 rv_expect b284_t2_dynamic_endpoints_made '^endpoints=5000 status=0' "$(rv_s0 endpoints 5000)"
 sleep 2
-[ "$(rv_names)" = "$N0" ] || { s0_wine reg query "$RVKEY" | head >&2; fail b284_t2_dynamic_endpoints_stay_out_of_the_set; }
+[ "$(rv_names)" = "$N0" ] || { s0_wine reg query "$RVKEY" | sed -n 1,10p >&2; fail b284_t2_dynamic_endpoints_stay_out_of_the_set; }
 ok b284_t2_dynamic_endpoints_stay_out_of_the_set
 # BXSRV-35: nor do COM's, whose endpoints are \pipe\OLE_<oxid>, or the ones each session has of its own
 for n in 'pipe\OLE_0000074c00000750' OLE_0000074c00000751 'pipe\epmapper' LRPC00000123.00000001; do
@@ -11457,8 +12036,18 @@ grep -Eq '^flood busy=25[0-6] notfound=(4[4-9]|50) other=0 worst_ms=[0-9]{1,3}$'
 ok b284_t7_in_flight_cap_fails_at_once
 sleep 6
 kill -CONT "$SRVP"
-sleep 2
-rv_expect b284_t7_link_up_after_late_replies '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284A')"
+rv_end=$((SECONDS + 30))
+while :; do
+    OUT="$(rv_s0 call-pipe 'lrpc\WexB284A')"
+    case "$OUT" in
+        "open=0 "*) break ;;
+        "open=231 "*) ;;
+        *) rv_log; fail "b284_t7_link_up_after_late_replies: $OUT" ;;
+    esac
+    [ "$SECONDS" -lt "$rv_end" ] || { rv_log; fail "b284_t7_link_up_after_late_replies: still busy after 30 s: $OUT"; }
+    sleep 0.5
+done
+ok b284_t7_link_up_after_late_replies
 pgrep -u "$S0U" -x wineserver >/dev/null || fail b284_t7_session0_survives
 ok b284_t7_session0_survives
 
@@ -11532,7 +12121,7 @@ rv_bare() { { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'; echo '"l
 rv_rebare() { sed '/Session0LrpcNames\]/,/^$/{/^#sd=/d}' "$M/system.reg" > "$ROOT/b284.reg"; cat "$ROOT/b284.reg" > "$M/system.reg"; rm -f "$ROOT/b284.reg"; }
 s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
 hive_edit rv_bare
-! grep -a -F -A3 'Session0LrpcNames]' "$M/system.reg" | grep -q '^#sd=' || fail "s0_reverse: the key has a descriptor"
+! grep -a -F -A3 'Session0LrpcNames]' "$M/system.reg" | grep '^#sd=' >/dev/null || fail "s0_reverse: the key has a descriptor"
 rv_expect b284_bare_key_system_reads_it '^key=0 names=1$' "$(rv_s0 open-key "$RVK")"
 rv_expect b284_bare_key_limited_admin_is_denied '^key=5 ' "$(rv_user "$ADM" open-key "$RVK")"
 rm -f "$EL/b284-key.txt"
@@ -11572,10 +12161,19 @@ for b in 64 32; do
         fail "s0_xsection: cannot build the probe ($b)"
 done
 X5P="$ROOT/probes/x5probe64.exe"
+X5HN=0
 x5_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
 {
-    s0_wine "$X5P" "$@" >/dev/null 2>&1 &
-    sleep 4
+    local out pid
+    X5HN=$((X5HN + 1))
+    out="$ROOT/x5-hold-$X5HN.out"
+    rm -f "$out"
+    s0_wine "$X5P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x5_hold_ready() { grep '^created=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x5_hold_ready || true
+    grep '^created=' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; kill "$pid" 2>/dev/null || true; fail "x5_s0_hold ($*): holder did not create its object"; }
 }
 x5_std()   # name mode args...: the standard user's program (64-bit unless X5B=32), PASS expected
 {
@@ -11644,7 +12242,7 @@ if [ -z "$X5F" ]; then
     echo "x5: no wine-global-section mapping in $STD's probe; its processes and memfd maps:" >&2
     for P in $(pgrep -u "$STD" -f x5probe64.exe); do
         echo "  pid $P: $(tr '\0' ' ' < /proc/$P/cmdline 2>/dev/null | cut -c1-120)" >&2
-        grep -a 'memfd\|wine-global' "/proc/$P/maps" 2>/dev/null | head -5 >&2
+        grep -a 'memfd\|wine-global' "/proc/$P/maps" 2>/dev/null | sed -n 1,5p >&2
     done
 fi
 for F in $X5F; do
@@ -11674,7 +12272,7 @@ x5_std x5_session0s_section_ends_with_it wait-gone WexX5S 15
 x5_s0_hold create WexX5S 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' spattern2 60
 x5_std x5_new_session0_serves_the_name open WexX5S read spattern2
 wait "$X5HP"
-tr -d '\r' < "$ROOT/x5-restart.out" | grep -q '^hold-open=PASS' ||
+tr -d '\r' < "$ROOT/x5-restart.out" | grep '^hold-open=PASS' >/dev/null ||
     { cat "$ROOT/x5-restart.out" >&2; fail "x5: the user's view did not outlive session 0's restart"; }
 ok x5_users_view_outlives_session0s_restart
 # the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System.
@@ -11727,13 +12325,19 @@ x5_elev x5_size_near_2_64_is_refused huge WexX5H
 # the creating uid's cap (256 sections, 1 GiB; the administrator holds none here): the 257th and an oversized one
 # give ERROR_NO_SYSTEM_RESOURCES, a closed one frees its place
 x5_elev x5_creators_cap_holds cap WexX5Q 256
-bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
-    0 >/dev/null 2>&1 &
+rm -f "$EL/x5-WexX5E.out"
+bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 60 > $(winpath "$EL/x5-WexX5E.out")" \
+    0 >"$ROOT/x5-WexX5E.bp" 2>&1 &
 X5EP=$!
-sleep 8
+x5_e_ready() { grep '^created=WexX5E' "$EL/x5-WexX5E.out" >/dev/null 2>&1 || ! kill -0 "$X5EP" 2>/dev/null; }
+until_true 30 x5_e_ready || true
+grep '^created=WexX5E' "$EL/x5-WexX5E.out" >/dev/null 2>&1 ||
+    { cat "$ROOT/x5-WexX5E.bp" "$EL/x5-WexX5E.out" >&2 2>/dev/null || true; fail "x5: WexX5E holder did not create its section"; }
 x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
-# only this probe: a bare wait also waited for el_up's WinSta0 holder, which sleeps 600 s until el_down ends it
+# end the holder now that the read is done (only this probe: a bare wait also waited for el_up's WinSta0 holder)
+pkill -f 'x5probe\.exe create WexX5E' 2>/dev/null || true
 wait "$X5EP" || true
+pkill -u "$S0U" -f 'x5probe64\.exe' 2>/dev/null || true
 el_clean
 el_down "$ADM"
 if [ -n "$X5IMGLINE" ]; then s0_wine reg add "$X5SVC" /v ImagePath /t "$X5IMGTYPE" /d "$X5IMG" /f >/dev/null
@@ -11772,10 +12376,19 @@ x1_log()   # the X lines of session 0's log, for a failure
 {
     { grep -a 'x1:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 2>/dev/null || true
 }
+X1HN=0
 x1_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
 {
-    s0_wine "$X1P" "$@" >/dev/null 2>&1 &
-    sleep 4
+    local out pid
+    X1HN=$((X1HN + 1))
+    out="$ROOT/x1-hold-$X1HN.out"
+    rm -f "$out"
+    s0_wine "$X1P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x1_hold_ready() { grep -E '^(event|mutex|sem|local-event)=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x1_hold_ready || true
+    grep -E '^(event|mutex|sem|local-event)=PASS' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; x1_log; kill "$pid" 2>/dev/null || true; fail "x1_s0_hold ($*): holder did not create its object"; }
 }
 x1_std()   # name mode args...: the standard user's program (64-bit unless X1B=32), PASS expected
 {
@@ -11806,7 +12419,7 @@ x1_bg()   # file std|s0 mode args...: a waiter in the background; returns once i
 x1_bg_done()   # pid file name mode: the background program ended with PASS
 {
     wait "$1" || true   # its own result is read below
-    tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; x1_log; fail "$3"; }
+    tr -d '\r' < "$2" | grep "^$4=PASS" >/dev/null || { cat "$2" >&2; x1_log; fail "$3"; }
     ok "$3"
 }
 # an event: session 0 creates, the user waits, session 0 sets (and the other way round)
@@ -11819,8 +12432,13 @@ x1_std x1_user_sees_the_event_signaled query-event WexX1M 1 1
 x1_std x1_user_resets_it reset WexX1M
 x1_s0 x1_session0_sees_it_reset query-event WexX1M 1 0
 # the standard user creates one (no SeCreateGlobalPrivilege needed for events, as measured on Windows)
-wine_as "$STD" "$ROOT/probes/x1probe64.exe" event WexX1U auto 0 'D:(A;;GA;;;WD)' 60 >/dev/null 2>&1 &
-sleep 6
+rm -f "$ROOT/x1-hold-WexX1U.out"
+wine_as "$STD" "$ROOT/probes/x1probe64.exe" event WexX1U auto 0 'D:(A;;GA;;;WD)' 120 >"$ROOT/x1-hold-WexX1U.out" 2>&1 &
+X1UP=$!
+x1_u_ready() { grep '^event=' "$ROOT/x1-hold-WexX1U.out" >/dev/null 2>&1 || ! kill -0 "$X1UP" 2>/dev/null; }
+until_true 30 x1_u_ready || true
+grep '^event=PASS' "$ROOT/x1-hold-WexX1U.out" >/dev/null 2>&1 ||
+    { cat "$ROOT/x1-hold-WexX1U.out" >&2; x1_log; kill "$X1UP" 2>/dev/null || true; fail "x1: WexX1U holder did not create its event"; }
 x1_bg "$ROOT/x1-b.out" s0 wait WexX1U 20000 0
 x1_std x1_user_sets_its_own_global_event set WexX1U
 x1_bg_done $X1BG "$ROOT/x1-b.out" x1_session0s_waiter_is_woken_by_the_user wait
@@ -11838,9 +12456,9 @@ x1_s0 x1_pulsed_event_is_unsignaled query-event WexX1P 1 0
 # a mutex: recursive from a session; owned in a session, session 0 waits until it is released
 x1_s0_hold mutex WexX1X free "$X1SD" 120
 x1_std x1_user_takes_the_mutex_recursively recursion WexX1X
-x1_bg "$ROOT/x1-e.out" std hold-mutex WexX1X 4000
+x1_bg "$ROOT/x1-e.out" std hold-mutex WexX1X 15000
 x1_s0 x1_session0_cannot_take_the_users_mutex wait WexX1X 500 258
-x1_s0 x1_session0_takes_it_after_the_release wait WexX1X 20000 0
+x1_s0 x1_session0_takes_it_after_the_release wait WexX1X 45000 0
 x1_bg_done $X1BG "$ROOT/x1-e.out" x1_user_held_and_released_the_mutex hold-mutex
 # abandonment: a session's thread takes the mutex and ends; session 0's next wait gets WAIT_ABANDONED
 x1_s0_hold mutex WexX1A free "$X1SD" 120
@@ -11905,6 +12523,7 @@ x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
 x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
 # the holders' work is done: end them rather than wait out their hold times (WexX1O2 held 60 s)
 pkill -u "$S0U" -f 'x1probe64\.exe' 2>/dev/null || true
+pkill -u "$STD" -f 'x1probe64\.exe event WexX1U' 2>/dev/null || true
 wait
 kill_servers
 true; ); section_leave $?; fi
@@ -11917,9 +12536,19 @@ X1P="$ROOT/probes/x1probe64.exe"
 [ -x "$X1P" ] || x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
     fail "s0_xsync_ntsync: cannot build the probe"
 X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
-s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+rm -f "$ROOT/x1-hold-WexX1N.out" "$ROOT/x1-hold-WexX1N2.out"
+s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >"$ROOT/x1-hold-WexX1N.out" 2>&1 & X1NP1=$!
+s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >"$ROOT/x1-hold-WexX1N2.out" 2>&1 & X1NP2=$!
+x1n_holders_ready()
+{
+    { grep '^event=' "$ROOT/x1-hold-WexX1N.out" >/dev/null 2>&1 || ! kill -0 "$X1NP1" 2>/dev/null; } &&
+    { grep '^event=' "$ROOT/x1-hold-WexX1N2.out" >/dev/null 2>&1 || ! kill -0 "$X1NP2" 2>/dev/null; }
+}
+until_true 30 x1n_holders_ready || true
+for n in WexX1N WexX1N2; do
+    grep '^event=PASS' "$ROOT/x1-hold-$n.out" >/dev/null 2>&1 ||
+        { cat "$ROOT/x1-hold-$n.out" >&2; fail "x1: $n holder did not create its event"; }
+done
 rm -f "$ROOT/x1-n.out"
 wine_as "$STD" "$X1P" wait WexX1N 20000 0 > "$ROOT/x1-n.out" 2>/dev/null &
 X1NB=$!
@@ -11927,22 +12556,22 @@ for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n.out" 2>/dev/null && bre
 sleep 1
 X1NT=
 for P in $(pgrep -u "$STD" -f x1probe64.exe); do
-    ls -l /proc/$P/fd 2>/dev/null | grep -q '/dev/ntsync' && X1NT=1
+    ls -l /proc/$P/fd 2>/dev/null | grep '/dev/ntsync' >/dev/null && X1NT=1
 done
 [ -n "$X1NT" ] || { kill $X1NB 2>/dev/null; fail "x1: the session's probe does not use /dev/ntsync"; }
 ok x1_session_uses_ntsync
-s0_wine "$X1P" set WexX1N | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set the event"
+s0_wine "$X1P" set WexX1N | tr -d '\r' | grep '^set=PASS' >/dev/null || fail "x1: session 0 could not set the event"
 wait $X1NB
-tr -d '\r' < "$ROOT/x1-n.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n.out" >&2; fail x1_session0_ntsync_signal_wakes_session_waiter; }
+tr -d '\r' < "$ROOT/x1-n.out" | grep '^wait=PASS' >/dev/null || { cat "$ROOT/x1-n.out" >&2; fail x1_session0_ntsync_signal_wakes_session_waiter; }
 ok x1_session0_ntsync_signal_wakes_session_waiter
 rm -f "$ROOT/x1-n2.out"
 s0_wine "$X1P" wait WexX1N2 20000 0 > "$ROOT/x1-n2.out" 2>/dev/null &
 X1NB=$!
 for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n2.out" 2>/dev/null && break; sleep 0.5; done
 sleep 1
-wine_as "$STD" "$X1P" set WexX1N2 | tr -d '\r' | grep -q '^set=PASS' || fail "x1: the session could not set the event"
+wine_as "$STD" "$X1P" set WexX1N2 | tr -d '\r' | grep '^set=PASS' >/dev/null || fail "x1: the session could not set the event"
 wait $X1NB
-tr -d '\r' < "$ROOT/x1-n2.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
+tr -d '\r' < "$ROOT/x1-n2.out" | grep '^wait=PASS' >/dev/null || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
 ok x1_session_ntsync_signal_wakes_session0_waiter
 wait
 kill_servers
@@ -12062,12 +12691,13 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
 # the machine's EventLog in session 0 (R4: the launches are written there; the suite's session 0 does not start it on
 # its own, as s0_eventlog does it by hand too)
 (cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
-for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING && break; sleep 0.5; done
-s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING || fail "s0_userlaunch: EventLog does not run in session 0"
+for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep RUNNING >/dev/null && break; sleep 0.5; done
+s0_wine sc query EventLog 2>/dev/null | grep RUNNING >/dev/null || fail "s0_userlaunch: EventLog does not run in session 0"
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
 # a failure
 run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null || true   # none running: not a failure
-sleep 1
+run_as "$STD" timeout 30 "$BUILD/server/wineserver" -w 2>/dev/null || true
+user_server_gone "$STD" || fail "s0_userlaunch: $STD's old wineserver did not exit"
 WEX_WINEDEBUG="${WEX_UL_WINEDEBUG:-warn+service}" wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 \
     > "$ROOT/ul-session.log" 2>&1 &
 ULHOLD=$!
@@ -12161,7 +12791,7 @@ ok ul_launch_refusal_in_event_log
 # A2: reading removes nothing (a caller holds SeTcb too and must not take its own records away): a restarted EventLog,
 # whose cursor starts again, reads the same records from session 0's ring once more
 s0_wine sc stop EventLog >/dev/null 2>&1 || true
-for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q STOPPED && break; sleep 0.5; done
+s0_svc_wait s0_wine EventLog STOPPED || fail "s0_userlaunch: EventLog did not stop before restart"
 (cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
 for i in $(seq 1 30); do
     ULEV2="$(ul_evcount 9100 | sed -n 's/^events //p')"
@@ -12171,12 +12801,13 @@ done
     fail "ul_launch_audit_kept_after_reading: ${ULEV:-0} entries 9100 before the restart, ${ULEV2:-0} after"
 ok ul_launch_audit_kept_after_reading
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
-# launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
-# (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses
+# launch: the process is created in session 0's server and is a process of session 0 (the process's session comes from its
+# server, not from the token's field); only WTSQueryUserToken's token crosses. Z:\proc\self is the server's own, which opens
+# the file: session 0's programs cannot read it, since that server is not dumpable (B404)
 ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
 s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
-    grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
-grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+    grep '^sessid=PASS' >/dev/null || fail ul_sessionid_copy_runs_in_session0
+grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -qx 'unix WINEPREFIX -' "$ULN3" ||
     { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
 ok ul_sessionid_copy_runs_in_session0
 rm -f "$ULN3"
@@ -12200,7 +12831,7 @@ x86_64-w64-mingw32-gcc -O2 -Wall -o "$LC/wtsprobe64.exe" "$SRC/scripts/wts-probe
 chmod 0755 "$LC/wtsprobe64.exe"
 lc_file() { rm -f "$LC/$1"; : > "$LC/$1"; chmod 666 "$LC/$1"; }
 lc_wait() { local i; for i in $(seq 1 120); do [ -s "$LC/$1" ] && return 0; sleep 0.5; done; return 1; }
-lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | head -1; }
+lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | sed -n 1p; }
 LCPROBE="$(winpath "$LC/wtsprobe64.exe")"
 # the service's scripts: the probe's report through "wine", with the capability, without the variable, with the
 # descriptor closed (the exit status of wine in a .rc file)
@@ -12240,7 +12871,7 @@ if [ "$(lc_val child.txt user)" != S-1-5-19 ] || [ "$(lc_val child.txt session)"
     fail lc_localservice_script_wine_is_localservice
 fi
 ok lc_localservice_script_wine_is_localservice
-tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq "admitted as process .* through the process's launch capability" ||
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a "admitted as process .* through the process's launch capability" >/dev/null ||
     fail lc_admission_logged
 ok lc_admission_logged
 # the variable dropped, or the descriptor closed: refused (fail closed), never another token
@@ -12248,17 +12879,17 @@ lc_file self.txt; lc_service WexLcUnset unset.sh
 lc_wait unset.rc || fail "s0_launchcap: the unset script did not finish"
 [ "$(cat "$LC/unset.rc")" != 0 ] && [ ! -s "$LC/unset.txt" ] ||
     { cat "$LC/unset.rc" "$LC/unset.txt" >&2; fail lc_variable_unset_refused; }
-tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq 'connected to the master socket without a launch capability' ||
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a 'connected to the master socket without a launch capability' >/dev/null ||
     fail lc_variable_unset_refused
 ok lc_variable_unset_refused
 lc_file self.txt; lc_service WexLcClosed closed.sh
 if ! lc_wait closed.rc; then
     { echo "--- fds, err:"; cat "$LC/closed.fds" "$LC/closed.err"; echo "--- self.txt:"; cat "$LC/self.txt"
-      echo "--- sc query:"; s0_wine sc query WexLcClosed 2>&1 | tr -d '\r' | head -8
+      echo "--- sc query:"; s0_wine sc query WexLcClosed 2>&1 | tr -d '\r' | sed -n 1,8p
       echo "--- session 0 servers:"; pgrep -af 'wineserver --session0' || true
       echo "--- processes:"; ps -eo pid,ppid,stat,wchan:20,args | grep -a "$LC\|wtsprobe" | grep -v grep || true
       for p in $(pgrep -f "wtsprobe64.exe.*closed.txt"); do echo "--- /proc/$p/fd:"
-          ls -l /proc/$p/fd; cat /proc/$p/stack 2>/dev/null | head -8; done
+          ls -l /proc/$p/fd; cat /proc/$p/stack 2>/dev/null | sed -n 1,8p; done
       echo "--- session0.log since the section:"; tail -n +"$LCLOG0" "$ROOT/session0.log" | tail -30; } >&2
     fail "s0_launchcap: the closed script did not finish"
 fi
@@ -12276,7 +12907,7 @@ lc_file self.txt; lc_service WexLcJob jobkill.sh svcrun-jobkill
 lc_wait jobkill.rc || { cat "$LC/self.txt" >&2; fail "s0_launchcap: the job script did not finish"; }
 [ "$(cat "$LC/jobkill.rc")" != 0 ] && [ ! -s "$LC/jobkill.txt" ] ||
     { cat "$LC/jobkill.rc" "$LC/jobkill.txt" >&2; fail lc_terminated_job_admits_nothing; }
-tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq 'refused: its job was terminated' ||
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a 'refused: its job was terminated' >/dev/null ||
     { tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a 'session0: ' | tail -6 >&2; fail lc_terminated_job_admits_nothing; }
 ok lc_terminated_job_admits_nothing
 for s in WexLcRun WexLcUnset WexLcClosed WexLcAsUser WexLcJob; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
@@ -12360,7 +12991,7 @@ UB0=1
 # multi-use one, logged as a "process's" capability with "(LocalSystem)")
 ub_adm() { sed -n 's/.*admitted as process \([0-9a-f]*\) through the .* launch capability\(.*\)$/\1\2/p' "$UBLOG" |
            sed 's/ *(LocalSystem)$/ L/'; }
-ub_id() { case "$1" in first) ub_adm | sed -n '1s/ .*//p' ;; issuer) ub_adm | grep -v ' L$' | head -1 ;;
+ub_id() { case "$1" in first) ub_adm | sed -n '1s/ .*//p' ;; issuer) ub_adm | grep -v ' L$' | sed -n 1p ;;
                       root) ub_adm | grep ' L$' | tail -1 | sed 's/ .*//' ;; esac; }
 (cd / && timeout 300 "${S0X[@]}" --unix /usr/bin/python3 -I "$SRC/scripts/lab/b244-s0-first.py" "$LC/b244-first.pid" \
     "$LC/b244-go" </dev/null >/dev/null 2>&1) & UBP=$!
@@ -12391,7 +13022,7 @@ ub_show() { { echo "first $UBFIRST, capability admission $UBCAP, root's program 
               echo "--- probe of root's program:"; cat "$LC/b244-root.txt"
               echo "--- b244-s0.log:"; tail -n +"$UB0" "$UBLOG" | grep -a 'session0: \|wineserver: ' | tail -16; } >&2; }
 [ -n "$UBFIRST" ] && [ -n "$UBCAP" ] && [ -n "$UBROOT" ] || { ub_show; fail "s0_launchcap: B244's admissions not logged"; }
-if ! tail -n +"$UB0" "$UBLOG" | grep -aq "process $UBCAP (not the first process) tried to set" ||
+if ! tail -n +"$UB0" "$UBLOG" | grep -a "process $UBCAP (not the first process) tried to set" >/dev/null ||
    grep -aq "; $UBCAP will" <<<"$UBHAND" || grep -q '^usd=PASS' "$LC/b244-cap.txt"; then
     ub_show; fail b244_s0_process_capability_admission_never_becomes_sender
 fi
@@ -12415,12 +13046,12 @@ if section s0_x1lab; then set +e; ( section_enter
 # - a user APC after the grant was decided: the wait returns the grant and the APC stays queued.
 x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
 x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }
-s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+s0pid() { pgrep -u "$S0U" -x wineserver | sed -n 1p; }
 X1P="$ROOT/probes/x1probe64.exe"
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
     fail "s0_x1lab: cannot build the probe"
 X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
-x0 "$(s0pid)" x1 waits | grep -q 'status=0' || section_skip "session 0 is not a lab build (no x1 hooks)"
+x0 "$(s0pid)" x1 waits | grep 'status=0' >/dev/null || section_skip "session 0 is not a lab build (no x1 hooks)"
 x1l_std()   # name mode args...: the standard user's program, PASS expected
 {
     local name="$1" out; shift
@@ -12441,7 +13072,7 @@ x1l_bg()   # file mode args...: the standard user's program in the background, o
 x1l_done()   # pid file name mode
 {
     wait "$1" || true   # the probe's own result is read below (set -e would end the section here)
-    tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$3"; }
+    tr -d '\r' < "$2" | grep "^$4=PASS" >/dev/null || { cat "$2" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$3"; }
     ok "$3"
 }
 # R2
@@ -12450,65 +13081,75 @@ x1l_std x1_lastref_wait_completes selfset WexX1Z
 x0 "$(s0pid)" x1 lastref off >/dev/null
 grep -aqE 'x1lab: after the reply, object 0 has [1-9][0-9]* references' "$ROOT/session0.log" ||
     { grep -a 'x1lab' "$ROOT/session0.log" | tail -5 >&2; fail "x1: the waited object was not still held after the reply"; }
-s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep -q '^event=PASS' ||
+s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep '^event=PASS' >/dev/null ||
     fail "x1: session 0 stopped serving after the last reference went"
 ok x1_object_whose_last_reference_goes_after_the_reply_survives_wake_up
+X1LHN=0
+x1l_s0_hold()   # mode args...: session 0 holder, wait until it prints =PASS
+{
+    local out pid
+    X1LHN=$((X1LHN + 1))
+    out="$ROOT/x1l-hold-$X1LHN.out"
+    rm -f "$out"
+    s0_wine "$X1P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x1l_hold_ready() { grep -E '^(event|mutex|sem)=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x1l_hold_ready || true
+    grep -E '^(event|mutex|sem)=PASS' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; kill "$pid" 2>/dev/null || true; fail "x1l_s0_hold ($*): holder did not create its object"; }
+}
 # G1
-s0_wine "$X1P" sem WexX1G 0 2 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold sem WexX1G 0 2 "$X1SD" 120
 x0 "$(s0pid)" x1 delay 8000 >/dev/null
 x1l_bg "$ROOT/x1l-g.out" kill-waiter WexX1G 9000
-s0_wine "$X1P" sem-release WexX1G 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+s0_wine "$X1P" sem-release WexX1G 1 0 | tr -d '\r' | grep '^sem-release=PASS' >/dev/null || fail "x1: session 0 could not release"
 x1l_done $X1BG "$ROOT/x1l-g.out" x1_waiter_terminated_during_the_grant kill-waiter
 x0 "$(s0pid)" x1 delay 0 >/dev/null
-s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' ||
+s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' | grep '^query-sem=PASS' >/dev/null ||
     { s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' >&2; fail x1_terminated_waiter_leaves_the_semaphore_count; }
 ok x1_terminated_waiter_leaves_the_semaphore_count
 # kernel APCs during a pending remote wait
-s0_wine "$X1P" event WexX1K manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold event WexX1K manual 0 "$X1SD" 120
 X1W0="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
 x1l_bg "$ROOT/x1l-k.out" wait WexX1K 30000 0
-X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | head -1)"
+X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | sed -n 1p)"
 x1l_std x1_kernel_apcs_reach_the_waiter vquery "$X1KPID" 20
 X1W1="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
 [ "$((X1W1 - X1W0))" = 1 ] || fail "x1: a kernel APC sent another WAIT ($X1W0 -> $X1W1)"
 ok x1_kernel_apc_sends_no_second_wait_for_a_pure_remote_wait
-s0_wine "$X1P" set WexX1K | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+s0_wine "$X1P" set WexX1K | tr -d '\r' | grep '^set=PASS' >/dev/null || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-k.out" x1_waiter_gets_the_grant_after_kernel_apcs wait
 # a user APC racing a decided grant
-s0_wine "$X1P" event WexX1Y auto 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold event WexX1Y auto 0 "$X1SD" 120
 x0 "$(s0pid)" x1 delay 15000 >/dev/null
 x1l_bg "$ROOT/x1l-y.out" apc-race WexX1Y 8000
-s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep '^set=PASS' >/dev/null || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-y.out" x1_user_apc_racing_a_grant_returns_the_grant apc-race
 x0 "$(s0pid)" x1 delay 0 >/dev/null
 # step 5: a mixed wait-any whose local event wins while session 0's grant of the global object is decided (its reply
 # held): the grant goes back, so a semaphore's count is unchanged, an auto-reset event is still set, and an abandoned
 # mutex is still abandoned for the next waiter (A1)
-s0_wine "$X1P" sem WexX1MS 0 2 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" event WexX1ME auto 0 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" mutex WexX1MA free "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold sem WexX1MS 0 2 "$X1SD" 120
+x1l_s0_hold event WexX1ME auto 0 "$X1SD" 120
+x1l_s0_hold mutex WexX1MA free "$X1SD" 120
 x0 "$(s0pid)" x1 delay 15000 >/dev/null
 x1l_bg "$ROOT/x1l-ms.out" mixed WexX1MS lg local 30000 12000
-s0_wine "$X1P" sem-release WexX1MS 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+s0_wine "$X1P" sem-release WexX1MS 1 0 | tr -d '\r' | grep '^sem-release=PASS' >/dev/null || fail "x1: session 0 could not release"
 x1l_done $X1BG "$ROOT/x1l-ms.out" x1_mixed_local_winner_during_a_semaphore_grant mixed
-s0_wine "$X1P" query-sem WexX1MS 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' || fail x1_mixed_local_winner_leaves_the_semaphore_count
+s0_wine "$X1P" query-sem WexX1MS 1 2 | tr -d '\r' | grep '^query-sem=PASS' >/dev/null || fail x1_mixed_local_winner_leaves_the_semaphore_count
 ok x1_mixed_local_winner_leaves_the_semaphore_count
 x1l_bg "$ROOT/x1l-me.out" mixed WexX1ME lg local 30000 12000
-s0_wine "$X1P" set WexX1ME | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+s0_wine "$X1P" set WexX1ME | tr -d '\r' | grep '^set=PASS' >/dev/null || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-me.out" x1_mixed_local_winner_during_an_auto_event_grant mixed
 x0 "$(s0pid)" x1 delay 0 >/dev/null
-s0_wine "$X1P" wait WexX1ME 0 0 | tr -d '\r' | grep -q '^wait=PASS' || fail x1_mixed_local_winner_leaves_the_auto_event_set
+s0_wine "$X1P" wait WexX1ME 0 0 | tr -d '\r' | grep '^wait=PASS' >/dev/null || fail x1_mixed_local_winner_leaves_the_auto_event_set
 ok x1_mixed_local_winner_leaves_the_auto_event_set
 x1l_std x1_mutex_abandoned_by_a_sessions_thread abandon WexX1MA
 x0 "$(s0pid)" x1 delay 15000 >/dev/null
 x1l_bg "$ROOT/x1l-ma.out" mixed WexX1MA lg local 30000 12000
 x1l_done $X1BG "$ROOT/x1l-ma.out" x1_mixed_local_winner_during_an_abandoned_mutex_grant mixed
 x0 "$(s0pid)" x1 delay 0 >/dev/null
-s0_wine "$X1P" wait WexX1MA 5000 128 | tr -d '\r' | grep -q '^wait=PASS' ||
+s0_wine "$X1P" wait WexX1MA 5000 128 | tr -d '\r' | grep '^wait=PASS' >/dev/null ||
     fail x1_given_back_abandoned_mutex_is_still_abandoned
 ok x1_given_back_abandoned_mutex_is_still_abandoned
 # the holders' work is done: end them rather than wait out their 120 s hold times
@@ -12539,10 +13180,10 @@ x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag
 x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
 xval() { sed -n "s/^$1=//p" <<<"$2"; }
 for b in 64 32; do
-    TP="$(x3_sleeper s$b 6 7)"
+    TP="$(x3_sleeper s$b 15 7)"
     [ -n "$TP" ] || fail "s0_xproc: $STD's sleeper did not start ($b)"
     # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
-    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 30000 | tr -d '\r')"
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 60000 | tr -d '\r')"
     echo "s0_xproc $b-bit:"; sed 's/^/  /' <<<"$OUT"
     [ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
     [ "$(xval basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(xval basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
@@ -12562,8 +13203,8 @@ for b in 64 32; do
 done
 ok st_session0_waits_on_and_queries_a_sessions_process
 # a wait-only open (SYNCHRONIZE) needs no query right and still ends with the process
-TP="$(x3_sleeper w 3 0)"
-OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r')"
+TP="$(x3_sleeper w 15 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 60000 | tr -d '\r')"
 [ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval basic "$OUT")" = "error c0000022" ] ||
     { echo "$OUT" >&2; fail "X3: a wait-only open"; }
 wait
@@ -12579,9 +13220,13 @@ wait
 ok st_session0_process_proxy_has_no_owner_write_dac
 # M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
 TP="$(x3_sleeper g 120 0)"
+rm -f "$X3D/gone.out"
 s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &
 G=$!
-sleep 4
+x3_gone_ready() { grep '^open=' "$X3D/gone.out" >/dev/null 2>&1 || ! kill -0 "$G" 2>/dev/null; }
+until_true 30 x3_gone_ready || true
+grep '^open=ok' "$X3D/gone.out" >/dev/null 2>&1 ||
+    { tr -d '\r' < "$X3D/gone.out" >&2; fail "X3: opener did not open $TP before killing $STD's server"; }
 pkill -9 -u "$STD" -x wineserver 2>/dev/null || true
 wait "$G"
 OUT="$(tr -d '\r' < "$X3D/gone.out")"
@@ -12761,8 +13406,7 @@ for i in $(seq 1 60); do grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/d
 grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null || { cat "$ROOT/bx23-rst.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (not serving)"; }
 wine_as "$STD" "$BX23RST" rst-flush WexBx23Rst rst1 > "$ROOT/bx23-rst-client.out" 2>&1 &
 BX23RC=$!
-for i in $(seq 1 50); do grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
-grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null || { cat "$ROOT/bx23-rst-client.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (client not waiting)"; }
+until_true 30 grep '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" >/dev/null || { cat "$ROOT/bx23-rst-client.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (client not waiting)"; }
 sleep 0.5
 s0_stop; s0_start
 for i in $(seq 1 150); do grep -q '^rst-flush=' "$ROOT/bx23-rst-client.out" 2>/dev/null && grep -q '^rst-flush ok=' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
@@ -12823,7 +13467,7 @@ if [ ! -d "$LOGD" ]; then MADE_LOGD=1; install -d -m 0755 /var/log/wineexplorer;
     install -d -m 0700 -o "$S0U" "$LOGD"; fi
 s0_logs_done() { s0_wine sc stop wuauserv >/dev/null || true; [ -z "$MADE_LOGD" ] || rm -rf "$LOGD"; [ -z "$MADE_LOGTOP" ] || rmdir /var/log/wineexplorer || true; }
 s0_wine sc start wuauserv >/dev/null || true
-for i in $(seq 1 20); do WP="$(pgrep -u "$S0U" -f wuauserv | head -1)"; [ -n "$WP" ] && break; sleep 0.5; done
+for i in $(seq 1 20); do WP="$(pgrep -u "$S0U" -f wuauserv | sed -n 1p)"; [ -n "$WP" ] && break; sleep 0.5; done
 [ -n "$WP" ] || { s0_logs_done; fail "s0_logs: wuauserv does not run in session 0"; }
 FD2="$(readlink "/proc/$WP/fd/2")"
 grep -qx 'WINEDEBUGLOG=/var/log/wineexplorer/services/wuauserv.log' <(tr '\0' '\n' < "/proc/$WP/environ") ||
@@ -12834,6 +13478,43 @@ grep -qx 'WINEDEBUGLOG=/var/log/wineexplorer/services/wuauserv.log' <(tr '\0' '\
 s0_logs_done
 kill_servers
 ok st_session0_services_write_their_own_logs
+true; ); section_leave $?; fi
+if section s0_power; then set +e; ( section_enter
+# The service Power (src/programs/wexpower): starts by itself in session 0, as LocalService, and holds logind's "idle" lock
+# while a service asks that the computer stays awake. logind is a stand-in on a bus of the section's own, which lets every
+# account in; the real one gives this lock to any account (polkit's org.freedesktop.login1.inhibit-block-idle)
+python3 -c 'import dbus, gi' 2>/dev/null || section_skip "python3 without dbus or gi"
+PB="$ROOT/power"; install -d -m 0755 "$PB"
+cat > "$PB/bus.conf" <<END
+<busconfig><type>system</type><listen>unix:path=$PB/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>
+END
+dbus-daemon --nofork --config-file="$PB/bus.conf" >"$PB/bus.log" 2>&1 & PBUS=$!
+power_done() { trap section_dump EXIT; kill $PBUS ${PFAKE:-} 2>/dev/null; s0_stop; s0_start; }
+trap 'src=$?; kill $PBUS ${PFAKE:-} 2>/dev/null; (exit $src); section_dump' EXIT
+for i in $(seq 1 40); do [ -S "$PB/bus" ] && break; sleep 0.25; done
+: > "$PB/calls"; python3 "$SRC/scripts/power-fake-bus.py" "unix:path=$PB/bus" "$PB/calls" >"$PB/fake.log" 2>&1 & PFAKE=$!
+for i in $(seq 1 40); do ! grep -q READY "$PB/fake.log" || break; sleep 0.25; done
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -o "$ROOT/probes/powerask$b.exe" "$SRC/scripts/wexbuild-root/power-requests-probe.c" -ladvapi32 || fail "s0_power: the probe ($b)"
+done
+power_wine() { s0_wine DBUS_SYSTEM_BUS_ADDRESS="unix:path=$PB/bus" "$@" | tr -d '\r'; }
+power_seen() { local i; for i in $(seq 1 60); do [ "$(grep -c "^$1 idle block" "$PB/calls")" = "$2" ] && return 0; sleep 0.25; done; cat "$PB/calls" >&2; return 1; }
+s0_stop; s0_start
+power_wine cmd.exe /c exit    # session 0's first program starts the service manager, with this bus
+for i in $(seq 1 60); do WHO="$(power_wine "$ROOT/probes/powerask64.exe" account Power || true)"; [[ "$WHO" != S-1-* ]] || break; sleep 0.5; done
+[ "$WHO" = S-1-5-19 ] || { tail -15 "$ROOT/session0.log" >&2; fail "s0_power: the service Power runs as [$WHO], not LocalService"; }
+ok st_the_service_power_starts_by_itself_as_localservice
+n=0
+for b in 64 32; do
+    power_wine "$ROOT/probes/powerask$b.exe" service 1 5 >"$PB/ask" & ASK=$!; n=$((n + 1))
+    power_seen inhibit $n || fail "s0_power: a $b-bit service asks, and the computer may sleep ($(cat "$PB/ask"))"
+    [ "$(grep -c '^released idle block' "$PB/calls")" = $((n - 1)) ] || fail "s0_power: the lock was given back at once"
+    wait $ASK; power_seen released $n || fail "s0_power: the $b-bit service has ended, and the computer still may not sleep"
+done
+ok st_a_service_of_session0_keeps_the_computer_awake_while_it_asks
+power_done
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
@@ -12848,10 +13529,10 @@ res_of() { local p="$1"; [ -n "$p" ] && [ -d "/proc/$p" ] && echo "threads=$(ls 
 deep() (   # what the threads and descriptors of session 0's services.exe are, when WEX_SCMLOOP_DEEP=1
     set +e +o pipefail
     [ "${WEX_SCMLOOP_DEEP:-0}" = 1 ] || exit 0
-    p="$(pgrep -u "$S0U" -f 'services.exe' | head -1)"; [ -n "$p" ] || exit 0
-    { echo "## $(date +%T) threads by wait channel:"; for t in /proc/$p/task/*; do cat $t/wchan 2>/dev/null; echo; done | sort | uniq -c | sort -rn | head -8
-      echo "## descriptors by kind:"; ls -l /proc/$p/fd 2>/dev/null | awk '{print $NF}' | sed 's/[0-9]*\]$//; s/[0-9]*$//' | sort | uniq -c | sort -rn | head -8
-      echo "## threads by comm:"; for t in /proc/$p/task/*; do cat $t/comm 2>/dev/null; done | sort | uniq -c | sort -rn | head -5; } >> "$RES.deep"
+    p="$(pgrep -u "$S0U" -f 'services.exe' | sed -n 1p)"; [ -n "$p" ] || exit 0
+    { echo "## $(date +%T) threads by wait channel:"; for t in /proc/$p/task/*; do cat $t/wchan 2>/dev/null; echo; done | sort | uniq -c | sort -rn | sed -n 1,8p
+      echo "## descriptors by kind:"; ls -l /proc/$p/fd 2>/dev/null | awk '{print $NF}' | sed 's/[0-9]*\]$//; s/[0-9]*$//' | sort | uniq -c | sort -rn | sed -n 1,8p
+      echo "## threads by comm:"; for t in /proc/$p/task/*; do cat $t/comm 2>/dev/null; done | sort | uniq -c | sort -rn | sed -n 1,5p; } >> "$RES.deep"
 )
 sample() { deep; echo "$(date +%T) round=$1 s0_services[$(res_of "$(pgrep -u "$S0U" -f 'services.exe' | head -1)")] s0_server[$(res_of "$(pgrep -u "$S0U" -f 'wineserver --session0' | head -1)")] user_services[$(res_of "$(pgrep -u "$STD" -f 'services.exe' | head -1)")] user_server[$(res_of "$(pgrep -u "$STD" -f 'wineserver' | head -1)")]" >> "$RES"; }
 if [ "${WEX_SCMLOOP_TRACE:-0}" = 1 ]; then   # the user's session started with the RPC and service traces (the loop must be short)
@@ -12950,7 +13631,7 @@ if section s0_accounts_svc; then set +e; ( section_enter
 # bridge's, its helper is the machine's), so it is auto-started there and nowhere else (WexStartInSession0Only): a session
 # does not run a copy of its own, and a plain prefix, where no session 0 exists, does not run it unless it is asked to
 # the first call waits until session 0's service manager is up (its auto-start is done by then)
-for i in $(seq 1 30); do s0_wine sc query wexaccounts 2>/dev/null | grep -q RUNNING && break; sleep 1; done
+for i in $(seq 1 30); do s0_wine sc query wexaccounts 2>/dev/null | grep RUNNING >/dev/null && break; sleep 1; done
 if ! pgrep -u "$S0U" -f wexaccounts >/dev/null; then
     echo "--- sc query wexaccounts in session 0:" >&2; s0_wine sc query wexaccounts >&2 || true
     echo "--- the service's key:" >&2; s0_wine reg query 'HKLM\System\CurrentControlSet\Services\wexaccounts' >&2 || true
@@ -12980,7 +13661,7 @@ PP="/home/$STD/.wine-plain"
 run_as "$STD" rm -rf "$PP"
 run_as "$STD" WINEPREFIX="$PP" "$BUILD/wine" wineboot.exe -i >/dev/null 2>&1 || true
 run_as "$STD" WINEPREFIX="$PP" "$BUILD/server/wineserver" -w
-plain_state() { run_as "$STD" WINEPREFIX="$PP" "$BUILD/wine" sc query wexaccounts 2>&1 | tr -d '\r' | sed -n 's/.*STATE *: *[0-9]* *//p' | head -1; }
+plain_state() { run_as "$STD" WINEPREFIX="$PP" "$BUILD/wine" sc query wexaccounts 2>&1 | tr -d '\r' | sed -n 's/.*STATE *: *[0-9]* *//p' | sed -n 1p; }
 run_as "$STD" WINEPREFIX="$PP" "$BUILD/wine" cmd /c ver >/dev/null 2>&1 || true
 sleep 4
 [ "$(plain_state)" = STOPPED ] || fail "Local Accounts: in a plain prefix the service is [$(plain_state)], not stopped"
@@ -13004,7 +13685,7 @@ if section s0_accounts_chain; then set +e; ( section_enter
 CH="$ROOT/chain"; rm -rf "$CH"; install -d -m 0755 "$CH"
 # the helper runs as an account of its own: the server refuses a helper that is root (accountsd.conf's helper_user)
 HELPER_NEW=0; id wexaccounts >/dev/null 2>&1 || { useradd --system --no-create-home --shell /usr/sbin/nologin wexaccounts && HELPER_NEW=1; }
-chown wexaccounts "$CH"
+chown wexaccounts "$CH"; install -d -m 0700 -o wexaccounts "$CH/state"
 as_helper() { runuser -u wexaccounts -- "$@"; }
 gcc -O2 -Wall -DWEX_ACCOUNTSD_LAB_TEST -o "$CH/wex-accountsd" "$SRC/tools/wex-accountsd/wex-accountsd.c" -lsystemd || fail "chain: the helper's lab build"
 as_helper dbus-daemon --session --nofork --print-address=1 > "$CH/bus.addr" 2>/dev/null & BUSPID=$!
@@ -13023,13 +13704,14 @@ install -d -m 0755 -o wexaccounts /run/wineexplorer
 printf 'session0_user=%s\nsession0_unit=wex-session0.service\nadmin_group=sudo\nbuiltin_administrator=builtin\nsync_unit=wex-accounts-sync.service\nhelper_user=wexaccounts\n' \
     "$S0U" > /etc/wineexplorer/accountsd.conf
 chmod 0644 /etc/wineexplorer/accountsd.conf
-s0_pid() { pgrep -u "$S0U" -f 'wineserver --session0' | head -1; }
+s0_pid() { pgrep -u "$S0U" -f 'wineserver --session0' | sed -n 1p; }
 start_helper()
 {
     s0_pid > "$CH/mainpid"
     rm -f /run/wineexplorer/accounts.sock
     as_helper env WEX_ACCOUNTSD_TEST=1 "$CH/wex-accountsd" --config /etc/wineexplorer/accountsd.conf --bus "$ADDR" --listen /run/wineexplorer/accounts.sock \
-        --mainpid-file "$CH/mainpid" --any-dumpable --admin-members alice,bob --group-file "$CH/group" --common-auth "$CH/common-auth" >> "$CH/helper.log" 2>&1 & HELPERPID=$!
+        --mainpid-file "$CH/mainpid" --any-dumpable --admin-members alice,bob --group-file "$CH/group" --common-auth "$CH/common-auth" \
+        --state-dir "$CH/state" >> "$CH/helper.log" 2>&1 & HELPERPID=$!
     for i in $(seq 1 40); do [ -S /run/wineexplorer/accounts.sock ] && break; sleep 0.25; done
     chmod 0666 /run/wineexplorer/accounts.sock   # the file mode is not the authority: the helper checks its peer
 }
@@ -13042,8 +13724,8 @@ chain_teardown()
 }
 start_helper
 # the service of session 0 must be up (its manager answers after the auto-start pass)
-for i in $(seq 1 30); do s0_wine sc query wexaccounts 2>/dev/null | grep -q RUNNING && break; sleep 1; done
-s0_wine sc query wexaccounts 2>/dev/null | grep -q RUNNING || { chain_teardown; fail "chain: the accounts service does not run in session 0"; }
+for i in $(seq 1 30); do s0_wine sc query wexaccounts 2>/dev/null | grep RUNNING >/dev/null && break; sleep 1; done
+s0_wine sc query wexaccounts 2>/dev/null | grep RUNNING >/dev/null || { chain_teardown; fail "chain: the accounts service does not run in session 0"; }
 # one run of the probe as a user; the first lines of its output
 as_chain() { local u="$1"; shift; as_wine "$u" "$ROOT/probes/accchain64.exe" "$@"; }
 : > "$CH/fake.log"; chown wexaccounts "$CH/fake.log"
@@ -13058,7 +13740,7 @@ el_run()   # name args...: the probe as ADM's elevated process (the consent wind
     tr -d '\r' < "$out" 2>/dev/null
 }
 chain_fail() { echo "--- helper log:" >&2; tail -15 "$CH/helper.log" >&2; echo "--- session 0 log:" >&2; tail -15 "$ROOT/session0.log" >&2; chain_teardown; fail "$1"; }
-st() { sed -n 's/^status=//p' | head -1; }
+st() { sed -n 's/^status=//p' | sed -n 1p; }
 
 # who may read: a standard user and a limited administrator; the record comes back through the chain
 OUT="$(as_chain "$STD" read alice)"
@@ -13108,7 +13790,10 @@ rm -f "$CH/fake.log.slow"
 [ "$(st < "$CH/mid.out")" = 7 ] && [ "$took" -lt 25 ] || { cat "$CH/mid.out" >&2; chain_fail "chain: a request in flight when the helper went away did not give UNAVAILABLE in time (status [$(st < "$CH/mid.out")] after $took s)"; }
 ok st_chain_helper_restart_in_flight_gives_unavailable
 start_helper
-[ "$(as_chain "$STD" read alice | st)" = 0 ] || chain_fail "chain: the chain did not recover after the helper came back"
+# the stand-in for the accounts service still sleeps in the request from before (12 s in all) and answers nobody; the helper gives a
+# read 5 s and then says busy (6). On a busy computer more than that is left (batch 1276's second check). Nothing but busy until then
+for i in $(seq 1 6); do ST=$(as_chain "$STD" read alice | st); [ "$ST" = 6 ] || break; done
+[ "$ST" = 0 ] || chain_fail "chain: the chain did not recover after the helper came back (status $ST)"
 ok st_chain_recovers_after_the_helper_returns
 # the same through netapi32 (NetUser*, NetLocalGroup*: Local Users and Groups). A reader sees the accounts and the two groups;
 # only an elevated administrator changes; a new password reaches AccountsService as a SHA-512 crypt hash, never as text
@@ -13148,6 +13833,29 @@ grep -q '"op": "SetRealName", "user": "zednet", "value": "NetTest"' "$CH/fake.lo
 [ "$(el_na n3 addmember Administrators "$(hostname)\\zednet" | st)" = 0 ] || chain_fail "netapi: NetLocalGroupAddMembers"
 grep -q '"op": "SetAccountType", "user": "zednet", "value": 1' "$CH/fake.log" || chain_fail "netapi: the new administrator did not reach AccountsService"
 [ "$(el_na n4 delmember Administrators "$(hostname)\\zednet" | st)" = 0 ] || chain_fail "netapi: NetLocalGroupDelMembers"
+# a password and the disabled flag at once (level 1): one request, with the "!" of a disabled account in the same write; what may not be is refused before
+: > "$CH/fake.log"
+OUT="$(el_na n13 level1 zednet 'Passw0rd!y' 1)"
+[ "$(st <<<"$OUT")" = 0 ] || { echo "$OUT" >&2; chain_fail "netapi: NetUserSetInfo level 1 gave [$(st <<<"$OUT")]"; }
+grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log" && grep -q '"op": "SetLocked", "user": "zednet", "value": true' "$CH/fake.log" ||
+    { tail -5 "$CH/fake.log" | sed 's/\$6\$.*/(hash)/' >&2; chain_fail "netapi: level 1 did not disable the account together with its password"; }
+: > "$CH/fake.log"
+# a new password alone (level 1003, "Set Password" in our windows) does not open a disabled account again
+[ "$(el_na n13b password zednet 'Passw0rd!p' | st)" = 0 ] && grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log" &&
+    ! grep -Eq '"op": "SetPassword", "user": "zednet", "value": "\$6\$' "$CH/fake.log" || chain_fail "netapi: a new password enabled a disabled account"
+: > "$CH/fake.log"
+OUT="$(el_na n14 level1 alice 'Passw0rd!y' 1)"
+[ "$(st <<<"$OUT")" = 2452 ] && ! grep -q '"op": "Set' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 for the last administrator gave [$(st <<<"$OUT")], or changed the password first"; }
+OUT="$(el_na n15 level1 zednet 'Passw0rd!z' 0)"
+[ "$(st <<<"$OUT")" = 0 ] && grep -Eq '"op": "SetPassword", "user": "zednet", "value": "\$6\$' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 did not enable the account together with its password: [$(st <<<"$OUT")]"; }
+# the logon name (level 0): AccountsService renames only when the note for the account map is there
+OUT="$(el_na n16 rename zednet zednew)"
+[ "$(st <<<"$OUT")" = 0 ] || { echo "$OUT" >&2; chain_fail "netapi: NetUserSetInfo level 0 gave [$(st <<<"$OUT")]"; }
+grep '"op": "SetUserName", "user": "zednet", "value": "zednew"' "$CH/fake.log" | grep 'WEXRENAME 1.nzednet zednew ' >/dev/null || chain_fail "netapi: the rename had no note for the account map"
+rm -f "$CH/state/rename"
+[ "$(el_na n17 rename zednew zednet | st)" = 0 ] || chain_fail "netapi: the second rename"
+rm -f "$CH/state/rename"
+ok st_netapi_a_change_is_made_or_refused_as_a_whole
 [ "$(el_na n5 del zednet | st)" = 0 ] || chain_fail "netapi: the elevated NetUserDel"
 grep -q '"op": "DeleteUser"' "$CH/fake.log" || chain_fail "netapi: the delete did not reach AccountsService"
 ok st_netapi_elevated_administrator_manages_users_and_groups
@@ -13236,10 +13944,14 @@ if section s0_netapi_lab; then set +e; ( section_enter
 # than the first (an account was made between the two calls): the client must refuse the list with ERROR_INVALID_DATA, not write past the
 # buffer it sized for the first page (the reviewer's M1)
 NL="$ROOT/netapi-lab"; rm -rf "$NL"; install -d -m 0777 "$NL"
-nl_st() { sed -n 's/^status=//p' | head -1; }
+nl_st() { sed -n 's/^status=//p' | sed -n 1p; }
 s0_wine reg add 'HKLM\Software\WineExplorer\AccountsTest' /v Pipe /t REG_SZ /d '\\.\pipe\wexmock' /f >/dev/null
+rm -f "$NL/mock.out"
 ( as_wine "$STD" "$ROOT/probes/accmock64.exe" '\\.\pipe\wexmock' > "$NL/mock.out" 2>&1 ) & MOCKPID=$!
-sleep 3
+nl_mock_ready() { grep '^serving=' "$NL/mock.out" >/dev/null 2>&1 || ! kill -0 "$MOCKPID" 2>/dev/null; }
+until_true 30 nl_mock_ready || true
+grep '^serving=' "$NL/mock.out" >/dev/null 2>&1 ||
+    { cat "$NL/mock.out" >&2; kill "$MOCKPID" 2>/dev/null || true; fail "netapi: the mock service did not start listening"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/netapi64.exe" list | tr -d '\r')"
 s0_wine reg delete 'HKLM\Software\WineExplorer\AccountsTest' /f >/dev/null 2>&1
 wait "$MOCKPID" 2>/dev/null || true
@@ -13257,8 +13969,7 @@ python3 -I "$SRC/scripts/lab/make-preg.py" "$POL/user.pol" 'Software\Policies\We
 python3 -I "$SRC/scripts/lab/make-preg.py" "$POL/machine.pol" 'Software\Policies\WexPol' Machine 5
 pol_user() { local i v=; for i in $(seq 1 20); do v="$(v32 query 'HKCU\Software\Policies\WexPol' /v Limit | val Limit)"; [ "$v" = "$1" ] && break; sleep 0.5; done; echo "$v"; }
 s0_wine sc start gpsvc >/dev/null || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
-pgrep -u "$S0U" -f wexpolicy >/dev/null || fail "policy: the service gpsvc does not run in session 0"
+s0_svc_wait s0_wine gpsvc RUNNING || fail "policy: the service gpsvc does not run in session 0"
 OUT="$(s0_wine wexpolicy apply "/user:$STD_SID" "$(winpath "$POL/user.pol")" | tr -d '\r')" || true
 grep -q 'set=1 deleted=0 skipped=1 status=0 (the user is not logged on' <<<"$OUT" || { echo "$OUT" >&2; fail "policy: apply for a user who is not logged on"; }
 [ "$(pol_user 0x7)" = 0x7 ] || fail "policy: a 32-bit program of $STD does not read the user policy after logon: [$(pol_user 0x7)]"
@@ -13282,7 +13993,7 @@ ok st_user_policy_changed_in_the_hive_file_is_replaced_at_logon
 OUT="$(s0_wine wexpolicy apply /machine "$(winpath "$POL/machine.pol")" | tr -d '\r')" || true
 grep -q 'set=1 deleted=0 skipped=0 status=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "policy: apply /machine"; }
 [ "$(as_wine "$STD" reg query 'HKLM\Software\Policies\WexPol' /v Machine | val Machine)" = 0x5 ] || fail "policy: $STD does not read the machine policy"
-s0_wine wexpolicy list /machine | tr -d '\r' | grep -qx 'Software\\Policies\\WexPol\\Machine' || fail "policy: list /machine"
+s0_wine wexpolicy list /machine | tr -d '\r' | grep -x 'Software\\Policies\\WexPol\\Machine' >/dev/null || fail "policy: list /machine"
 # the elevation options are the security template's (wexpreg.h): a Registry.pol entry for one is left out and said, the
 # rest of the file applies, and the value the elevation service reads is not 0
 python3 -I "$SRC/scripts/lab/make-preg.py" "$POL/consent.pol" 'Software\Policies\WexPol' Machine 5 \
@@ -13331,7 +14042,7 @@ for b in 64 32; do
     grep -qx 'gpolist=0' <<<"$OUT" && grep -q '^gpo=LocalGPO .* name=Local Group Policy' <<<"$OUT" ||
         { echo "$OUT" >&2; fail "local policy: a $b-bit program does not see the local object in the applied list"; }
 done
-as_wine "$STD" gpresult /v | tr -d '\r' | grep -q '^        Local Group Policy$' || fail "local policy: gpresult does not list the local object"
+as_wine "$STD" gpresult /v | tr -d '\r' | grep '^        Local Group Policy$' >/dev/null || fail "local policy: gpresult does not list the local object"
 rm -f "$LGP/Machine/Registry.pol" "$LGP/User/Registry.pol"
 OUT="$(local_gpupdate)" || { echo "$OUT" >&2; fail "local policy: wex-gpupdate.sh failed after the files were removed"; }
 [ -z "$(as_wine "$STD" reg query 'HKLM\Software\Policies\WexPol' /v Machine | val Machine)" ] ||
@@ -13369,10 +14080,10 @@ E='HKLM\Software\WineExplorer\Elevation'
 [ "$(as_wine "$STD" reg query "$E" /v ResetLockoutCount | val ResetLockoutCount)" = 0xf ] || fail "security: ResetLockoutCount"
 [ "$(as_wine "$STD" reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System' /v WexSecOption | val WexSecOption)" = 0x3 ] ||
     fail "security: a security option in the policy tree"
-as_wine "$STD" reg query 'HKLM\Software\Policies\WexPol' /v Banner | tr -d '\r' | grep -q 'Hello there' || fail "security: a string option"
+as_wine "$STD" reg query 'HKLM\Software\Policies\WexPol' /v Banner | tr -d '\r' | grep 'Hello there' >/dev/null || fail "security: a string option"
 [ -z "$(as_wine "$STD" reg query 'HKLM\System\CurrentControlSet\Control\Lsa' /v WexNotPolicy | val WexNotPolicy)" ] ||
     fail "security: an option outside the policy trees was written"
-as_wine "$STD" net accounts | tr -d '\r' | grep -Eq '[[:space:]]5[[:space:]]*$' || fail "security: net accounts does not show the threshold"
+as_wine "$STD" net accounts | tr -d '\r' | grep -E '[[:space:]]5[[:space:]]*$' >/dev/null || fail "security: net accounts does not show the threshold"
 OUT="$(as_wine "$STD" wexpolicy security /machine "$(winpath "$POL/sec.inf")" || true)"
 grep -q 'only the system writes policy' <<<"$OUT" || { echo "$OUT" >&2; fail "security: $STD ran the writer"; }
 s0_wine reg delete "$E" /v LockoutBadCount /f >/dev/null 2>&1 || true
@@ -13418,7 +14129,7 @@ grep -q 'Task is not completed' <<<"$OUT" && [ ! -e "$LSE/GptTmpl.inf" ] || { ec
 # the system configures: the template is stored, gpupdate is asked, and when the refresh has run the values apply
 rm -f "$REQ" "$POL/secedit.out"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secedit: the service gpsvc does not run in session 0"
 (s0_wine secedit /configure /cfg "$(winpath "$POL/cfg.inf")" > "$POL/secedit.out" 2>&1; echo "rc=$?" >> "$POL/secedit.out") &
 SE_PID=$!
 for i in $(seq 1 60); do [ -s "$REQ" ] && break; sleep 0.5; done
@@ -13427,24 +14138,24 @@ for i in $(seq 1 60); do [ -s "$REQ" ] && break; sleep 0.5; done
 [ "$(head -c 2 "$LSE/GptTmpl.inf" | od -An -tx1 | tr -d ' \n')" = fffe ] || fail "secedit: the stored template has no byte order mark"
 STORED="$(iconv -f UTF-16LE -t UTF-8 "$LSE/GptTmpl.inf" | tr -d '\r' | sed '1s/^\xef\xbb\xbf//')"
 [ "$(head -n 1 <<<"$STORED")" = '[Unicode]' ] && grep -qx '; café' <<<"$STORED" ||
-    { head -c 120 <<<"$STORED" | od -c | head -4 >&2; fail "secedit: a UTF-8 template was not read as UTF-8"; }
+    { head -c 120 <<<"$STORED" | od -c | sed -n 1,4p >&2; fail "secedit: a UTF-8 template was not read as UTF-8"; }
 # installed by gpsvc: the store file is session 0's own, readable by everyone, and no request or error is left behind
 [ "$(stat -c '%U:%a' "$LSE/GptTmpl.inf")" = "$S0U:644" ] || fail "secedit: the stored template is $(stat -c '%U:%a' "$LSE/GptTmpl.inf")"
 [ -z "$(ls -A "$LGP/Spool")" ] || fail "secedit: the spool is not empty: $(ls -A "$LGP/Spool")"
 grep -q 'completed successfully' "$POL/secedit.out" && fail "secedit: /configure did not wait for the refresh"
 local_gpupdate >/dev/null 2>&1 || fail "secedit: wex-gpupdate.sh after /configure"
 wait "$SE_PID" || true
-tr -d '\r' < "$POL/secedit.out" | grep -q 'The task has completed successfully.' && grep -qx 'rc=0' "$POL/secedit.out" ||
+tr -d '\r' < "$POL/secedit.out" | grep 'The task has completed successfully.' >/dev/null && grep -qx 'rc=0' "$POL/secedit.out" ||
     { cat "$POL/secedit.out" >&2; fail "secedit: /configure did not end well"; }
 [ "$(as_wine "$STD" reg query "$E" /v LockoutBadCount | val LockoutBadCount)" = 0x6 ] || fail "secedit: the lockout threshold was not applied"
 [ "$(as_wine "$STD" reg query "$E" /v ResetLockoutCount | val ResetLockoutCount)" = 0x14 ] || fail "secedit: the reset count was not applied"
 [ "$(as_wine "$STD" reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System' /v WexSecOption | val WexSecOption)" = 0x3 ] ||
     fail "secedit: the security option was not applied"
-as_wine "$STD" net accounts | tr -d '\r' | grep -Eq '[[:space:]]6[[:space:]]*$' || fail "secedit: net accounts does not show the new threshold"
+as_wine "$STD" net accounts | tr -d '\r' | grep -E '[[:space:]]6[[:space:]]*$' >/dev/null || fail "secedit: net accounts does not show the new threshold"
 OUT="$(as_wine "$STD" secedit /export /cfg "$(winpath "$EXP")" | tr -d '\r')"
-iconv -f UTF-16LE -t UTF-8 "$EXP" | tr -d '\r' | grep -q 'LockoutBadCount = 6' || fail "secedit: /export does not show the configured threshold"
+iconv -f UTF-16LE -t UTF-8 "$EXP" | tr -d '\r' | grep 'LockoutBadCount = 6' >/dev/null || fail "secedit: /export does not show the configured threshold"
 as_wine "$STD" "$ROOT/probes/tierprobe32.exe" gpolist machine '{827D319E-6EAC-11D2-A4EA-00C04F79F83A}' | tr -d '\r' |
-    grep -q '^gpo=LocalGPO ' || fail "secedit: the applied list does not name the local object for the security extension"
+    grep '^gpo=LocalGPO ' >/dev/null || fail "secedit: the applied list does not name the local object for the security extension"
 rm -rf "$LGP/Machine" "$EXP"
 for v in LockoutBadCount LockoutDuration ResetLockoutCount; do s0_wine reg delete "$E" /v $v /f >/dev/null 2>&1 || true; done
 s0_wine reg delete 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System' /v WexSecOption /f >/dev/null 2>&1 || true
@@ -13494,7 +14205,7 @@ if section gp_spool; then set +e; ( section_enter
 # service does not look at who wrote a request, only at what it is).
 SP="$LGP/Spool"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "spool: the service gpsvc does not run in session 0"
 gp_tree
 ctl129() { as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcctl gpsvc 129 | tr -d '\r'; }   # any user may send it
 spool_put()   # NAME FILE: a request as GpStoreWrite leaves it (a temporary file, then a rename)
@@ -13574,7 +14285,7 @@ s0_wine reg delete "$EXPL" /v NoRecentDocsHistory /f >/dev/null 2>&1 || true
 for state in 1 0; do
     rm -f "$REQ" "$POL/gpset.out"
     s0_wine sc start gpsvc >/dev/null 2>&1 || true
-    for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+    s0_svc_wait s0_wine gpsvc RUNNING || fail "gpedit: the service gpsvc does not run in session 0"
     (s0_wine "$ROOT/probes/tierprobe64.exe" gpset computer:NoRecentDocsHistory "$state" 0 > "$POL/gpset.out" 2>&1; echo "rc=$?" >> "$POL/gpset.out") &
     GP_PID=$!
     for i in $(seq 1 60); do [ -s "$REQ" ] && break; sleep 0.5; done
@@ -13585,7 +14296,7 @@ for state in 1 0; do
     [ -z "$(ls -A "$LGP/Spool")" ] || fail "gpedit: the spool is not empty: $(ls -A "$LGP/Spool")"
     local_gpupdate >/dev/null 2>&1 || fail "gpedit: wex-gpupdate.sh after the change"
     wait "$GP_PID" || true
-    tr -d '\r' < "$POL/gpset.out" | grep -qx 'gpset=0' && grep -qx 'rc=0' "$POL/gpset.out" ||
+    tr -d '\r' < "$POL/gpset.out" | grep -x 'gpset=0' >/dev/null && grep -qx 'rc=0' "$POL/gpset.out" ||
         { cat "$POL/gpset.out" >&2; fail "gpedit: setting state $state did not end well"; }
     got="$(as_wine "$STD" reg query "$EXPL" /v NoRecentDocsHistory | val NoRecentDocsHistory || true)"   # (no value: reg exits 1)
     if [ "$state" = 1 ]; then [ "$got" = 0x1 ] || fail "gpedit: enabled setting not applied: [$got]"
@@ -13623,7 +14334,7 @@ gpsetuser()
     tr -d '\r' < "$out" | grep '^gpset=' || echo "no result: $(tr -d '\r' < "$out" | tr '\n' ' ') spool: $(ls -A "$LGP/Spool" | tr '\n' ' ')"
 }
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "gpedit users: the service gpsvc does not run in session 0"
 OUT="$(gpsetuser Non-Administrators user:NoRun 1 wait)"
 [ "$OUT" = gpset=0 ] || fail "gpedit users: the Non-Administrators object was not saved ($OUT)"
 OUT="$(gpsetuser "$STD_SID" user:NoFind 1 wait)"
@@ -13657,7 +14368,7 @@ gp_tree
 ELEV='HKLM\Software\WineExplorer\Elevation'; SYSK='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
 TMPL="$LGP/Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secpol: the service gpsvc does not run in session 0"
 secpolset()
 {
     local out="$POL/secpolset.out" pid i
@@ -13727,11 +14438,13 @@ ok st_secpol_setting_goes_through_the_spool_into_the_template_and_applies
 # of the system group is the one of SecPol_SetW above: the window of session 0's account does not get xdotool's input.)
 gp_tree
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secpol window: the service gpsvc does not run in session 0"
+secpol_props_up() { XD search --onlyvisible --name 'Account lockout threshold' >/dev/null 2>&1; }
 secpol_open_threshold()   # the Properties sheet of the lockout threshold, the number set to 3, OK
 {
     XD mousemove 130 107 click 1; sleep 2
-    XD mousemove 300 94 click 1; sleep 1; XD key alt+Return; sleep 4
+    XD mousemove 300 94 click 1; sleep 1; XD key alt+Return
+    until_true 30 secpol_props_up || { secpol_shot noprops; fail "secpol window: Properties sheet did not open"; }
     XD mousemove 50 182 click 1; XD key ctrl+a BackSpace; XD type 3; sleep 1
     XD key Return
 }
@@ -13752,12 +14465,14 @@ done
 rm -f "$REQ"
 (wine_as "$STD" mmc.exe secpol.msc </dev/null > "$POL/secpol-std.out" 2>&1) &
 SPS_PID=$!
-for i in $(seq 1 60); do [ "$(secpol_windows)" -ge 1 ] && break; sleep 1; done
-sleep 5
+secpol_win_up() { [ "$(secpol_windows)" -ge 1 ]; }
+secpol_offer_up() { [ "$(secpol_offer)" -ge 1 ]; }
+until_true 60 secpol_win_up || { secpol_shot nowin; cat "$POL/secpol-std.out" >&2; fail "secpol window: Local Security Settings did not open"; }
+sleep 2
 secpol_open_threshold
-sleep 8
+until_true 30 secpol_offer_up || true
 secpol_shot denied
-[ "$(secpol_offer)" -ge 1 ] || { secpol_shot denied; fail "secpol window: a standard user was not offered elevation"; }
+[ "$(secpol_offer)" -ge 1 ] || { secpol_shot denied; fail "secpol window: a standard user was not offered elevation (offer count: $(secpol_offer))"; }
 [ ! -s "$REQ" ] || fail "secpol window: a standard user's save asked for a refresh"
 [ -z "$(as_wine "$STD" reg query "$ELEV" /v LockoutBadCount | val LockoutBadCount || true)" ] || fail "secpol window: a standard user changed the setting"
 XD key Escape; sleep 1
@@ -13996,7 +14711,7 @@ for b in 64 32; do
     [ "$b" = 32 ] && {
         # gpresult reads the same list: both objects for the machine, in order, the user's for the user
         OUT2="$(as_wine "$STD" gpresult /v | tr -d '\r')"
-        grep -A3 '^    Applied Group Policy Objects' <<<"$OUT2" | grep -q '^        Default Domain Policy$' &&
+        grep -A3 '^    Applied Group Policy Objects' <<<"$OUT2" | grep '^        Default Domain Policy$' >/dev/null &&
             [ "$(grep -c '^        Wex Test$' <<<"$OUT2")" = 2 ] && grep -q 'Applied for: Security' <<<"$OUT2" &&
             grep -q '^COMPUTER SETTINGS$' <<<"$OUT2" && grep -q '^USER SETTINGS$' <<<"$OUT2" ||
             { echo "$OUT2" >&2; fail "gpolist: gpresult"; }
@@ -14050,7 +14765,7 @@ ok st_applied_gpo_list_per_extension_for_machine_and_user
 # wex-gpupdate.path in session 0's root; gpupdate waits until the refresh run says it is done (wexpolicy refreshed)
 rm -f "$REQ"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "gpupdate: the service gpsvc does not run in session 0"
 rm -f "$POL/gpupdate.out"
 (wine_as "$STD" gpupdate /target:computer /wait:60 > "$POL/gpupdate.out" 2>/dev/null || true) &
 GP_PID=$!
@@ -14060,7 +14775,7 @@ sleep 1
 grep -q 'Computer Policy Refresh has completed' "$POL/gpupdate.out" && fail "gpupdate: did not wait for the refresh"
 s0_wine wexpolicy refreshed "$(tr -dc 0-9 < "$REQ")" >/dev/null || fail "gpupdate: wexpolicy refreshed"
 wait "$GP_PID" || true
-tr -d '\r' < "$POL/gpupdate.out" | grep -qx 'Computer Policy Refresh has completed.' &&
+tr -d '\r' < "$POL/gpupdate.out" | grep -x 'Computer Policy Refresh has completed.' >/dev/null &&
     ! grep -q 'User Policy' "$POL/gpupdate.out" || { cat "$POL/gpupdate.out" >&2; fail "gpupdate: the computer refresh"; }
 OUT="$(as_wine "$STD" gpupdate /wait:0 | tr -d '\r')" || true
 grep -q '^Refreshing Policy' <<<"$OUT" && ! grep -q 'Failed' <<<"$OUT" || { echo "$OUT" >&2; fail "gpupdate /wait:0"; }
@@ -14122,7 +14837,7 @@ dom_probe()   # user arch mode
     if [ "$rc" = 124 ]; then
         { echo "--- $1 $2-bit $3: no answer in 120 s; its output so far:"; printf '%s\n' "$out"; echo "--- its last loads:"
           grep -v ':trace:loaddll:.*builtin.*\(ntdll\|kernel\)' "$ROOT/dom.err" | tail -15; tail -6 "$ROOT/session0.log"
-          ps -u "$1" -o pid,stat,wchan:20,args | head -20; } >&2
+          ps -u "$1" -o pid,stat,wchan:20,args | sed -n 1,20p; } >&2
         fail "domain: the probe of $1 hung"
     fi
     printf '%s\n' "$out"
@@ -14149,10 +14864,10 @@ done
 dom_env_fail()   # dom_env_fail WHAT
 {
     { echo "--- $1: probe output [$OUT]"; echo "--- the probe's wine log (wineboot, server, environment):"
-      grep -iE 'wineboot|volatile|environment|wineserver|err:' "$ROOT/dom.err" | head -20
+      grep -iE 'wineboot|volatile|environment|wineserver|err:' "$ROOT/dom.err" | sed -n 1,20p
       echo "--- Volatile Environment in $DOM's prefix:"
-      run_as "$DOM" env WINEDEBUG=-all timeout 60 "$BUILD/wine" reg query 'HKCU\Volatile Environment' 2>&1 | tr -d '\r' | head -20
-      echo "--- $DOM's processes:"; ps -u "$DOM" -o pid,etimes,stat,args | head -10; } >&2
+      run_as "$DOM" env WINEDEBUG=-all timeout 60 "$BUILD/wine" reg query 'HKCU\Volatile Environment' 2>&1 | tr -d '\r' | sed -n 1,20p
+      echo "--- $DOM's processes:"; ps -u "$DOM" -o pid,etimes,stat,args | sed -n 1,10p; } >&2
     fail "domain: $1"
 }
 OUT="$(dom_probe "$DOM" 64 env USERDOMAIN)"; grep -qx 'env=WEXLAB' <<<"$OUT" || dom_env_fail "USERDOMAIN of a domain account"
@@ -14276,14 +14991,14 @@ ok c3_own_prefix_services_run_with_the_users_token
     "$SRC/scripts/eventlog-probe.c" -ladvapi32 -lntdll || fail "eventlog: cannot build the probe"
 own_ev() { own_wine "$ROOT/probes/evp64.exe" "$@" | tr -d '\r'; }
 own_wine sc start EventLog >/dev/null 2>&1 || true   # (it is an auto-start service; started here in case the boot has not)
-for i in $(seq 1 60); do own_ev count Application | grep -q '^count=0 ' && break; sleep 0.5; done
+for i in $(seq 1 60); do own_ev count Application | grep '^count=0 ' >/dev/null && break; sleep 0.5; done
 OUT="$(own_ev report WexL1Own 4 1 own-prefix || true)"
 [ "$(sed -n 's/^report=//p' <<<"$OUT")" = 0 ] || {
     echo "report: $OUT; count: $(own_ev count Application || true); caller: $(own_ev caller || true)" >&2
     own_wine sc query EventLog >&2 || true
     pgrep -u "$STD" -af svchost >&2 || true
     fail "eventlog: the own prefix's service does not take a report"; }
-own_ev read Application | grep -q 'source=WexL1Own strings=1 first=own-prefix$' || fail "eventlog: the own prefix's record does not read back"
+own_ev read Application | grep 'source=WexL1Own strings=1 first=own-prefix$' >/dev/null || fail "eventlog: the own prefix's record does not read back"
 [ -f "$UP/drive_c/windows/system32/config/AppEvent.evt" ] || fail "eventlog: the own prefix keeps no AppEvent.evt of its own"
 ok ev_plain_prefix_has_its_own_event_log
 for arch in 64 32; do

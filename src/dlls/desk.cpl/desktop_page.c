@@ -643,6 +643,9 @@ INT_PTR CALLBACK desktop_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             WCHAR text[16];
             static const int styles[] = {0,0,2,6,10};
             SetSysColors(1, &idx, &clr);
+            /* SetSysColors is for this session only */
+            swprintf(text,16,L"%d %d %d",GetRValue(clr),GetGValue(clr),GetBValue(clr));
+            RegSetKeyValueW(HKEY_CURRENT_USER,L"Control Panel\\Colors",L"Background",REG_SZ,text,(lstrlenW(text)+1)*sizeof(WCHAR));
             if(!RegCreateKeyExW(HKEY_CURRENT_USER,L"Control Panel\\Desktop",0,NULL,0,KEY_SET_VALUE,NULL,&key,NULL))
             {
                 swprintf(text,16,L"%d",styles[g_wallpaper_style]);

@@ -5,13 +5,15 @@
 #   Sound: a real PulseAudio of the test's own with two playback and two recording devices that lead nowhere (PipeWire answers
 #   the same protocol). The sliders and boxes of sndvol32 are moved, pactl says what the server has; then pactl changes
 #   something and the window has to follow. The devices, Wave with two programs, Recording with Select, Properties, /r, gray menu items.
+#   Devices: Sounds and Audio Devices chooses the default ones, 64- and 32-bit; devices come and go while it is open; none.
+#   Card: a card with speakers, headphones, HDMI, microphone and line input (fake-sound-card.c), of which one output and one input are in use.
 #   Power: the shell runs on Xorg with the dummy driver (it has DPMS, Xvfb does not) and a system bus of the test's own with
 #   power-fake-bus.py. The schemes of powercfg.cpl are changed, saved under a new name and deleted; xset says what the X
 #   server does; a standby after a minute without input, with the lock before it.
 # Debian 13's dummy driver (0.4.0) has no DPMS any more: there the parts power and sleep need the real display of a VM.
 # Not covered: a real sleep, the greeter, PipeWire itself, Wayland (the settings are gray there).
-# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "sound power sleep" (sleep takes
-# four minutes). Needs pulseaudio, pulseaudio-utils, dbus, python3-dbus, python3-gi, xserver-xorg-core,
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "devices card sound power sleep" (sleep takes
+# four minutes). SOUND_SERVER=pipewire: PipeWire with WirePlumber instead of PulseAudio, for the parts devices, card and sound. Needs libpulse-dev and gcc, pulseaudio, pulseaudio-utils, dbus, python3-dbus, python3-gi, xserver-xorg-core,
 # xserver-xorg-video-dummy, x11-xserver-utils, xdotool. Last line: PASS or FAIL audio-power-check.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/audiopower-out}
@@ -22,12 +24,12 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # own_x11_dir starts this script again
 own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc Xorg xset xdotool import pulseaudio pactl pacat dbus-daemon dbus-send python3
 python3 -c 'import dbus; from gi.repository import GLib' 2>/dev/null || { echo "refusing to run: python3-dbus or python3-gi is missing"; exit 2; }
-PARTS=${PARTS:-sound power sleep}
-mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT/run" "$OUT/config" "$OUT"/*.log "$OUT"/*.png; mkdir -m 700 "$OUT/run"
-x86_64-w64-mingw32-gcc -municode -o "$OUT/audio-power-check.exe" "$SELF_DIR/audio-power-check.c" -luser32 >"$OUT/build.log" 2>&1 ||
+PARTS=${PARTS:-devices card sound power sleep}
+mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT/run" "$OUT/config" "$OUT/state" "$OUT"/*.log "$OUT"/*.png; mkdir -m 700 "$OUT/run"
+x86_64-w64-mingw32-gcc -municode -o "$OUT/audio-power-check.exe" "$SELF_DIR/audio-power-check.c" -luser32 -lwinmm >"$OUT/build.log" 2>&1 ||
     tool_failed audio-power-check "$OUT/build.log"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
-export XDG_RUNTIME_DIR=$OUT/run XDG_CONFIG_HOME=$OUT/config PULSE_SERVER=unix:$OUT/run/pulse.sock
+export XDG_RUNTIME_DIR=$OUT/run XDG_CONFIG_HOME=$OUT/config XDG_STATE_HOME=$OUT/state PULSE_SERVER=unix:$OUT/run/pulse.sock
 export XDG_SEAT_PATH=/org/freedesktop/DisplayManager/Seat0 XDG_SESSION_ID=test
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
 PIDS=
@@ -82,6 +84,19 @@ case " $PARTS " in *" power "*|*" sleep "*)
 esac
 xset s off -dpms                                        # as wine-explorer-session.sh starts
 
+if [ "$SOUND_SERVER" = pipewire ]; then
+    need_tools pipewire wireplumber pipewire-pulse
+    export PULSE_SERVER=unix:$OUT/run/pulse/native
+    for i in pipewire wireplumber pipewire-pulse; do $i >"$OUT/$i.log" 2>&1 & PIDS="$PIDS $!"; sleep 1; done
+    till 40 'pactl info >/dev/null 2>&1' || quit "no sound server (pipewire-pulse.log)"
+    pactl load-module module-null-sink sink_name=speakers sink_properties=device.description=Speakers >/dev/null
+    pactl load-module module-null-sink sink_name=headphones sink_properties=device.description=Headphones >/dev/null
+    pactl load-module module-remap-source source_name=deskmic master=headphones.monitor source_properties="'device.description=DeskMicrophone device.form_factor=microphone'" >/dev/null
+    pactl load-module module-remap-source source_name=tape master=headphones.monitor source_properties=device.description=TapeRecorder >/dev/null
+    # a null sink that has never played has no volume to set
+    for i in speakers headphones; do timeout 2 pacat --playback --device=$i /dev/zero >/dev/null 2>&1; done
+    for i in deskmic tape; do timeout 2 pacat --record --device=$i >/dev/null 2>&1; done
+else
 pulseaudio -n --daemonize=no --use-pid-file=no --exit-idle-time=-1 --log-target=stderr \
     -L "module-native-protocol-unix socket=$OUT/run/pulse.sock auth-anonymous=1" \
     -L "module-null-sink sink_name=speakers sink_properties=device.description=Speakers" \
@@ -90,6 +105,7 @@ pulseaudio -n --daemonize=no --use-pid-file=no --exit-idle-time=-1 --log-target=
     -L "module-remap-source source_name=tape master=headphones.monitor source_properties=device.description=TapeRecorder" \
     >"$OUT/pulse.log" 2>&1 &
 PIDS="$PIDS $!"
+fi
 till 40 'pactl info >/dev/null 2>&1' || quit "no sound server (pulse.log)"
 till 40 'pactl list short sources | grep -q tape' || quit "the sound server has not all devices (pulse.log)"
 pactl set-default-sink speakers; pactl set-default-source tape
@@ -112,7 +128,7 @@ lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Defaul
 cp "$OUT/audio-power-check.exe" "$WINEPREFIX/drive_c/"
 timeout 30 ./server/wineserver -w
 (timeout 1500 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
-hand() { timeout 60 ./wine 'C:\audio-power-check.exe' "$@" 2>/dev/null | tr -d '\r'; }
+hand() { timeout 60 ./wine 'C:\audio-power-check.exe' "$@" 2>/dev/null | tr -d '\r' | iconv -f latin1 -t utf-8; }
 till 60 '[ "$(hand window class:Shell_TrayWnd)" = 1 ]' || quit "no taskbar"
 sleep 3
 
@@ -122,6 +138,138 @@ sink_mute() { pactl get-sink-mute "$1" | sed 's/Mute: //'; }
 stream_volumes() { pactl list sink-inputs | sed -n 's/^\tVolume:.* \([0-9]*\)% .*/\1/p' | paste -sd ' '; }
 strip() { hand strips | sed -n "$1p"; }
 strip_is() { WANT=$2; till 24 '[ "$(strip '"$1"')" = "$WANT" ]'; same "$3" "$(strip "$1")" "$2"; }
+ALL="1 1 1 1 1"
+if [[ " $PARTS " = *" devices "* || " $PARTS " = *" card "* ]]; then
+    # Sounds and Audio Devices: 1201 and 1203 are the lists, 1202 and 1204 their Volume buttons, 1001 to 1007 the Volume page
+    S="Sounds and Audio Devices Properties"
+    chosen() { hand get "$S" $1 | sed 's/.* text //'; }
+    chosen_is() { WANT=$2; till 24 '[ "$(chosen '$1')" = "$WANT" ]'; same "$3" "$(chosen $1)" "$2"; }
+    grays() { local i; for i in "$@"; do hand get "$S" $i | cut -d' ' -f2; done | paste -sd ' '; }
+    items() { hand items "$S" $1 | paste -sd '|'; }
+    items_are() { WANT=$2; till 24 '[ "$(items '$1')" = "$WANT" ]'; same "$3" "$(items $1)" "$2"; }
+    default_is() { WANT=$2; till 24 '[ "$(pactl get-default-'$1')" = "$WANT" ]'; same "$3" "$(pactl get-default-$1)" "$2"; }
+    python3 -c 'import sys, wave; w = wave.open(sys.argv[1], "w"); w.setparams((1, 2, 44100, 0, "NONE", "")); w.writeframes(bytes(88200))' "$OUT/tone.wav"
+    player_sink() { local i=$(pactl list short sink-inputs | awk '{ print $2; exit }'); pactl list short sinks | awk -v i="$i" '$1 == i { print $2 }'; }
+fi
+if [[ " $PARTS " = *" devices "* ]]; then
+    for CPL_RUNDLL in ${RUNDLLS:-'C:\windows\system32\rundll32.exe' 'C:\windows\syswow64\rundll32.exe'}; do
+        case $CPL_RUNDLL in *syswow64*) BITS=32 ;; *) BITS=64 ;; esac; echo "-- $BITS bit"
+        pactl set-default-sink speakers; pactl set-default-source tape; pactl set-sink-volume speakers 50%; pactl set-sink-volume headphones 30%
+        (./wine "$CPL_RUNDLL" shell32.dll,Control_RunDLL mmsys.cpl >/dev/null 2>&1 &)
+        till 80 '[ "$(hand window "$S")" = 1 ]' || quit "Sounds and Audio Devices does not open"
+        chosen_is 1001 Speakers "the Volume page names the default device"
+        same "its volume" "$(hand pos "$S" 1002)" 50; same "its controls are there" "$(grays 1002 1003 1004 1006 1007)" "$ALL"
+        import -window root "$OUT/sounds-volume-$BITS.png"
+        hand page "$S" 2; till 40 '[ -n "$(items 1201)" ]'
+        items_are 1201 "Speakers|Headphones" "the playback devices"; items_are 1203 "DeskMicrophone|TapeRecorder" "the recording devices"
+        chosen_is 1201 Speakers "the default one is chosen"; chosen_is 1203 TapeRecorder "for recording too"
+        same "lists and Volume buttons can be used" "$(grays 1201 1202 1203 1204)" "1 1 1 1"; same "Apply is gray" "$(grays 12321)" 0
+        import -window root "$OUT/sounds-audio-$BITS.png"
+        hand choose "$S" 1201 Headphones; same "a choice: Apply" "$(grays 12321)" 1; same "nothing is set before it" "$(pactl get-default-sink)" speakers
+        # a device comes and one goes while the choice waits
+        M=$(pactl load-module module-null-sink sink_name=tv sink_properties=device.description=Television)
+        items_are 1201 "Speakers|Headphones|Television" "a new device comes into the list"; chosen_is 1201 Headphones "the choice stays"
+        hand choose "$S" 1201 Television; pactl unload-module "$M"
+        items_are 1201 "Speakers|Headphones" "it goes again"; chosen_is 1201 Speakers "the choice with it"; same "Apply is gray again" "$(grays 12321)" 0
+        (timeout 120 ./wine 'C:\audio-power-check.exe' play "Z:$OUT/tone.wav" >/dev/null 2>&1 &)
+        till 60 '[ "$(player_sink)" = speakers ]'; same "a Windows program plays on the default device" "$(player_sink)" speakers
+        hand choose "$S" 1201 Headphones; hand choose "$S" 1203 DeskMicrophone; hand click "$S" 12321
+        default_is sink headphones "Apply sets the playback device"; till 24 '[ "$(player_sink)" = headphones ]'; same "a Windows program that plays moves to it" "$(player_sink)" headphones; default_is source deskmic "and the recording device"
+        ./wine taskkill /f /im audio-power-check.exe >/dev/null 2>&1
+        chosen_is 1201 Headphones "the list shows it"; same "Apply is gray" "$(grays 12321)" 0
+        hand page "$S" 0; chosen_is 1001 Headphones "the Volume page follows"; same "with the volume" "$(hand pos "$S" 1002)" 30
+        hand track "$S" 1002 45; same "its slider" "$(sink headphones)" "45 45"; same "the other device is left alone" "$(sink speakers)" "50 50"
+        hand click "$S" 1003; till 12 '[ "$(sink_mute headphones)" = yes ]'; same "Mute" "$(sink_mute headphones)" yes
+        pactl set-sink-mute headphones 0; till 12 'hand get "$S" 1003 | grep -q "checked 0"' && pass "Mute follows another program" || bad "Mute does not follow"
+        pactl set-sink-volume headphones 30%; till 12 '[ "$(hand pos "$S" 1002)" = 30 ]'; same "the slider too" "$(hand pos "$S" 1002)" 30
+        hand page "$S" 2; pactl set-default-sink speakers; chosen_is 1201 Speakers "another program chooses the device"
+        hand choose "$S" 1201 Headphones; hand click "$S" 2; till 24 '[ "$(hand window "$S")" = 0 ]'
+        same "Cancel sets nothing" "$(pactl get-default-sink)" speakers
+        (./wine "$CPL_RUNDLL" shell32.dll,Control_RunDLL mmsys.cpl >/dev/null 2>&1 &); till 80 '[ "$(hand window "$S")" = 1 ]'
+        hand page "$S" 2; till 40 '[ -n "$(items 1203)" ]'; hand click "$S" 1204
+        till 80 '[ "$(hand window "class:Volume Control")" = 1 ]'; till 24 'hand strips | grep -q TapeRecorder'
+        same "Volume for recording opens the recording window" "$(hand strips | cut -d'|' -f1 | sort | paste -sd ' ')" "Microphone TapeRecorder"
+        hand command 'class:Volume Control' 103
+        # two of a kind, and a name with a letter that is not ASCII and an &
+        M=$(pactl load-module module-null-sink sink_name=second sink_properties=device.description=Speakers)
+        N=$(pactl load-module module-null-sink sink_name=dock "sink_properties='device.description=\"Küche & Bad\"'")
+        items_are 1201 "Speakers|Headphones|2- Speakers|Küche & Bad" "two of a kind and other letters"
+        hand choose "$S" 1201 "2- Speakers"; hand click "$S" 1; default_is sink second "the second one is the one that was chosen"
+        pactl unload-module "$M"; pactl unload-module "$N"
+        (PULSE_SERVER=unix:$OUT/run/none ./wine "$CPL_RUNDLL" shell32.dll,Control_RunDLL mmsys.cpl >/dev/null 2>&1 &)
+        till 80 '[ "$(hand window "$S")" = 1 ]'; same "no device: the Volume page says so" "$(chosen 1001)" "No Audio Device"
+        same "and is gray" "$(grays 1002 1003 1004 1006 1007)" "0 0 0 0 0"
+        hand page "$S" 2; sleep 2; same "so are lists and buttons" "$(grays 1201 1202 1203 1204)" "0 0 0 0"
+        hand click "$S" 2; till 24 '[ "$(hand window "$S")" = 0 ]'
+    done
+    pactl set-default-sink speakers; pactl set-default-source tape; pactl set-sink-volume speakers 50%; pactl set-sink-volume headphones 30%
+fi
+if [[ " $PARTS " = *" card "* ]]; then
+    gcc -shared -fPIC -o "$OUT/fake-sound-card.so" "$SELF_DIR/fake-sound-card.c" -lpulse -ldl >"$OUT/fake-card.log" 2>&1 || tool_failed fake-sound-card "$OUT/fake-card.log"
+    export FAKE_CARD=$OUT/card; mkdir -p "$FAKE_CARD"; rm -f "$FAKE_CARD"/*
+    cat >"$FAKE_CARD/switch" <<'EOC'
+#!/bin/bash
+# the devices of the card with another profile: those of the old one go, the new ones come
+echo "$1" >>"$FAKE_CARD/turned"; old=$(cat "$FAKE_CARD/outport"); sleep 0.3
+for i in $(LC_ALL=C pactl list short modules | awk '/name=card_/ { print $1 }'); do pactl unload-module $i; done
+sink=card_analog; [[ $1 != *hdmi* ]] || sink=card_hdmi
+pactl load-module module-null-sink sink_name=$sink sink_properties=device.description=$sink
+[[ $1 != *input* ]] || pactl load-module module-remap-source source_name=card_input master=headphones.monitor source_properties=device.description=card_input
+# WirePlumber gives the new device the socket that it remembers, after a program may have set another
+[ $sink = card_hdmi ] || { sleep 0.15; echo "$old" >"$FAKE_CARD/outport"; }
+EOC
+    chmod +x "$FAKE_CARD/switch"
+    in_use() { echo "$(pactl get-default-$1) $(cat "$FAKE_CARD/$2")"; }
+    use_is() { WANT=$3; till 24 '[ "$(in_use '"$1 $2"')" = "$WANT" ]'; same "$4" "$(in_use $1 $2)" "$3"; }
+    # a plug: the server tells of the card; here of a device
+    plug() { echo "$1" >"$FAKE_CARD/unplugged"; pactl set-sink-volume speakers $((++PLUG % 2 + 47))%; }
+    A="(Built-in Audio)"
+    for CPL_RUNDLL in ${RUNDLLS:-'C:\windows\system32\rundll32.exe' 'C:\windows\syswow64\rundll32.exe'}; do
+        case $CPL_RUNDLL in *syswow64*) BITS=32 ;; *) BITS=64 ;; esac; echo "-- card, $BITS bit"
+        P=output:analog-stereo+input:analog-stereo; echo $P >"$FAKE_CARD/profile"; echo analog-output-speaker >"$FAKE_CARD/outport"
+        echo analog-input-mic >"$FAKE_CARD/inport"; : >"$FAKE_CARD/unplugged"; rm -f "$FAKE_CARD"/{screen,stubborn,secret}
+        "$FAKE_CARD/switch" $P >/dev/null; pactl set-default-sink card_analog; pactl set-default-source card_input
+        (LD_PRELOAD="$OUT/fake-sound-card.so" ./wine "$CPL_RUNDLL" shell32.dll,Control_RunDLL mmsys.cpl >/dev/null 2>&1 &)
+        till 80 '[ "$(hand window "$S")" = 1 ]' || quit "Sounds and Audio Devices does not open"
+        chosen_is 1001 "Speakers $A" "the Volume page names the socket"
+        hand page "$S" 2; till 40 '[ -n "$(items 1201)" ]'
+        items_are 1201 "Speakers|Headphones|Speakers $A|Headphones $A|HDMI / DisplayPort $A" "all sockets of the card"
+        items_are 1203 "DeskMicrophone|TapeRecorder|Microphone $A|Line In $A" "for recording too"
+        chosen_is 1201 "Speakers $A" "the one in use is chosen"; chosen_is 1203 "Microphone $A" "for recording too"
+        import -window root "$OUT/sounds-card-$BITS.png"
+        (timeout 200 ./wine 'C:\audio-power-check.exe' play "Z:$OUT/tone.wav" >/dev/null 2>&1 &)
+        till 60 '[ "$(player_sink)" = card_analog ]'; same "a Windows program plays on the speakers" "$(player_sink)" card_analog
+        hand choose "$S" 1201 "HDMI / DisplayPort $A"; same "a choice alone turns nothing" "$(in_use sink profile)" "card_analog $P"
+        hand click "$S" 12321; use_is sink profile "card_hdmi output:hdmi-stereo+input:analog-stereo" "Apply turns the card to HDMI and keeps its input"
+        till 24 '[ "$(player_sink)" = card_hdmi ]'; same "the program moves to it" "$(player_sink)" card_hdmi
+        chosen_is 1201 "HDMI / DisplayPort $A" "the list shows it"; same "Apply is gray" "$(grays 12321)" 0
+        items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A|Headphones $A" "the speakers are still offered"
+        plug analog-output-headphones; items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A" "headphones pulled out: not in the list"
+        plug ""; items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A|Headphones $A" "and in again"
+        # the headphones do not come: after an error the card is what it was, and what plays is heard
+        : >"$FAKE_CARD/turned"; echo 1 >"$FAKE_CARD/stubborn"; hand choose "$S" 1201 "Headphones $A"; hand click "$S" 12321
+        till 40 '[ "$(wc -l <"$FAKE_CARD/turned")" = 2 ]'; same "a socket that does not come: tried, and turned back" "$(paste -sd " " "$FAKE_CARD/turned")" "$P output:hdmi-stereo+input:analog-stereo"
+        use_is sink profile "card_hdmi output:hdmi-stereo+input:analog-stereo" "the old device is the default one again"
+        till 24 '[ "$(player_sink)" = card_hdmi ]'; same "the program is heard again" "$(player_sink)" card_hdmi
+        chosen_is 1201 "HDMI / DisplayPort $A" "the list shows what is in use"; rm "$FAKE_CARD/stubborn"
+        # both at once: the other profile makes the input anew as well
+        hand choose "$S" 1201 "Headphones $A"; hand choose "$S" 1203 "Line In $A"; hand click "$S" 12321
+        use_is sink profile "card_analog $P" "another profile and another input at once"; use_is sink outport "card_analog analog-output-headphones" "the headphones"
+        use_is source inport "card_input analog-input-linein" "the line input"
+        chosen_is 1201 "Headphones $A" "both lists show it"; chosen_is 1203 "Line In $A" "the other one"
+        hand choose "$S" 1201 "Speakers $A"; hand click "$S" 12321; use_is sink outport "card_analog analog-output-speaker" "back to the speakers: the same profile"
+        till 24 '[ "$(player_sink)" = card_analog ]'; same "the program is still with it" "$(player_sink)" card_analog
+        ./wine taskkill /f /im audio-power-check.exe >/dev/null 2>&1
+        echo "WEX 2412" >"$FAKE_CARD/screen"; plug ""; items_are 1201 "Speakers|Headphones|Speakers $A|Headphones $A|WEX 2412 $A" "a screen has its own name"
+        # a choice that waits goes with its plug
+        hand choose "$S" 1201 "WEX 2412 $A"; plug hdmi-output-0; chosen_is 1201 "Speakers $A" "a screen that is pulled out takes the choice along"
+        hand page "$S" 0; chosen_is 1001 "Speakers $A" "the Volume page"
+        echo 1 >"$FAKE_CARD/secret"; plug hdmi-output-0; chosen_is 1001 card_analog "nothing is known of the card: the device is still there"
+        hand click "$S" 2; till 24 '[ "$(hand window "$S")" = 0 ]'
+    done
+    for i in $(pactl list short modules | awk '/name=card_/ { print $1 }'); do pactl unload-module $i; done; unset FAKE_CARD
+    pactl set-default-sink speakers; pactl set-default-source tape; pactl set-sink-volume speakers 50%; pactl set-sink-volume headphones 30%
+fi
 if [[ " $PARTS " = *" sound "* ]]; then
     # a click on the speaker in the notification area opens the slider (WM_APP+210, WM_LBUTTONUP; 1501 its trackbar)
     hand lparam 'class:Volume Tray Window' 0x80d2 1002 0x202

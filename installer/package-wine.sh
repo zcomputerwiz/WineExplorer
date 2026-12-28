@@ -56,11 +56,52 @@ compute_package_versions()
     fi
 }
 
+# OS-154: the same commit gives the same packages, bit by bit. dpkg-deb and gcc take SOURCE_DATE_EPOCH for the time: the
+# commit's, which the version has. Not for a tree with changes (.dirty): two such builds of one commit differ, and with
+# equal times an update would not see that its files are new (wineboot compares wine.inf's time).
+set_source_date()
+{
+    local version="${WINE_VERSION#"$WINE_VERSION_BASE"+}"
+    if [ -z "${SOURCE_DATE_EPOCH:-}" ] && [[ "$version" =~ ^wex([0-9]{8})([0-9]{2})([0-9]{2})([0-9]{2})\.[0-9a-f]+-1$ ]]; then
+        SOURCE_DATE_EPOCH=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s) || exit 1
+    fi
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi
+}
+
 compute_package_versions
+
+# /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
+# (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
+# WEX_BUILD_NUMBER is the batch's number, set where the images are made; without it the file has no BUILD.
+RELEASE_STAGE="Preview"
+WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"
+if [ -n "$WEX_BUILD_NUMBER" ] && [[ ! "$WEX_BUILD_NUMBER" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD_NUMBER (digits only, at most 8): $WEX_BUILD_NUMBER" >&2
+    exit 1
+fi
+print_release()
+{
+    printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
+    [ -z "$WEX_BUILD_NUMBER" ] || printf 'BUILD="%s"\n' "$WEX_BUILD_NUMBER"
+    printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
+}
+if [ "${1:-}" = "--print-release" ]; then
+    print_release
+    exit 0
+fi
 if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
 fi
+set_source_date
+if [ "${1:-}" = "--print-source-date" ]; then
+    echo "${SOURCE_DATE_EPOCH:-none}"
+    exit 0
+fi
+[ -n "${SOURCE_DATE_EPOCH:-}" ] || echo "NOTE: not a clean commit: the packages get the time of this build."
+# nor do the builder's own settings change what is in a package
+umask 022
+export TZ=UTC
 
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/wow64}"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/live-build/config/packages.chroot}"
@@ -81,6 +122,26 @@ case "$build_source" in /*) ;; *) build_source="$BUILD_DIR/$build_source" ;; esa
 if [ "$(realpath "$build_source")" != "$(realpath "$ROOT_DIR/wine")" ]; then
     echo "BUILD_DIR belongs to another Wine source checkout: $build_source"
     exit 1
+fi
+
+# OS-154: one way to configure what is packaged, so that a checkout in any folder gives the same packages
+# (each compiler's flags: Wine's gcc and both MinGW ones)
+mapped()
+{
+    local flags
+    grep -qx 'srcdir = \.\./\.\./wine' "$BUILD_DIR/Makefile" && grep -qx 'prefix = /usr/local' "$BUILD_DIR/Makefile" || return 1
+    for flags in CFLAGS i386_CFLAGS x86_64_CFLAGS; do
+        grep "^$flags = " "$BUILD_DIR/Makefile" | grep -qF -- "-ffile-prefix-map=$(realpath "$BUILD_DIR")=/usr/src/" || return 1
+    done
+}
+if ! mapped; then
+    if [ "${WEX_ANY_CONFIGURE:-0}" != 1 ]; then
+        echo "Not configured with installer/configure-wine.sh in build/wow64 of its checkout: $BUILD_DIR"
+        echo "Its files have the folder's name in them. Delete it, configure it with that script and build it again,"
+        echo "or set WEX_ANY_CONFIGURE=1 for packages that only you use."
+        exit 1
+    fi
+    echo "NOTE: not configured with installer/configure-wine.sh: the packages have this folder's name in them."
 fi
 
 stage_license_documents()
@@ -117,7 +178,11 @@ mkdir -p "$STAGE_WINE/DEBIAN"
 mkdir -p "$STAGE_WINE/usr/local"
 
 echo "Installing from $BUILD_DIR into staging..."
-make -C "$BUILD_DIR" install prefix=/usr/local DESTDIR="$STAGE_WINE" >/dev/null
+# (what it still links gets the Wine commit's time, as in the build: scripts/lab/wex-make.sh)
+(
+    ! wine_date=$(bash "$ROOT_DIR/scripts/lib/wine-source-date.sh" "$BUILD_DIR") || export SOURCE_DATE_EPOCH="$wine_date"
+    make -C "$BUILD_DIR" install prefix=/usr/local DESTDIR="$STAGE_WINE" >/dev/null
+)
 
 if [ ! -d "$STAGE_WINE/usr/local/lib/wine/x86_64-windows" ] || \
    [ ! -d "$STAGE_WINE/usr/local/lib/wine/i386-windows" ] || \
@@ -276,7 +341,9 @@ if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
     . /usr/local/lib/wineexplorer/wex-common.sh
     if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
 fi
-if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (with another root that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$machine_root/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -293,7 +360,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WineExplorer Team <wineexplorer@local>
 Depends: $WINE_DEPS
-Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly
+Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly, libxss1
 Description: Wine customized and configured with Windows XP / Server 2003 shell
  This package provides Wine customized as a full desktop environment
  matching the Windows XP and Windows Server 2003 shell experience.
@@ -314,6 +381,10 @@ mkdir -p "$STAGE_SESSION/etc/lightdm/lightdm.conf.d"
 mkdir -p "$STAGE_SESSION/etc/X11/xorg.conf.d"
 mkdir -p "$STAGE_SESSION/lib/systemd/system"
 mkdir -p "$STAGE_SESSION/etc/polkit-1/rules.d"
+
+mkdir -p "$STAGE_SESSION/usr/lib/wineexplorer"
+print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"
+chmod 644 "$STAGE_SESSION/usr/lib/wineexplorer/release"
 
 # Session launcher and setup runners
 cp "$ROOT_DIR/scripts/wine-explorer-session.sh" "$STAGE_SESSION/usr/local/bin/wine-explorer-session.sh"
@@ -348,11 +419,17 @@ install -D -m644 "$SCRIPT_DIR/polkit/org.wineexplorer.timesync1.policy" "$STAGE_
 cp "$ROOT_DIR/scripts/wex-bootlog.sh" "$STAGE_SESSION/usr/local/sbin/wex-bootlog"
 cp "$ROOT_DIR/scripts/wex-startup-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-startup-check"
 cp "$ROOT_DIR/scripts/wex-lastgood.sh" "$STAGE_SESSION/usr/local/sbin/wex-lastgood"
+# runs a step of a unit for as long as it works (wex-session0-services.service, wex-locale-gen.service)
+cp "$ROOT_DIR/scripts/wex-while-working.sh" "$STAGE_SESSION/usr/local/sbin/wex-while-working"
 # The system locale is generated where Setup sets it (localed generates nothing)
 cp "$ROOT_DIR/scripts/wex-locale-gen.sh" "$STAGE_SESSION/usr/local/sbin/wex-locale-gen"
 # Setup's regional table (single source of truth) and root helper for /etc/default/keyboard and /etc/default/locale
 install -D -m644 "$ROOT_DIR/src/include/wexregional.h" "$STAGE_SESSION/usr/local/share/wineexplorer/wexregional.h"
 install -D -m755 "$ROOT_DIR/scripts/wex-apply-regional.py" "$STAGE_SESSION/usr/local/sbin/wex-apply-regional"
+# A folder in /home that the system before this one left goes to the new account of its name (OS-146)
+install -D -m755 "$ROOT_DIR/scripts/wex-home-handover.py" "$STAGE_SESSION/usr/local/sbin/wex-home-handover"
+install -D -m755 "$SCRIPT_DIR/useradd-post-home" "$STAGE_SESSION/etc/shadow-maint/useradd-post.d/50-wineexplorer-home"
+echo /etc/shadow-maint/useradd-post.d/50-wineexplorer-home >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -D -m755 "$SCRIPT_DIR/systemd/wex-bootmode-generator" "$STAGE_SESSION/usr/lib/systemd/system-generators/wex-bootmode-generator"
 cp "$SCRIPT_DIR/scripts/wex-gui-setup.sh" "$STAGE_SESSION/usr/local/bin/wex-gui-setup.sh"
 cp "$SCRIPT_DIR/scripts/wex-oobe.sh" "$STAGE_SESSION/usr/local/bin/wex-oobe.sh"
@@ -378,6 +455,7 @@ cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl
 cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
     -o "$STAGE_SESSION/usr/local/bin/wex-accountsd.bin" "$ROOT_DIR/tools/wex-accountsd/wex-accountsd.c" -lsystemd
 install -m755 "$ROOT_DIR/scripts/wex-graphics.py" "$STAGE_SESSION/usr/local/bin/wex-graphics"
+install -m755 "$ROOT_DIR/scripts/wex-pc-report.sh" "$STAGE_SESSION/usr/local/bin/wex-pc-report"
 install -m755 "$ROOT_DIR/scripts/wex-components.py" "$STAGE_SESSION/usr/local/bin/wex-components"
 # winetricks' wineserver for component installs through session 0 (MachineWine in wex-components)
 install -D -m755 "$ROOT_DIR/scripts/wex-maint-wineserver.py" \
@@ -413,9 +491,11 @@ echo /etc/vintner/product.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 cp "$SCRIPT_DIR/systemd/wex-textsetup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-setup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-oobe.service" "$STAGE_SESSION/lib/systemd/system/"
+cp "$SCRIPT_DIR/systemd/wex-setup-screen@.service" "$STAGE_SESSION/lib/systemd/system/"
 for unit in wex-advanced-options.target wex-advanced-options.service wex-safemode.target wex-safenet.target \
-            wex-bootlog.service wex-startup-check.service wex-bootmode-record.service \
-            wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-session-choice.service \
+            wex-bootlog.service wex-startup-check.service wex-startup-record.service wex-bootmode-record.service \
+            wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-splash-end.service \
+            wex-splash-again.service wex-session-choice.service \
             wex-locale-gen.service wex-boot1.service wex-timesync1.service; do
     cp "$SCRIPT_DIR/systemd/$unit" "$STAGE_SESSION/lib/systemd/system/"
 done
@@ -470,7 +550,7 @@ fi
 # the session and everything it starts become candidates for kernel samepage merging (wexksmtuned decides when it runs)
 install -D -m644 "$SCRIPT_DIR/systemd/wex-ksm.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-ksm.conf"
 install -D -m644 "$SCRIPT_DIR/systemd/dropins/lightdm-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-plymouth.conf"
-install -D -m644 "$SCRIPT_DIR/systemd/dropins/getty-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/getty@.service.d/wex-plymouth.conf"
+install -D -m644 "$SCRIPT_DIR/systemd/dropins/getty-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/getty@tty1.service.d/wex-plymouth.conf"
 
 # PE image cache and prefetch service (docs/PREFETCH_SERVICE.md): socket-activated, runs as the wexcache user
 make -C "$ROOT_DIR/src/wexprefetchd" >/dev/null
@@ -651,8 +731,9 @@ systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
 systemctl start wex-journal-bridge.socket || true
 systemctl start wexksmtuned.service || true
-# (the machine root of the last setup)
-if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup; with another one that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$(wex_machine_root)/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0

@@ -7,6 +7,7 @@
 #           still takes keys. A version of the BINT-57 change crashed the wineserver here, and every program was gone.
 #   both    the program in front and the next one are killed together: the third program is in front, with the keyboard
 #   hung    the next program is stopped, the one in front killed, then the stopped one killed: the same
+# From the second round of both and hung on, no window but the taskbar and its tooltips is topmost (wex-winctl tray-alone, B408).
 # A round that could not be set up is a failure, never a skip, and shell_kill_rounds returns 0 only when every round ran.
 # The caller sets W (and is there), WINEPREFIX, OUT, TWOWIN (scripts/fs-twowin.c built), and defines
 #   ctl ARGS       wex-winctl
@@ -63,6 +64,15 @@ sk_keys_arrive() {   # sk_keys_arrive DIR [COMMAND]: the program with directory 
 sk_result() {   # sk_result LABEL WHY: a pass when WHY is empty
     if [ -z "$2" ]; then echo "PASS $1"; SK_PASS=$((SK_PASS + 1)); else echo "FAIL $1:$2"; fi
 }
+sk_tray_back() {   # sk_tray_back LABEL: the taskbar is topmost again within 3 s; else its state, its last decisions and the X windows are written
+    local n
+    for n in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$(sk_topmost)" = topmost ] && { [ $n -le 2 ] || echo "NOTE $1: the taskbar came back at look $n"; return 0; }
+        sleep 0.3
+    done
+    echo "INFO $1: $(ctl tray-z)"; ctl tray-fsdump | sed 's/^/RING /'; xwininfo -root -tree 2>/dev/null | grep -E '^ +0x' | sed 's/^/XWIN /' | head -30
+    return 1
+}
 sk_open_other() { mkdir -p "$SK_C"; sk_wine "Z:$TWOWIN" "Z:$SK_C" other >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-other second"'; }
 
 shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
@@ -87,12 +97,17 @@ shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
         sk_open_other || why=" the third program did not open"
         sk_wine notepad.exe >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "Notepad"' || why="$why Notepad did not open"
         sk_wine "Z:$TWOWIN" "Z:$a" >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-twowin full"' || why="$why the full-screen program did not open"
+        [ $r = 1 ] || echo "INFO $way $r: without other topmost windows: $(ctl tray-alone)"
         touch "$a/solo"; sleep 1; touch "$a/full"; sleep 1
         p=$(sk_pids fs-twowin "Z:$a"); b=$(sk_pids notepad.exe '.*notepad\.exe')
         [ -n "$p" ] && [ -n "$b" ] && [ "$(sk_front)" = '"fs-twowin full"' ] || why="$why not set up (in front: $(sk_front))"
-        if [ $way = both ]; then kill -9 $p $b; else kill -STOP $b; sleep 0.3; kill -9 $p; sleep 1; kill -9 $b; fi
+        if [ $way = both ]; then kill -9 $p $b; else
+            # the next program does not answer: the taskbar comes back without its activation
+            kill -STOP $b; sleep 0.3; kill -9 $p; sk_tray_back "$way $r, next one hung" || why="$why the taskbar is not back while the next program hangs"
+            kill -9 $b
+        fi
         sk_till 12 'SK_WAS=$(sk_front); [ "$SK_WAS" = "\"fs-other second\"" ]' || why="$why in front afterwards: $(sk_front)"
-        [ "$(sk_topmost)" = topmost ] || why="$why the taskbar is not back"
+        sk_tray_back "$way $r" || why="$why the taskbar is not back"
         sk_keys_arrive "$SK_C" || why="$why the third program gets no keys"
         now=$(sk_server); [ "$now" = "$server" ] || { why="$why the wineserver is another one ($server, now ${now:-none})"; server=$now; }
         sk_result "shell-kill $way $r" "$why"

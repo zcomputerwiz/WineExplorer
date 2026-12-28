@@ -320,6 +320,22 @@ static void retry_pending(void)
     }
 }
 
+/* The theme turned composition off while programs run: their windows lose what the compositor drew for them. The broker keeps
+ * what they asked for, so it comes back with the bridge's first poll. On the bridge's thread, at its end. */
+static BOOL bridge_clear;
+
+static void clear_effects(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < pending_count; i++)
+    {
+        if (!pending[i].hwnd) continue;
+        pending[i] = (struct pending){ .hwnd = pending[i].hwnd };
+        apply_window( pending[i].hwnd, &pending[i] );
+    }
+}
+
 /* Whether effects or thumbnails are still waiting for their backend. */
 static BOOL pending_waiting(void)
 {
@@ -491,6 +507,7 @@ static DWORD WINAPI bridge_proc( void *arg )
             if (pending_waiting()) wait = DWM_BRIDGE_RETRY_MS;
         }
     }
+    if (bridge_clear) clear_effects();
     if (hook) UnhookWinEvent( hook );
     if (objs[1]) CloseHandle( objs[1] );
     return 0;
@@ -515,9 +532,11 @@ void dwm_bridge_start(void)
     TRACE( "bridge thread %p\n", bridge_thread );
 }
 
-BOOL dwm_bridge_stop(void)
+/* clear: the shell goes on without composition; otherwise the shell ends, and another one takes the windows over */
+BOOL dwm_bridge_stop( BOOL clear )
 {
     if (!bridge_thread) return TRUE;
+    bridge_clear = clear;
     SetEvent( bridge_stop );
     if (WaitForSingleObject( bridge_thread, 3000 ) != WAIT_OBJECT_0) return FALSE;
     CloseHandle( bridge_thread );
@@ -644,22 +663,18 @@ BOOL dwm_clock_stop(void)
 
 /* The shell uses one startup path. Only explicit Wayland WM adoption skips
  * optional X redirection; the default-off Composition gate applies to both.
- * Return whether desktop.c should install its existing X11 shadow hook. */
-BOOL dwm_composition_start(void)
+ * On success desktop.c installs its X11 shadow hook. */
+DWORD dwm_composition_start(void)
 {
     DWORD composition = 0, size = sizeof(composition), backend, capabilities, err;
     BOOL wayland;
 
     RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition",
                   RRF_RT_REG_DWORD, NULL, &composition, &size );
-    if (composition != 1) return FALSE;
+    if (composition != 1) return ERROR_CANCELLED;
     wayland = !WexWmGetCapabilities( &backend, &capabilities ) && backend == WEX_WM_BACKEND_WAYLAND;
-    if (!wayland && (err = WexCompositionSetEnabled( TRUE )))
-    {
-        WARN( "composition unavailable, error %lu\n", err );
-        return FALSE;
-    }
+    if (!wayland && (err = WexCompositionSetEnabled( TRUE ))) return err;
     dwm_bridge_start();
     dwm_clock_start();
-    return TRUE;   /* composition is on with either backend (the class shadow hook needs it under Wayland too) */
+    return ERROR_SUCCESS;   /* composition is on with either backend (the class shadow hook needs it under Wayland too) */
 }

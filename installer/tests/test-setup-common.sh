@@ -14,6 +14,7 @@ source "$ROOT/installer/scripts/wex-setup-common.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 scratch=$(mktemp -d)
+WEX_SETUP_LAST="$scratch/last" WEX_SETUP_LOG="$scratch/log"
 X_PID=""
 cleanup() {
     if [ -n "$X_PID" ]; then
@@ -27,15 +28,18 @@ trap cleanup EXIT
 # The stage: what the file says; and with any other content the one that can begin again, written down for the other runner.
 mkdir -p "$scratch/stage/setup" "$scratch/skel"
 stage_is() {   # WANTED MESSAGE: the answer, and the file afterwards
-    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
+    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" WEX_MACHINE_ROOT="$scratch/machine" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
     [ -z "$1" ] || [ "$(cat "$scratch/stage/setup/stage")" = "$1" ] || fail "stage: $2 (the file)"
 }
 stage_is "" "no file"
 [ ! -e "$scratch/stage/setup/stage" ] || fail "stage: a file was made for a finished installation"
 for template in own linked; do
     [ "$template" = own ] || ln -s /machine/system.reg "$scratch/skel/system.reg"
-    for stage in gui oobe; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
-    if [ "$template" = own ]; then wanted=gui; else wanted=oobe; fi
+    for stage in gui machine cleanup; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
+    # "oobe" is the runner's with the file beside it, else it is from a setup.exe that wrote it too early
+    printf 'oobe\n' > "$scratch/stage/setup/stage"; stage_is machine "oobe from an old setup.exe, the template $template"
+    WEX_SETUP_ETC="$scratch/stage" wex_setup_set_stage oobe; stage_is oobe "the runner's oobe, the template $template"; rm "$scratch/stage/setup/stage-oobe"
+    if [ "$template" = own ]; then wanted=gui; else wanted=machine; fi
     for content in '' 'oo' '\0\0\0\0' 'something else\n'; do
         printf "$content" > "$scratch/stage/setup/stage"
         stage_is "$wanted" "content '$content', the template $template"
@@ -44,6 +48,19 @@ for template in own linked; do
         [ "$template" = linked ] || rm "$scratch/skel/system.reg"
     done
 done
+rm "$scratch/skel/system.reg"; mkdir -p "$scratch/machine/drive_c/windows/system32"; : > "$scratch/stage/setup/stage"
+stage_is machine "no content, the template's windows folder is in the machine root, and the links are not made yet"
+
+# The template that "gui" begins with is new: only that path goes, never through a link and never the machine root's own.
+new_template() { WEX_SKEL_PFX="$scratch/new/.wine" WEX_MACHINE_ROOT="$scratch/new-machine" wex_setup_new_template; }
+mkdir -p "$scratch/new/.wine/drive_c" "$scratch/kept/drive_c"; touch "$scratch/new/.bashrc" "$scratch/kept/file"
+new_template; [ ! -e "$scratch/new/.wine" ] && [ -e "$scratch/new/.bashrc" ] || fail "the template is not made new"
+ln -s "$scratch/kept" "$scratch/new/.wine"; new_template
+[ ! -L "$scratch/new/.wine" ] && [ -e "$scratch/kept/file" ] || fail "the template's removal followed a link"
+mkdir "$scratch/new/.wine"; ln -s /machine/system.reg "$scratch/new/.wine/system.reg"; new_template
+[ -L "$scratch/new/.wine/system.reg" ] || fail "the machine root's template was removed"
+mv "$scratch/new" "$scratch/real"; rm "$scratch/real/.wine/system.reg"; ln -s "$scratch/real" "$scratch/new"; new_template
+[ -d "$scratch/real/.wine" ] || fail "the template's removal followed a link to its folder"
 
 # Resolution selection, including both tool failures.
 xdpyinfo() { printf '%s\n' '  dimensions:    1920x1080 pixels (508x285 millimeters)'; }
@@ -125,7 +142,8 @@ function /usr/local/bin/wine {
     [ "$wine_result" = done ] && touch "$DONE_FILE"
     return 0
 }
-wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; }
+wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; [ "$*" != -w ] || [ "$desktop" = Setup ]; }
+timeout() { printf '%s ' "$1" >> "$scratch/wineserver.log"; shift; "$@"; }
 # Reap the fake child at a polling point, avoiding real sleeps and scheduling races in the test.
 sleep() { wait "$WINE_PID" 2>/dev/null || true; }
 # Mono and Gecko are on when their files are there, and never ask for a download when they are not
@@ -156,8 +174,13 @@ for desktop in Setup OOBE; do
     [ ! -f "$scratch/done" ] || fail "$desktop kept a stale done file"
     grep -Fxq "$label exited without completion; preserving setup for retry." "$scratch/error" || fail "$desktop diagnostic"
 done
-[ "$(cat "$scratch/wineserver.log")" = "$(printf '%s\n' -k -k)" ] || fail "wineserver completion cleanup"
-unset -f su /usr/local/bin/wine wineserver sleep
+# the server gets five minutes to save the registry; -k, which kills it after 10 s, only when it is still there then (as in the OOBE case)
+[ "$(cat "$scratch/wineserver.log")" = "$(printf '%s\n' -k2 '300 -w' -k2 '300 -w' -k)" ] || fail "wineserver completion cleanup"
+# A program that writes the file and ends after the look for the file and before the look for the program is done, not closed.
+kill() { touch "$DONE_FILE"; return 1; }
+wex_setup_run OOBE OOBE "$scratch/done" 1600x900 oobe.exe 2> "$scratch/error" || fail "a program that was done counts as closed: $(cat "$scratch/error")"
+unset -f kill
+unset -f su /usr/local/bin/wine wineserver sleep timeout
 
 # Reusing a server must check readiness too; an unavailable server must not be killed.
 pidof() { return 0; }
@@ -178,6 +201,8 @@ unset -f sleep
 printf '%s\n' '#!/bin/bash' \
     '[ "$*" = ":0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3" ] || exit 2' \
     '[ "$XORG_EVENT" != eof ] || exit 1' \
+    '[ "$XORG_EVENT" != hang ] || exec sleep 60' \
+    '[ "$XORG_EVENT" != slow ] || { sleep 17; XORG_EVENT=0; }' \
     'printf "%s\n" "$XORG_EVENT" >&3' 'exec sleep 60' > "$scratch/bin/Xorg"
 chmod +x "$scratch/bin/Xorg"
 pidof() { return 1; }
@@ -192,6 +217,14 @@ for XORG_EVENT in 1 eof; do
     if wex_setup_start_xorg 2> "$scratch/error"; then fail "bad Xorg readiness accepted: $XORG_EVENT"; fi
     [ -z "$X_PID" ] || fail "failed Xorg not cleaned up"
 done
+# A server that hangs is given up; one that is slow is not (a hard disk: 16 s, when the limit was 15)
+XORG_EVENT=hang
+if WEX_SETUP_XORG_WAIT=1 wex_setup_start_xorg 2> "$scratch/error"; then fail "a hanging Xorg was accepted"; fi
+[ -z "$X_PID" ] || fail "a hanging Xorg not cleaned up"
+XORG_EVENT=slow
+wex_setup_start_xorg 2> "$scratch/error" || fail "a slow Xorg ended the installation: $(cat "$scratch/error")"
+kill "$X_PID"; wait "$X_PID" 2>/dev/null || true
+X_PID=""
 export PATH=$old_path
 
 # Publishing owner/workgroup staged by setup.exe (root only: it changes ownership). A link or a file with a second
@@ -211,6 +244,9 @@ if [ "$(id -u)" = 0 ]; then
     if wex_setup_publish workgroup 2>/dev/null; then fail "a staged hard link was published"; fi
     [ ! -e "$WEX_SETUP_ETC/workgroup" ] && [ "$(stat -c %a "$scratch/secret")" = 600 ] || fail "a hard link's target changed"
     wex_setup_publish workgroup || fail "nothing staged must leave the published file alone"
+    # a power cut after the first of its two renames: the setting is on its way, and gets there the next time
+    printf '00000407\n' > "$WEX_SETUP_ETC/.keyboard.publish"
+    wex_setup_publish keyboard && [ "$(cat "$WEX_SETUP_ETC/keyboard")" = 00000407 ] && [ ! -e "$WEX_SETUP_ETC/.keyboard.publish" ] || fail "a setting that was on its way is lost"
     unset WEX_SETUP_ETC
     echo 'PASS: staged settings published only as regular files'
 else

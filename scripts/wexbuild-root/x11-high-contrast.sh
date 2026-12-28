@@ -4,7 +4,8 @@
 # x11-high-contrast.sh: high contrast in the X11 session, without a VM. A program switches it on and off with SystemParametersInfo and
 # the shell's theme follows; a high contrast theme chosen by hand sets the flag, and another one takes it back. Frames, menus and
 # controls are drawn from the system colours, as measured on Windows 11 (docs/FLUENT_THEME.md).
-# W: the Wine build under test. BITS=32: the programs are 32-bit ones. OUT, WINEPREFIX (made new, removed at the end).
+# W: the Wine build under test. BITS=32: the programs are 32-bit ones. DPI=144: at that scale, to compare two
+# builds: the numbers that are expected here are those of 96. OUT, WINEPREFIX (made new, removed at the end).
 # The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11contrast-out}
@@ -39,6 +40,7 @@ lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Defaul
 for v in Composition DwmService DwmAlpha DwmMaterials DwmFrameEffects; do
     lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f
 done
+[ -z "$DPI" ] || lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$DPI" /f
 timeout 30 ./server/wineserver -w
 dir=$WINEPREFIX/drive_c/windows/Resources/Themes
 [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes

@@ -52,8 +52,10 @@
 #include "path_job.h"
 #include "shellfolders.h"
 #include "shellres.h"
+#include "startmenu_view.h"
 #include "toolbars.h"
 #include "wexsafemode.h"
+#include "wexsearch.h"
 #include "wexwlan.h"
 #include "wexres.h"
 
@@ -1945,6 +1947,21 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     if (info.hbmMask) DeleteObject(info.hbmMask);
 }
 
+/* Names on the desktop are white with a shadow, which stays readable on any wallpaper. In high contrast, and on a light
+ * desktop colour without a wallpaper, they are black or white, whichever the desktop colour asks for, without a shadow.
+ * In high contrast they also stand on the desktop colour, for a wallpaper set there. */
+static BOOL label_has_shadow(COLORREF *text, BOOL *box)
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    COLORREF desk = GetSysColor(COLOR_DESKTOP);
+    BOOL light = GetRValue(desk) * 299 + GetGValue(desk) * 587 + GetBValue(desk) * 114 > 160 * 1000;
+
+    *box = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    if (wex_safe_mode()) *box = light = FALSE;
+    *text = light && (*box || !g_desktop_view.hbm_wallpaper) ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    return !*box && *text;
+}
+
 static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT underline_font, BOOL hovered)
 {
     RECT icon_rc, label_rc, text_rc;
@@ -1982,12 +1999,18 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     }
     else
     {
-        /* labels on the desktop have a shadow so they stay readable on any wallpaper */
         RECT shadow_rc = text_rc;
-        OffsetRect(&shadow_rc, 1, 1);
-        SetTextColor(hdc, RGB(0, 0, 0));
-        DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SetTextColor(hdc, RGB(255, 255, 255));
+        COLORREF color;
+        BOOL box, shadow = label_has_shadow(&color, &box);
+
+        if (box) FillRect(hdc, &text_rc, GetSysColorBrush(COLOR_DESKTOP));
+        if (shadow)
+        {
+            OffsetRect(&shadow_rc, 1, 1);
+            SetTextColor(hdc, RGB(0, 0, 0));
+            DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        SetTextColor(hdc, color);
         DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     SelectObject(hdc, old_font);
@@ -2717,6 +2740,8 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, IDM_ITEM_OPEN, L"&Open");
     if (item->type == DESKTOP_ITEM_FOLDER || (is_namespace && item->csidl != CSIDL_INTERNET))
         AppendMenuW(hMenu, MF_STRING, IDM_ITEM_EXPLORE, L"&Explore");
+    if ((item->type == DESKTOP_ITEM_FOLDER || item->csidl == CSIDL_PERSONAL || is_my_computer) && !shell_restricted(L"NoFind"))
+        AppendMenuW(hMenu, MF_STRING, IDM_ITEM_SEARCH, L"&Search...");
 
     if (is_my_computer)
     {
@@ -2756,6 +2781,16 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
             ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
         }
         break;
+    case IDM_ITEM_SEARCH:
+        if (is_namespace) startmenu_search_folder(item->csidl);
+        else
+        {
+            /* (not SHFindFiles: the folder can be on a computer that does not answer, and the desktop would wait for it) */
+            WCHAR param[ARRAY_SIZE(FIND_FOLDER_PATH) + MAX_PATH + 3];
+            swprintf(param, ARRAY_SIZE(param), L"%s,\"%s\"", FIND_FOLDER_PATH, item->target_path);
+            ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
+        }
+        break;
     case IDM_ITEM_OPEN:
         execute_item(item);
         break;
@@ -2787,6 +2822,12 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
 static BOOL user_is_busy(void)
 {
     return g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open;
+}
+
+/* Ctrl for a shortcut; with Alt it is AltGr, which types a character */
+static BOOL ctrl_down(void)
+{
+    return GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
 }
 
 static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -2821,7 +2862,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int i, current = -1, length = lstrlenW(type_prefix), start;
         BOOL cycle;
 
-        if (wparam < 32 || (GetKeyState(VK_CONTROL) & 0x8000) || !icons_shown()) return 0;
+        if (wparam < 32 || ctrl_down() || !icons_shown()) return 0;
         if (now - type_tick > 1000) length = 0;
         cycle = length == 1 && towupper(type_prefix[0]) == towupper((WCHAR)wparam);
         if (!cycle && length < ARRAY_SIZE(type_prefix) - 1) type_prefix[length++] = wparam;
@@ -3318,7 +3359,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int i;
         /* icons that are not shown are not opened or deleted either */
         if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5 &&
-            !(wparam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)))
+            !(wparam == 'V' && ctrl_down()))
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         switch (wparam)
         {
@@ -3347,7 +3388,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             return 0;
 
         case 'A':
-            if (GetKeyState(VK_CONTROL) & 0x8000)
+            if (ctrl_down())
             {
                 for (i = 0; i < g_desktop_view.item_count; i++)
                     g_desktop_view.items[i]->selected = TRUE;
@@ -3357,7 +3398,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             break;
 
         case 'V':
-            if (GetKeyState(VK_CONTROL) & 0x8000)
+            if (ctrl_down())
             {
                 if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
                 return 0;

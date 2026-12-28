@@ -93,6 +93,8 @@ static int server(const char *name, int wait_seconds)
     pa.SecurityQos.ImpersonationLevel = 2;
     pa.SecurityQos.EffectiveOnly = 1;
     if ((st = pCreatePort(&port, &oa, &pa))) { printf("create=%08lx\n", (ULONG)st); return 1; }
+    printf("ready\n");
+    fflush(stdout);
 
     to.QuadPart = -10000000LL * (wait_seconds > 0 ? wait_seconds : 20);
     memset(buf, 0, sizeof(buf));

@@ -172,9 +172,41 @@ unhandled `NotImplementedException`. No window content yet.
 (`IHttpClientFactory.Create`); `DefaultRequestHeaders`; the header collection queried for `IMap<String, String>`; `HasKey("Referer")`; `Insert("Referer", ...)`.
 No request was sent, no other header set through the typed properties, and `HttpRequestMessage` was not asked for.
 
-Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight`, `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager`,
-`Windows.UI.Notifications.BadgeUpdateManager` and `Windows.ApplicationModel.PackageCatalog` do not exist (none ends it so far); boxed `Thickness`; setters of some of the application's own classes
+**2026-12-26** (batch 1275's Wine with `claude/store-classes-2`, XamlShim 0.3.34, a network that leads nowhere): the Store stays open and shows its title bar, the search box and the frame of its first
+page with a loading ring. It has sent no request and asked for no name. Without the classes of that branch the window stays empty. What the ring waits for is not known; it is not the network
+(the ring stays without a network card too, where Windows 10 shows "Check your connection" after 10 s).
+
+Seen on the way until 2026-12-23 and not looked at again since: `Windows.UI.Xaml.Media.XamlLight` did not exist; boxed `Thickness`; setters of some of the application's own classes
 answer "not implemented"; Win2D's `CanvasAnimatedControl` and a panel of a control library are not found by the page reader.
+
+## Phase 8: the companion program, and what the ring is (2026-12-26)
+
+Offline runs in the lab's closed network, nobody signed in, Store 22611.1401.8.0 x64, XamlShim 0.3.34, with the time of each of our own calls. The window, its frame and a loading ring are there since phase 7.
+
+* **The companion program starts now.** The Store asks `ApiInformation` for `Windows.ApplicationModel.FullTrustAppContract` before it uses `FullTrustProcessLauncher`; Wine said no (BXAML-141). With the right answer the
+  desktop extension is started, opens the package's app service, the Store is activated for it, sends two messages and gets both answers within milliseconds. It is the first time that the two real programs use our app services.
+* **The ring is not endless.** 60 seconds after the page was made a timer of the Store's own switches the ring off and the area stays empty. That is a limit for the ring, not the end of the wait: no content is set. Runs of
+  less than about 90 seconds do not show it.
+* **What it waits for is not known.** Its last calls to us before the silence: it asks for the network connection, the region and the languages and stores a setting; none of our calls fails there. No name is looked up and
+  no request is made through `Windows.Web.Http` or `winhttp`.
+* **Not the missing account provider alone.** With Wine's diagnostic provider (a provider exists, nobody is signed in, never a token) the Store reads the provider's identity and asks for nothing more; the page stays empty as well.
+* **Windows, for comparison** (the class lookups recorded on 2026-12-15, a PC with a signed-in account and a network): after the provider come requests for tokens, `AdvertisingManager`, a file, and then the first web request. None
+  of these is reached on Wine.
+
+### 2026-12-26, evening: the first finished page
+
+Offline the Store now shows what it shows on a Windows 10 without a network: "Check your connection", with its picture, its text and its two buttons.
+
+* The record of Windows 10 (offline, nobody signed in) settled the question of the account provider: Windows answers "none" as well. The first thing Windows' Store did and ours
+  did not was to prepare a web request.
+* What kept it from that were two answers of ours, in the order it asked for them: the hardware information was null, and the device form was not implemented (BXAML-143).
+* Then the requests came and failed for want of a network, as on Windows, and the page still stayed empty: XamlShim did not give the named templates of a resource dictionary to the
+  dictionary's class (BXAML-144). Every page of the Store is made from such a template, so with a network they would have been empty too.
+* How the last one was found: the program tells its own story by event tracing. A lab build of ntdll that writes those events to the log (in no branch) had the page's name and
+  its error in one line.
+
+**Different from Windows still:** the icon in the title bar is missing and the name stands there instead; about 140 errors inside the page's code are reported, on Windows none; the features of
+the computer (`FilterUnsupportedSystemFeaturesAsync`) are not answered. **Not tried:** anything with a network. What the Store asks for has to be looked at first.
 
 ## Where missing pieces come from
 

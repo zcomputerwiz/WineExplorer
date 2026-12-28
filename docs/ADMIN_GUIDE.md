@@ -38,6 +38,23 @@ The pipeline executes through the following stages:
 
 - **Stage 1 (Text-Mode Setup)**:
    The booted live installer launches `textsetup`, presenting an authentic blue-background text console. It handles disk partitioning, partition formatting (ext4 or NTFS), file staging from the live image to the target root, and the boot loader: Vintner Boot (systemd-boot on UEFI, a static GRUB on BIOS, and two recovery images; `docs/VINTNER_BOOT.md`). Since 2026-11-11 there is no other loader.
+- **Setup over an old system**: with "Leave the current file system intact", an old WineExplorer or another Linux on the partition is moved to `/previous-system`
+   (a second one to `/previous-system.2`), which only root can open. When the room is too small, Setup offers to delete the folders of
+   earlier installations, one at a time; look into them before, your own files can be in there. That is everything on the partition except `/home`: `/srv`, `/opt` and folders of your own are in
+   there, too. A partition of its own that the old system had at `/srv`, `/home` or elsewhere is not touched and not mounted by the new system: add it to `/etc/fstab` yourself. Its programs, services, accounts and settings are not taken over: programs have to be installed
+   again, and what is needed from `/previous-system/etc` has to be copied by hand. Do not copy whole folders back: units, cron jobs, sudoers and polkit rules of
+   the old system would act in the new one, and old account numbers may belong to somebody else now. `/home` stays. Each folder there is closed (`root`, 0700) until
+   an account of the same name is made, which then gets it with everything in it; when that went wrong, the folder stays closed
+   and `journalctl -t wex-home-handover` says why (a folder that cannot be read, or a setuid program that `chattr +i` protects: `sudo chattr -i FILE`), and
+   `sudo wex-home-handover NAME` tries again. Only the name counts: make no account called `anna` for another Anna while the old folder is there; rename the folder first.
+   In a folder that is handed over no program runs with another account's rights any more (setuid, setgid, capabilities), and device files are root's.
+   Two cases are left to you. Homes of domain accounts (`/home/DOMAIN/user`) are not handed over: `/home/DOMAIN` is closed, and joining the domain again opens it,
+   after the setuid programs and device files in it have lost their rights. (Do the same with any other folder in `/home` that you open by hand:
+   `sudo wex-home-handover --clean NAME` first, then `chmod`.) Compare
+   the owners with `ls -ln` then, and move the old `.wine` in each aside before its user logs on. And when `/home` itself is a link, the link goes to `/previous-system` and
+   the new system starts with an empty `/home`; when it led to a folder on the same partition, the files are in `/previous-system`, too.
+   What an old home folder starts at logon (`.bashrc`, `~/.config/autostart`, the user's own systemd units) goes on, with that user's rights only. When nothing is missed any more, `sudo rm -r /previous-system` frees the room.
+   **Make a backup before**: so far this has been tested step by step, and not yet with a whole installation over an old one.
 - **Stage 2 (Out-Of-Box Experience / First Boot)**:
    On first boot of the installed system, systemd launches the Out-Of-Box Experience (OOBE) wizard (`wex-gui-setup.sh`), which creates administrator and standard user accounts, configures the computer name and workgroup, initializes the Default User prefix template (`/etc/skel/.wine`), and configures LightDM as the display manager (`scripts/wex-greeter.sh`).
 
@@ -226,6 +243,8 @@ Desktop Window Manager (DWM) features, composition behavior, and visual styles a
 
 | Registry Value | Type | Default | Effect / Mechanism | Target Visual Era |
 |---|---|---|---|---|
+| `DesktopEffects` | `REG_DWORD` | `1` (on) | The box "Use desktop effects" (Display Properties > Appearance > Effects). A theme with frames of its own (Aero, Fluent) sets the eight switches `Composition`, `DwmService`, `DwmAlpha`, `DwmFrameEffects`, `DwmMaterials`, `TaskbarThumbnails`, `AltTabThumbnails` and `TaskbarPeek` to `1`; any other theme, and `0` here, deletes them. |
+| `CompositionSlowMs` | `REG_DWORD` | `40` | X11: a large change that takes longer than this many milliseconds to draw is slow. The effects go until the next logon or choice of a theme, with a line in the session's log, when it takes more than four times that at the start of the shell; when it is slow then and still is 30 and 60 seconds later; or when most pictures are slow for more than five seconds later on and a measurement confirms it. Each measurement has five tries, so a busy computer keeps its effects. `0`: never |
 | `DwmService` | `REG_DWORD` | `0` (off) | Controls whether `explorer.exe` launches the DWM broker (`C:\windows\system32\dwm.exe`) on startup and whether `wexshell` starts the DWM bridge thread to synchronize attributes with the compositor. Required along with `Composition=1`. | Windows Vista / 7 / 10 / 11 DWM Infrastructure |
 | `Composition` | `REG_DWORD` | `0` (off) | Primary desktop composition gate. When set to `1` (and `DwmService=1`), enables DWM composition (`DwmIsCompositionEnabled` returns `TRUE`), starts the DWM bridge thread, initializes the frame clock, and under X11 acquires Composite redirection via `WexCompositionSetEnabled`. When `0`, composition is reported disabled. | Windows Vista through 11 Composition |
 | `DwmAlpha` | `REG_DWORD` | `0` (off) | Controls glass translucency / alpha channel presentation. When non-zero, allows translucent glass alpha rendering across window surfaces and enables margins extended into the client area via `DwmExtendFrameIntoClientArea`. | Windows Vista / Windows 7 Aero Glass |
@@ -338,6 +357,50 @@ complete once the logon screen is up, and Vintner Boot then counts it good; `vin
 starts of the running generation. Enable Boot Logging appends to `C:\WINDOWS\ntbtlog.txt` in the machine root. `wex-bootmode` prints the
 current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
+### 6.6 One-shot PC Diagnostic Report (`wex-pc-report`)
+
+Run `wex-pc-report` from Run or a text console as the desktop user. The installed command is
+`/usr/local/bin/wex-pc-report` (no Start menu entry). You can decline the optional `pkexec` or `sudo` prompt.
+After authentication the helper has 90 seconds to stream completed SMART, DMI, journal and other diagnostics,
+including identifiers used only for redaction. The report lists missing parts. The user's own time budget starts
+after the helper finishes. Seven timed sections cover hardware, disk reads, startup, failures, WineExplorer,
+graphics and power. The disk test requests cache eviction for the ranges it reads. Results may still reflect
+caching. Startup times are seconds since kernel start. “Desktop ready” uses the startup check's exit time, which
+can precede logon at the greeter. Up to five journal boots show the LightDM and startup check times. Review the
+last 300 session log lines and the rest of the report before sharing it. The tool replaces identifiers with
+numbered placeholders, checks again for leaks and refuses to save on detection. It saves `WineExplorer report
+DATE TIME.txt` (at most 2 MB, under 200 characters per line) in Windows Documents and on USB sticks with a
+`wex-report/` folder. Use `--compare FILE` to compare section timings with an earlier report.
+
+### 6.7 Slow Starts: What Waits for What, How Long, and What Then
+
+A slow computer (a cold hard disk, a virtual machine without hardware support) is not a broken one. So most waits end when nothing is done any more, not after a
+fixed time: "works" means that the programs in question use the processor or read from the disk. When a start hangs, look for the first row whose limit has
+passed, then at its log.
+
+| What waits | For what | How long | What then | Log |
+| --- | --- | --- | --- | --- |
+| The logon screen | Session 0's server (`wex-session0.service`) | 10 minutes | The server is started again at once, and again after each failure | `journalctl -u wex-session0` |
+| The logon screen | Session 0's services (`wex-session0-services.service`: `wineboot`, which waits for all auto-start services in turn) | While they work, an hour at most; 5 minutes without any work | The logon screen comes without them. They are tried again after 10 seconds, then less and less often, every 30 minutes in the end | `/var/log/wineexplorer/session0.log` ("ending ...") |
+| The logon screen | The computer's domain state (the same unit) | 3 minutes; one minute without any work | Goes on without it | the same |
+| The logon screen | The languages of `/etc/default/locale` that are not there yet (`wex-locale-gen.service`) | While it works, an hour at most; 2 minutes without any work | The logon screen comes; until a try succeeds, programs use the C locale's formats. Four more tries within the hour, one minute apart | `journalctl -u wex-locale-gen` |
+| The logon screen | Its own Wine server, after an update of its files | One minute, and one more to save its registry | The server is ended, and the logon screen starts | LightDM's log of the greeter |
+| The login prompt of the first text console | The logon screen: the boot splash stays until then | As long as the rows above; then 2 minutes for the X server | The console is shown with its login prompt, at once when LightDM failed. Before that, Ctrl+Alt+F2 gives a login and Esc shows the messages | `journalctl -u wex-splash-end -u lightdm` |
+| systemd | LightDM's name on the bus (before X starts) | 90 seconds (Debian's) | LightDM is started again | `journalctl -u lightdm` |
+| The start-up check (`wex-startup-check.service`) | The logon screen, there for 10 seconds | 15 minutes; after that for as long as the start works (3 minutes without any work end it), 2 hours at most | The start counts as failed. The next one shows "WineExplorer did not start successfully"; after three the older version comes back | `journalctl -u wex-startup-check` |
+| Windows programs that start a service (`StartService`) | That service's program, until it has connected; no other service | The limit of the next row | Error 1053 | |
+| `services.exe` | A service's program, to connect | 30 seconds (`ServicesPipeTimeout` in `HKLM\System\CurrentControlSet\Control`, in milliseconds) | Error 1053, and the next service | `/var/log/wineexplorer/services` for session 0 |
+| `services.exe`, when it starts the automatic services | A service's first report that it starts | the same again | the same | the same |
+| The shell | polkit, to register for password prompts | 10 seconds a try | Tries again after 1, 2, 4... seconds, then every minute; also when polkit or the bus is restarted. The desktop does not wait | |
+| Windows Components (`wex-components`) | A component's installer | While it or session 0 works, 2 hours at most; 5 minutes without any work | The installer is ended and the installation reported as failed. One that downloads has the 2 hours only | the message |
+| Windows Components | Session 0, to save the registry after an installer | 2 minutes | What is in the file is checked | the message |
+| The last known good configuration | The registry's lock | 2 minutes to save, 10 to put back | It is not saved, or not put back; the earlier copy stays | `journalctl` |
+| The session, after the shell ended | A Log Off or shutdown that is under way | 5 minutes | The shell is started again | the session's log |
+| The Wayland session | The compositor | While it works, 15 minutes at most; a minute without any work (`wexcomp-fx`: 20 seconds); 5 minutes with nothing but processor time | After `wexcomp-fx`, `wexcomp` is tried; after that the account goes to the X11 session | `compositor.log` in the session's state folder |
+
+The limits of the units are in `/lib/systemd/system`; `systemctl edit UNIT` changes one. Two rules hold them together: a unit's `TimeoutStartSec` is longer than
+the hard end that `wex-while-working` has in it, and nothing puts a unit's limit off while it runs, because systemd forgets that at a `daemon-reload`.
+
 ---
 
 ## 7. How to Verify (Test Script Inventory)
@@ -367,7 +430,9 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `select-wayland.py`: Helper script configuring LightDM or session scripts to launch the Wayland compositor session.
 - `session-run.py`: Automated runner that boots a VM or container session and waits for desktop readiness.
 - `test-program.c`: Minimal Win32 GUI test program used to verify binary execution across WoW64 architectures.
-- `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts.
+- `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts, and that text Setup stops when a partition cannot be mounted (`test_textsetup_mount.c`).
+- `test_setup_log.py`: Tests that nothing a program writes gets on the screen of text Setup (a pseudo terminal), that its log moves to the new system, and the status lines of the start-up step.
+- `test_previous_system.py`: Tests that Setup over an old system moves it aside, cut before each step and run again, on a full disk too, and that the old home folders go to the accounts of the same names, whatever their numbers (as root, with the real `useradd`).
 - `test_cow_cases.c`: Test program covering edge cases of copy-on-write file opens, overwrites, and unlinking.
 - `test_s1.c`: Phase S1 test program validating symlink traversal to Wine library directories.
 - `test_s2_acceptance.sh`: Phase S2 acceptance suite verifying shared machine root folders and read-only user access.
@@ -483,6 +548,7 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `test_oobe_review.py` / `test_oobe_review_layout.py`: Tests OOBE user interface layout and DPI scaling.
 - `test_runtime_repairs.py`: Verifies runtime error detection and automatic repair mechanisms.
 - `test_safemode.py`: Safe Mode and the Advanced Options menu: boot mode parsing, generator output, PAM decisions, menu navigation and the package's migration from the old Safe Mode (run on Linux).
+- `test_pc_report.sh`: Tests `scripts/wex-pc-report.sh` (missing/failing/hanging/50 MB commands, personal data cleaning, refused password, full Documents folder, USB stick copy, and `--compare`).
 - `test_sysrun_server.sh`: Tests sysrun system-level service daemon operation.
 - `test_webview2_analysis.py`: Performs static and dynamic analysis of WebView2 runtime initialization logs.
 - `test_wex_sysrun.sh`: Tests sysrun elevation lease API and privilege granting.

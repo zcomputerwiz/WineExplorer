@@ -37,6 +37,7 @@
 #include <wchar.h>
 
 #include "wexhost.h"
+#include "wexpatience.h"
 #include "wexdlgtext.h"
 #include "wexhostname.h"
 #include <wextimezone.h>
@@ -543,7 +544,22 @@ static void WriteKeyboardPreloadToKey(HKEY root, const WCHAR *subkey, const WEX_
     RegCloseKey(hKey);
 }
 
-static void SaveSettings(void)
+/* A setting was refused, or its answer never came: ask once more. In an unattended installation nobody is there: it goes on, and
+ * the log has the error. */
+static bool AskAgain(HWND hwnd, const char *what, DWORD err)
+{
+    char text[512];
+
+    snprintf(text, sizeof(text), "%s could not be set: error %lu", what, err);
+    LogSetup(text);
+    if (g_ctx.unattended) return false;
+    snprintf(text, sizeof(text), "Setup could not set %s (error %lu).\n\nClick Retry to try again. Click Cancel to go on without it: "
+             "you can set it after the installation, as a computer administrator.%s", what, err,
+             strstr(what, "password") ? " Until then nobody can log on as Administrator." : "");
+    return MessageBoxA(hwnd, text, "Debian GNU/Linux with WineExplorer Setup", MB_RETRYCANCEL | MB_ICONERROR) == IDRETRY;
+}
+
+static void SaveSettings(HWND hwnd)
 {
     DWORD err;
     char logmsg[256];
@@ -554,7 +570,9 @@ static void SaveSettings(void)
 
     /* 1. Hostname via WexHostnameSet (calls org.freedesktop.hostname1) */
     if (g_ctx.comp_name[0]) {
-        err = WexHostnameSet(NULL, g_ctx.comp_name, FALSE);
+        WexPatience patience = { .limit = WEX_PATIENCE_SHORT };
+
+        do err = WexHostnameSet(NULL, g_ctx.comp_name, FALSE); while (wex_try_again(&patience, err));
         snprintf(logmsg, sizeof(logmsg), "WexHostnameSet('%s') result: %lu", g_ctx.comp_name, err);
         LogSetup(logmsg);
 
@@ -595,7 +613,11 @@ static void SaveSettings(void)
 
     /* 4. Root / Admin Password via WexRootPasswordSet (AccountsService User0) */
     if (g_ctx.admin_pass[0]) {
-        err = WexRootPasswordSet(g_ctx.admin_pass);
+        do {
+            WexPatience patience = {0};
+
+            do err = WexRootPasswordSet(g_ctx.admin_pass); while (wex_try_again(&patience, err));
+        } while (err && AskAgain(hwnd, "the Administrator password", err));
         SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
         snprintf(logmsg, sizeof(logmsg), "WexRootPasswordSet result: %lu", err);
         LogSetup(logmsg);
@@ -603,7 +625,11 @@ static void SaveSettings(void)
 
     /* 5. Timezone via WexTimedateSetTimezone (calls org.freedesktop.timedate1) */
     if (g_ctx.timezone[0]) {
-        err = WexTimedateSetTimezone(NULL, g_ctx.timezone);   /* timedate1 links /etc/localtime itself */
+        do {
+            WexPatience patience = { .limit = WEX_PATIENCE_SHORT };
+
+            do err = WexTimedateSetTimezone(NULL, g_ctx.timezone); while (wex_try_again(&patience, err));   /* timedate1 links /etc/localtime itself */
+        } while (err && AskAgain(hwnd, "the time zone", err));
         snprintf(logmsg, sizeof(logmsg), "WexTimedateSetTimezone('%s') result: %lu", g_ctx.timezone, err);
         LogSetup(logmsg);
     }
@@ -1393,7 +1419,6 @@ static void RunAutomaticSetupSteps(HWND hwnd)
 {
     DWORD hw_needed = 0;
     char hw_log[128];
-    FILE *fstage;
 
     /* Installing Devices (XP shows "Installing Windows" through GUI-mode setup) */
     g_ctx.install_step = 3;
@@ -1424,7 +1449,7 @@ static void RunAutomaticSetupSteps(HWND hwnd)
     InvalidateRect(hwnd, NULL, TRUE);
     UpdateWindow(hwnd);
     LogSetup("Stage: Copying components");
-    SaveSettings();
+    SaveSettings(hwnd);
     PumpEvents(2000);
 
     /* Step 4: Finalizing installation */
@@ -1436,13 +1461,7 @@ static void RunAutomaticSetupSteps(HWND hwnd)
     LogSetup("Stage: Finalizing Installation");
     PumpEvents(2000);
 
-    /* Transition stage to OOBE */
-    fstage = fopen("Z:\\etc\\wineexplorer\\setup\\stage", "w");
-    if (!fstage) fstage = fopen("/etc/wineexplorer/setup/stage", "w");
-    if (fstage) {
-        fprintf(fstage, "oobe\n");
-        fclose(fstage);
-    }
+    /* The next stage is written by the runner (wex-gui-setup.sh): the machine's files are not made yet. */
     LogSetup("GUI Setup complete. Ready for OOBE.");
 }
 

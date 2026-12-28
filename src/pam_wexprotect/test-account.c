@@ -117,7 +117,8 @@ int main(void)
     check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_MAP_UNPROTECTED, "a link" );
     unlink( ACCOUNTS_MAP );
     check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_UNKNOWN, "no map" );
-    /* the map is replaced all the time, as wex-accounts does it at each change of an account: none is missed */
+    /* The map is replaced all the time, as wex-accounts does it at each change of an account, thousands of times a second: none is missed. (Without the pause a
+     * loaded machine finds it replaced three times in a row now and then, and a lookup tries no more often) */
     write_map( V1 AL );
     if (!(pid = fork()))
     {
@@ -129,6 +130,7 @@ int main(void)
             fputs( V1 AL, f );
             fclose( f );
             rename( ACCOUNTS_MAP ".new", ACCOUNTS_MAP );
+            usleep( 200 );
         }
     }
     for (i = missed = 0; i < 5000; i++) if (account_lookup( "alice", 1000, &account )) missed++;

@@ -248,7 +248,7 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        RECT card = { 12, 102, 12 + 222, 102 + 44 };
+        RECT card = { 12, 114, 12 + 222, 114 + 44 };
         HBRUSH bg_card = CreateSolidBrush(RGB(236, 244, 254));
         HPEN pen_border = CreatePen(PS_SOLID, 1, RGB(180, 208, 238));
         HGDIOBJ old_b, old_p;
@@ -267,9 +267,11 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 
     case WM_INITDIALOG:
     {
-        DWORD i;
+        WCHAR own[WEX_USER_MAX];
+        DWORD i, own_size;
         HFONT font_bold;
         LOGFONTW lf;
+        LRESULT sel;
 
         req = (UAC_REQUEST *)lparam;
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)req);
@@ -290,7 +292,11 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             MultiByteToWideChar(CP_UTF8, 0, req->ev.identities[i], -1, name, ARRAY_SIZE(name));
             SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_ADDSTRING, 0, (LPARAM)name);
         }
-        SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_SETCURSEL, 0, 0);
+        /* an administrator is asked for the own password first; polkit names the accounts in the order of the group, with
+         * the built-in Administrator in front, who may have none */
+        own_size = ARRAY_SIZE(own);
+        sel = GetUserNameW(own, &own_size) ? SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_FINDSTRINGEXACT, -1, (LPARAM)own) : CB_ERR;
+        SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_SETCURSEL, sel == CB_ERR ? 0 : sel, 0);
         SendDlgItemMessageW(hwnd, IDC_UAC_PASSWORD, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
         update_prompt(hwnd);
         SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
@@ -435,7 +441,7 @@ void uac_agent_start(void)
     g_agent_wnd = CreateWindowExW(0, AGENT_WND_CLASS, NULL, WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (!g_agent_wnd) return;
 
-    err = WexAgentStart(agent_event, NULL);
+    err = WexAgentStart(agent_event, NULL);   /* registers on a thread of its own, and tries again */
     if (err)
     {
         WARN("polkit agent not started (%lu): authorization prompts will not be available\n", err);

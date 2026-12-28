@@ -26,6 +26,10 @@ start-up check (wex-startup-check) removes the record once the logon screen is u
 A Safe Mode choice restarts into the Advanced Options variant (`vintner next-boot variant advanced`), which counts
 nothing, and the menu there starts the recorded mode without showing itself.
 
+An installation that stops shows why on a screen of its own (`--setup-screen failed`, wex-setup-screen@.service, started by Setup's runners):
+ENTER restarts, and Setup goes on with the step that failed (installer/scripts/wex-setup-common.sh). While the machine's files are made
+`--setup-screen working` says so, and `--setup-screen starting` before Setup's window is there.
+
 Installed as /usr/local/sbin/wex-advanced-options. The WEX_* variables let the tests use other paths.
 """
 
@@ -34,6 +38,7 @@ import fcntl
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -75,7 +80,9 @@ MENU_START = os.environ.get("WEX_MENU_START", "/var/lib/wineexplorer/menu-start"
 FELL_BACK_ACK = os.environ.get("WEX_FELL_BACK_ACK", "/var/lib/wineexplorer/fell-back-ack")
 VARIANT = "advanced"     # installer/vintner/advanced.conf
 SAFE_MODES = ("safe", "safenet", "safecmd")
-KDSETMODE, KD_TEXT = 0x4B3A, 0x00   # linux/kd.h
+KDSETMODE, KDGETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0x4B3B, 0x00, 0x01   # linux/kd.h
+VT_ACTIVATE, VT_GETMODE, VT_AUTO = 0x5606, 0x5601, 0x00   # linux/vt.h
+SETUP_FAILURE = os.environ.get("WEX_SETUP_FAILURE", "/run/wex-setup-failure")   # the reason, and the log's name (wex_setup_failed)
 OS_NAME = "WineExplorer"
 LASTGOOD_LABEL = "Last Known Good Configuration (your most recent settings that worked)"
 COUNTDOWN = 30      # seconds, as XP's failure screen, unless boot.conf says otherwise
@@ -94,6 +101,17 @@ FAILURE_TEXT = (
     "If the last start was interrupted by a power failure or by the Power or Reset button, or if you are not "
     f"sure what caused the problem, choose Start {OS_NAME} Normally.",
 )
+
+SETUP_TITLE = f"{OS_NAME} Setup"
+SETUP_FAILED_TEXT = "Setup could not complete the installation."
+SETUP_RESTART_TEXT = ("Press ENTER to restart the computer. Setup then goes on with the step that failed. If this message comes again, the "
+                      "disk may be full or damaged.")
+
+SETUP_WORKING_TEXT = ("Setup is completing the installation.",
+                      "This can take several minutes. Please do not turn off the computer; it restarts by itself when Setup is done.")
+
+SETUP_STARTING_TEXT = ("Setup is starting.",
+                       "This can take several minutes on a computer with a slow disk. Please do not turn off the computer.")
 
 MODES = ("normal", "safe", "safenet", "safecmd")
 OPTIONS = ("bootlog", "debug", "norestart", "lastgood", "vga")
@@ -379,6 +397,11 @@ def take_pending(status):
 
 
 PLYMOUTH_TIMEOUT = 2   # seconds for one `plymouth` request
+# free_console: what brings a graphical screen, and the seconds it gets from its start until its X server shows
+SCREEN_UNITS = ("display-manager.service", "wex-setup.service", "wex-oobe.service")
+CONSOLE_WAIT = 120
+ACTIVE_VT = os.environ.get("WEX_ACTIVE_VT", "/sys/class/tty/tty0/active")
+CONSOLE = os.environ.get("WEX_CONSOLE", "/dev/tty1")
 
 
 def plymouthd_running(run=subprocess.run):
@@ -388,7 +411,7 @@ def plymouthd_running(run=subprocess.run):
         return False
 
 
-def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6):
+def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6, retain=False):
     """End Plymouth's splash. plymouthd from the initramfs keeps the screen in graphics mode and reads tty1 until it
     quits (its quit units are masked), so a menu drawn under it is not seen and its keys are split.
     wex-plymouth-quit.service runs this (`--quit-plymouth`) before the menu's and the failure screen's units take
@@ -399,14 +422,17 @@ def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6):
     - Ask until `plymouth --ping` says plymouthd is gone, at most `tries` times a quarter second apart.
     - Each request gets PLYMOUTH_TIMEOUT seconds; one that runs out counts as no answer.
     - Then wait for the process itself, `grace` quarter seconds; end it (TERM) if it is still there, and kill it
-      after as long again."""
+      after as long again.
+    With `retain` the console stays in graphics mode, so that no text shows until Xorg does (lightdm.service). The
+    picture itself stays on a plain framebuffer only; with a DRM driver it goes with plymouthd, and the screen is black."""
+    quit_command = [PLYMOUTH, "quit"] + (["--retain-splash"] if retain else [])
     for asked in range(tries):
         try:
             if run([PLYMOUTH, "--ping"], check=False, timeout=PLYMOUTH_TIMEOUT).returncode != 0:
                 if asked > 1:
                     print(f"wex-advanced-options: plymouthd quit after {asked} requests", file=sys.stderr)
                 break
-            run([PLYMOUTH, "quit"], check=False, timeout=PLYMOUTH_TIMEOUT)
+            run(quit_command, check=False, timeout=PLYMOUTH_TIMEOUT)
         except OSError:      # no Plymouth installed
             break
         except subprocess.TimeoutExpired as expired:
@@ -431,6 +457,26 @@ def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6):
         break
 
 
+def release_console(ioctl=fcntl.ioctl):
+    """After end_plymouth(retain=True), before LightDM. Usually tty1 is still plymouthd's (VT_PROCESS), and the kernel
+    takes it back at the first switch, since that process is gone. In graphics mode without an owner (VT_AUTO) it allows
+    no switch at all: Xorg would wait for VT 7 for ever (B268). Only then the console goes to text mode."""
+    try:
+        console = os.open(CONSOLE, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:   # no virtual console
+        return
+    try:
+        mode = int.from_bytes(ioctl(console, KDGETMODE, bytes(4)), sys.byteorder)
+        owner = ioctl(console, VT_GETMODE, bytes(8))[0]   # struct vt_mode begins with the mode
+        if mode == KD_GRAPHICS and owner == VT_AUTO:
+            ioctl(console, KDSETMODE, KD_TEXT)
+            print("wex-advanced-options: tty1 was left in graphics mode without an owner: set to text", file=sys.stderr)
+    except OSError:
+        pass
+    finally:
+        os.close(console)
+
+
 def quit_plymouth(run=subprocess.run, sleep=time.sleep, console=None, tries=40, grace=6):
     """Before the menu or the failure screen draws: Plymouth ended (end_plymouth), and the console in text mode."""
     end_plymouth(run, sleep, tries, grace)
@@ -438,6 +484,60 @@ def quit_plymouth(run=subprocess.run, sleep=time.sleep, console=None, tries=40, 
         fcntl.ioctl(sys.stdin.fileno() if console is None else console, KDSETMODE, KD_TEXT)
     except (OSError, ValueError, AttributeError):   # not a virtual console (tests, a serial line), or no stdin
         pass
+
+
+def screen_owner_comes(run=subprocess.run):
+    """True while the logon manager or Setup runs or is being started (again): a graphical screen can still come."""
+    try:
+        states = run(["systemctl", "is-active", *SCREEN_UNITS], check=False, capture_output=True, text=True,
+                     timeout=10).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return any(state in ("active", "activating", "reloading") for state in states)
+
+
+def free_console(run=subprocess.run, sleep=time.sleep, wait=CONSOLE_WAIT):
+    """wex-splash-end.service, before tty1's login prompt: wait until an X server has the screen, that is, tty1 is not
+    the console that shows. When none will come, or none came in `wait` seconds, end the splash. Either way tty1 is in
+    text mode then: end_plymouth's `retain` left it in graphics mode."""
+    for _ in range(wait * 4):
+        try:
+            with open(ACTIVE_VT, encoding="ascii") as f:
+                shown = f.read().strip()
+        except OSError:
+            break
+        if shown != "tty1" or not screen_owner_comes(run):
+            break
+        sleep(0.25)
+    else:
+        print(f"wex-advanced-options: no graphical screen in {wait} seconds; the console is shown", file=sys.stderr)
+    end_plymouth(run, sleep)
+    try:
+        console = os.open(CONSOLE, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+        try:
+            fcntl.ioctl(console, KDSETMODE, KD_TEXT)
+        finally:
+            os.close(console)
+    except OSError:   # no virtual console
+        pass
+
+
+def splash_wanted(run=subprocess.run):
+    """wex-splash-again.service, after the menu or the failure screen: whether the splash comes back for the rest of the
+    start. Not in Safe Mode, not with the options that are there to read what goes wrong (a crash's text would not be
+    seen under it), and not when the logon manager already runs."""
+    for name, without in (("bootmode", SAFE_MODES), ("bootoption", ("norestart", "debug"))):
+        try:
+            with open(os.path.join(STATE_DIR, name), encoding="ascii") as f:
+                if f.read().strip() in without:
+                    return False
+        except OSError:
+            pass
+    try:   # (a unit that is being started has an exit status other than 0 as well)
+        state = run(["systemctl", "is-active", SCREEN_UNITS[0]], check=False, timeout=10, stdout=subprocess.PIPE, text=True).stdout
+        return state.strip() not in ("active", "activating", "reloading")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def lastgood_saved(run=subprocess.run):
@@ -574,7 +674,9 @@ class Screen:
         return self.scr.getmaxyx()[0] - 1
 
     def list_lines(self, row, items, index):
-        """ITEMS from ROW down, the one at INDEX highlighted; returns the footer's row, one empty row below."""
+        """ITEMS from ROW down, the one at INDEX highlighted; returns the footer's row, one empty row below. No items: nothing."""
+        if not items:
+            return row
         for n, item in enumerate(items):
             if item is None:
                 continue
@@ -622,6 +724,21 @@ class Screen:
         footer = self.list_lines(row, items, index)
         if seconds is not None:
             self.put(footer + 1, self.LEFT, f"Seconds until {OS_NAME} starts: {seconds}")
+        self.scr.refresh()
+
+
+    def text_and_list(self, title, paragraphs, items, index):
+        """A title on row 1, paragraphs broken as on an 80-column screen, the choices below them."""
+        self.scr.erase()
+        self.put(1, self.LEFT, title)
+        width = min(self.scr.getmaxyx()[1], self.TEXT_WIDTH) - self.LEFT - 1
+        row = 3
+        for paragraph in paragraphs:
+            for line in textwrap.wrap(paragraph, width):
+                self.put(row, self.LEFT, line)
+                row += 1
+            row += 1
+        self.list_lines(row, items, index)
         self.scr.refresh()
 
 
@@ -783,6 +900,55 @@ def finish_failure(status, mode, option, run=subprocess.run):
     return False
 
 
+def setup_failed_text():
+    """What the runner of the installation wrote down before it stopped: the reason, and its log."""
+    try:
+        with open(SETUP_FAILURE, encoding="utf-8", errors="replace") as f:
+            lines = ["".join(c for c in line if c.isprintable()).strip()[:400] for line in f.read().splitlines()]
+    except OSError:
+        lines = []
+    reason, log = (lines + ["", ""])[:2]
+    return tuple(text for text in (SETUP_FAILED_TEXT, reason, f"The log file is {log}." if log else "", SETUP_RESTART_TEXT) if text)
+
+
+def run_setup_screen(stdscr, paragraphs, failed=True):
+    """Setup's text screen: until ENTER when it failed, else until the unit is stopped."""
+    screen = Screen(stdscr)
+    flush = True
+    while True:
+        screen.text_and_list(SETUP_TITLE, paragraphs, (), None)
+        if flush:       # what was pressed before the screen was there chooses nothing
+            screen.flush_input()
+            flush = False
+        key = stdscr.getch()
+        if failed and key in ENTER_KEYS:
+            return
+        if key == -1:   # the console is gone: do not run round and round
+            time.sleep(1)
+
+
+def setup_screen(kind, run=subprocess.run, wrapper=curses.wrapper):
+    """wex-setup-screen@KIND.service, on tty1. "failed": a runner of the installation has stopped. Not Wine, which may be what does not work.
+    Nothing is done again by itself: with a full disk the computer would restart for ever. "starting" and "working": the minutes without a question
+    before and after setup.exe, which would look like a computer that hangs."""
+    quit_plymouth()
+    try:
+        fcntl.ioctl(sys.stdin.fileno(), VT_ACTIVATE, 1)     # the installation's Xorg was on another console
+    except (OSError, ValueError, AttributeError):           # not a virtual console
+        pass
+    failed = kind == "failed"
+    paragraphs = setup_failed_text() if failed else SETUP_STARTING_TEXT if kind == "starting" else SETUP_WORKING_TEXT
+    try:
+        wrapper(run_setup_screen, paragraphs, failed)
+    except Exception as error:      # the same without the drawing
+        print(f"wex-advanced-options: {error}", file=sys.stderr)
+        print("\n\n".join((SETUP_TITLE,) + paragraphs), flush=True)
+        if not failed or not sys.stdin.readline():
+            return 1        # (nobody can press anything: it stays as it is)
+    reboot(run)
+    return 0
+
+
 def failure_screen():
     """wex-failure-screen.service: XP's "did not start successfully" screen on tty1 (failure_check)."""
     status = None
@@ -802,9 +968,22 @@ def main(argv=None):
     if args == ["--quit-plymouth"]:   # wex-plymouth-quit.service
         end_plymouth()
         return 0
+    if args == ["--quit-plymouth", "--retain-splash"]:   # lightdm.service, before LightDM
+        end_plymouth(retain=True)
+        release_console()
+        return 0
+    if args == ["--splash-wanted"]:   # wex-splash-again.service
+        return 0 if splash_wanted() else 1
+    if args == ["--free-console"]:   # wex-splash-end.service
+        free_console()
+        return 0
     if args == ["--ack-failure"]:   # wex-startup-check.sh
         acknowledge_failure()
         return 0
+    if len(args) == 2 and args[0] == "--setup-screen" and args[1] in ("failed", "starting", "working"):   # wex-setup-screen@.service
+        for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):      # keys that would end it and leave nothing on the screen
+            signal.signal(number, signal.SIG_IGN)
+        return setup_screen(args[1])
     if args == ["--failure-check"]:
         return failure_check()
     if args == ["--failure-screen"]:

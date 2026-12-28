@@ -318,12 +318,15 @@ SAFE_MODE_FILES=(
     "644 installer/systemd/wex-safenet.target lib/systemd/system/wex-safenet.target"
     "644 installer/systemd/wex-bootlog.service lib/systemd/system/wex-bootlog.service"
     "644 installer/systemd/wex-startup-check.service lib/systemd/system/wex-startup-check.service"
+    "644 installer/systemd/wex-startup-record.service lib/systemd/system/wex-startup-record.service"
     "644 installer/systemd/wex-bootmode-record.service lib/systemd/system/wex-bootmode-record.service"
     "644 installer/systemd/wex-failure-check.service lib/systemd/system/wex-failure-check.service"
     "644 installer/systemd/wex-failure-screen.service lib/systemd/system/wex-failure-screen.service"
     "644 installer/systemd/wex-plymouth-quit.service lib/systemd/system/wex-plymouth-quit.service"
+    "644 installer/systemd/wex-splash-end.service lib/systemd/system/wex-splash-end.service"
+    "644 installer/systemd/wex-splash-again.service lib/systemd/system/wex-splash-again.service"
     "644 installer/systemd/dropins/lightdm-wex-plymouth.conf lib/systemd/system/lightdm.service.d/wex-plymouth.conf"
-    "644 installer/systemd/dropins/getty-wex-plymouth.conf lib/systemd/system/getty@.service.d/wex-plymouth.conf"
+    "644 installer/systemd/dropins/getty-wex-plymouth.conf lib/systemd/system/getty@tty1.service.d/wex-plymouth.conf"
     "644 installer/systemd/wexprefetchd.tmpfiles usr/lib/tmpfiles.d/wexprefetchd.conf"
     "644 installer/systemd/wexprefetchd.service lib/systemd/system/wexprefetchd.service"
 )
@@ -420,7 +423,7 @@ fail() {
     fi
     echo "FAIL ($PHASE): $*"
     "${V[@]}" shot "$TEST" "$OUT/$PHASE-fail.png" >/dev/null 2>&1
-    "${V[@]}" text "$TEST" 2>/dev/null | head -n 30
+    "${V[@]}" text "$TEST" 2>/dev/null | sed -n 1,30p
     # The VM is then stopped, not shut down: Alt+SysRq+W first logs the tasks that are blocked and where (a menu that
     # never showed: plymouthd, 2026-11-11), and Alt+SysRq+S writes this boot's journal to the disk, where journalctl
     # --directory can read it afterwards (the overlay allows every SysRq function, 90-wex-test-sysrq.conf)
@@ -485,6 +488,9 @@ start_vm() { "${V[@]}" start "$TEST" "${START_ARGS[@]}" >/dev/null || fail "QEMU
 shot() { "${V[@]}" shot "$TEST" "$OUT/$PHASE-$1.png" >/dev/null; }
 screen_sum() { "${V[@]}" shot "$TEST" >/dev/null 2>&1; md5sum < "$STATE/screen.ppm"; }
 wait_text() { "${V[@]}" wait "$TEST" "$1" --timeout "$2" >/dev/null; }
+# The Run dialog in a Wayland session, which the window probe cannot see: by any of its texts, since the OCR now and then misses the
+# first line of an open dialog (b1275g)
+run_dialog_shows() { wait_text "Type the name" 15 || wait_text "and Wine will open" 5 || wait_text "Browse" 5; }
 
 open_menu() {
     # Vintner Boot's menu shows while Shift is held on BIOS (its GRUB's keystatus --shift, then no timeout) and after a
@@ -548,7 +554,11 @@ open_menu() {
             sleep 3
             shot menu
             VIA_MENU=1
-            [ "$(highlight_row)" = "$ROW_NORMALLY" ] || fail "the menu did not open on Start WineExplorer Normally"
+            # the bar comes with the menu's first full drawing, which on a busy computer can come after the text (batch 1276's second
+            # check: the bar was there in the failure's picture)
+            local bar=
+            for _ in $(seq 1 20); do bar=$(highlight_row); [ "$bar" = "$ROW_NORMALLY" ] && break; sleep 0.5; done
+            [ "$bar" = "$ROW_NORMALLY" ] || fail "the menu did not open on Start WineExplorer Normally (the bar is on row ${bar:-none})"
             return 0
         fi
         [ "$try" = 3 ] && fail "no Vintner Boot menu with the Advanced Options variant"
@@ -647,7 +657,7 @@ expect_black_greeter() {   # work order A4: the GTK greeter is black, with no di
                            # bottom left corner shows the background.
     local rgb
     if ! gsh 'test -f /usr/share/wineexplorer/safe-greeter/lightdm/lightdm-gtk-greeter.conf.d/90-wineexplorer-safe-mode.conf && echo a4=yes' \
-            | grep -q '^a4=yes'; then
+            | grep '^a4=yes' >/dev/null; then
         echo "  (this image's GTK greeter keeps the distribution's background)"
         return 0
     fi
@@ -713,7 +723,7 @@ expect_state() {   # expect_state key=value|key!=value...: the guest's mode and 
 expect_screen() {   # expect_screen WxH|!WxH: the VM's screen size, from a screenshot's PPM header. Safe Mode runs at
                     # 640x480 (work order C3) on images whose greeter sets it; older images are reported, not failed.
     local size
-    if [ "$1" = 640x480 ] && ! gsh 'grep -q -- "--mode 640x480" /usr/local/bin/wex-greeter.sh && echo c3=yes' | grep -q '^c3=yes'; then
+    if [ "$1" = 640x480 ] && ! gsh 'grep -q -- "--mode 640x480" /usr/local/bin/wex-greeter.sh && echo c3=yes' | grep '^c3=yes' >/dev/null; then
         echo "  (this image's greeter does not set 640x480 in Safe Mode)"
         return 0
     fi
@@ -785,7 +795,7 @@ desktop() {   # desktop TIMEOUT [USER]: the Explorer desktop of USER's session (
     # (B78: silent after a warm reboot) does not fail the stage: the desktop is then looked for by OCR, as before the
     # window probes, and the log says so.
     while [ "$SECONDS" -lt "$end" ]; do
-        gsh 'echo serial=up' 20 2>/dev/null | grep -q '^serial=up' && break
+        gsh 'echo serial=up' 20 2>/dev/null | grep '^serial=up' >/dev/null && break
         if [ $((SECONDS - start)) -ge 60 ] && wait_text "$DESKTOP_TEXT" 5; then
             echo "  (the serial console gave no prompt for $((SECONDS - start)) seconds: the desktop found by OCR, not by the window probe)"
             shot desktop
@@ -855,7 +865,7 @@ safe_desktop() {   # safe_desktop TIMEOUT [USER]: after a Safe Mode logon the me
 wait_serial() {   # wait_serial TIMEOUT: until the serial console answers; vmtest.py sh waits 15 s for a login prompt
     local end=$((SECONDS + $1))
     while [ "$SECONDS" -lt "$end" ]; do
-        gsh 'echo serial=up' 10 2>/dev/null | grep -q '^serial=up' && return 0
+        gsh 'echo serial=up' 10 2>/dev/null | grep '^serial=up' >/dev/null && return 0
         sleep 3
     done
     # what the guest writes to the port when nothing is sent (a getty that prints its prompt late shows here), then
@@ -870,9 +880,11 @@ expect_check() {   # the start-up check (scripts/wex-startup-check.sh) finished 
                    # is in the system journal, which the test user cannot read; whether Vintner Boot counted the
                    # start shows at the next one (vfailed, lastgoodgen).
     local out
-    # the check ends a few seconds after the desktop is up: it records the acknowledged fall-back failure with
-    # `vintner status` (wex-advanced-options --ack-failure) and saves the control set, so wait for it to end first
+    # the check ends once the desktop is up. When the start counts, wex-startup-record.service then records the
+    # acknowledged fall-back failure with `vintner status` (wex-advanced-options --ack-failure) and saves the control
+    # set, so wait for it to end first
     wait_unit_active wex-startup-check.service 90 || true
+    wait_unit_done wex-startup-record.service 90 || echo "  wex-startup-record.service has not ended"
     out=$(gsh 'systemctl show -p ActiveState -p Result wex-startup-check.service | tr "\n" " "' | grep 'ActiveState=' | tail -n 1)
     echo "  start-up check: $out"
     case " $out " in
@@ -884,7 +896,20 @@ expect_check() {   # the start-up check (scripts/wex-startup-check.sh) finished 
 wait_unit_active() {   # wait_unit_active UNIT TIMEOUT: a oneshot unit with RemainAfterExit=yes has run to its end
     local end=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$end" ]; do
-        gsh "systemctl show -p ActiveState --value $1" | tr -d '\r' | grep -qx active && return 0
+        gsh "systemctl show -p ActiveState --value $1" | tr -d '\r' | grep -x active >/dev/null && return 0
+        sleep 5
+    done
+    return 1
+}
+
+wait_unit_done() {   # wait_unit_done UNIT TIMEOUT: a oneshot unit has no job left and does not run (it may never have)
+    local end=$((SECONDS + $2)) out
+    while [ "$SECONDS" -lt "$end" ]; do
+        out=$(gsh "systemctl show -p Job -p ActiveState $1 | tr '\n' ' '" | tr -d '\r' | grep 'ActiveState=' | tail -n 1)
+        case " $out " in
+            *" Job="[1-9]*|*" ActiveState=activating "*|"  ") ;;
+            *) return 0 ;;
+        esac
         sleep 5
     done
     return 1
@@ -901,7 +926,7 @@ expect_logonui_process() {   # on the Welcome screen: the start-up check's patte
 }
 
 countdown() {   # the failure screen's countdown, or nothing when its line is gone
-    "${V[@]}" text "$TEST" | sed -n 's/.*Seconds until WineExplorer starts: *\([0-9][0-9]*\).*/\1/p' | head -n 1
+    "${V[@]}" text "$TEST" | sed -n 's/.*Seconds until WineExplorer starts: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p
 }
 
 failure_screen() {   # "WineExplorer did not start successfully", with its countdown running
@@ -936,11 +961,11 @@ expect_safeboot() {   # expect_safeboot 0|1|2|cmd: what Windows programs see, fr
     # access denied comes before the Safe Mode refusal. The service filter is still seen in NDIS and nsiproxy.
     local enforced=0 admin=0 elevated=()
     if gsh 'test -f /usr/local/share/wineexplorer/elevation.enable && echo elevation=enforced' 30 2>/dev/null \
-            | grep -q '^elevation=enforced'; then
+            | grep '^elevation=enforced' >/dev/null; then
         refused=spooler=open-5
         enforced=1
         gsh "/usr/local/libexec/wineexplorer/wex-is-admin '$USER_NAME' && echo admin=yes" 30 2>/dev/null \
-            | grep -q '^admin=yes' && admin=1
+            | grep '^admin=yes' >/dev/null && admin=1
     fi
     # With enforced elevation an administrator's programs have the full token in Safe Mode (UAC does not run there,
     # docs/SAFE_MODE_ELEVATED_DESKTOP.md) and the limited one in a normal start. Elevated, the probe may open the
@@ -1076,7 +1101,7 @@ recovery_console() {   # after logging on in Safe Mode with Command Prompt: the 
     esac
 }
 
-wayland_session() {   # on the Welcome screen: choose "WineExplorer (Wayland)" in logonui.exe's session list
+wayland_session() {   # on the Welcome screen: choose "WineExplorer (Wayland, preview)" in logonui.exe's session list
     # The list's small text: OCR reads "WineExplorer" but not always "(X11)", and it is the only such word there
     "${V[@]}" clicktext "$TEST" "WineExplorer" --timeout 15 >/dev/null 2>&1 \
         || fail "no session list on the Welcome screen"
@@ -1088,7 +1113,7 @@ wayland_session() {   # on the Welcome screen: choose "WineExplorer (Wayland)" i
 expect_wayland_screen() {   # Safe Mode's 640x480 in the Wayland session (work order C3): the session passes it to
                             # wexcomp (WEX_OUTPUT_MODE); images without that are reported, not failed
     if ! gsh 'grep -q WEX_OUTPUT_MODE /usr/local/bin/wine-explorer-wayland-session.sh && grep -q -a WEX_OUTPUT_MODE /usr/local/bin/wexcomp && echo c3w=yes' \
-            | grep -q '^c3w=yes'; then
+            | grep '^c3w=yes' >/dev/null; then
         echo "  (this image's Wayland session does not set 640x480 in Safe Mode)"
         return 0
     fi
@@ -1403,7 +1428,7 @@ startrec_menu_shows() {   # the loader's menu without a key (its own screen, OCR
 }
 
 startrec_option() {   # startrec_option yes|no: /proc/cmdline has the published kernel option, or not
-    if gsh 'cat /proc/cmdline' | grep -q 'wextest.d5=1'; then
+    if gsh 'cat /proc/cmdline' | grep 'wextest.d5=1' >/dev/null; then
         [ "$1" = yes ] || fail "the kernel option is still there"
         echo "  /proc/cmdline has wextest.d5=1"
     else
@@ -1473,7 +1498,7 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     # as root: a 20-second menu, a 7-second countdown, Automatically restart off, and a kernel option. Not 5 seconds:
     # the check looks at the screen every 3 seconds at best (two OCR runs and a pause), and on a loaded host a menu of
     # 5 seconds can come and go between two looks (B305, batch 1258)
-    as_root 'id -u' | grep -qx 0 || fail "sudo does not work for $USER_NAME"
+    as_root 'id -u' | grep -x 0 >/dev/null || fail "sudo does not work for $USER_NAME"
     # from here until startrec_restore the phase's own changes are on the disk: a failure in between leaves them to
     # the main loop, which puts them back on the stopped disk before comparing /etc
     printf 'saved=%s crashdir=%s\n' "$saved" "$crashdir" > "$OUT/startrec-restore"
@@ -1531,7 +1556,7 @@ shell_keys_check() {   # shell_keys_check x11|wayland|xwayland: with a Linux pro
                        # program that Explorer does not host (wayland)
     local program="xterm -title wexkeys"
     [ "$1" = wayland ] && program="zenity --info --title wexkeys --text WEX-PC"
-    gsh "python3 $HELPER --user $USER_NAME --native $program >/dev/null; echo started" 30 | grep -q '^started' \
+    gsh "python3 $HELPER --user $USER_NAME --native $program >/dev/null; echo started" 30 | grep '^started' >/dev/null \
         || fail "cannot start the Linux program in the session"
     if ! wait_text "WEX-PC" 60; then
         gsh "tail -n 20 /tmp/wex-program-check-$USER_NAME.log" 30 | sed 's/^/  | /'
@@ -1541,13 +1566,13 @@ shell_keys_check() {   # shell_keys_check x11|wayland|xwayland: with a Linux pro
         # xterm takes any WM_PROTOCOLS message for WM_DELETE_WINDOW. The compositor's _NET_WM_PING to each new X
         # window (labwc before upstream's d20d5675) made it hang up its shell within a second of appearing.
         sleep 10
-        gsh "pgrep -c -x xterm" 30 | grep -q '^[1-9]' || { shot xterm-gone; fail "xterm under XWayland closed by itself"; }
+        gsh "pgrep -c -x xterm" 30 | grep '^[1-9]' >/dev/null || { shot xterm-gone; fail "xterm under XWayland closed by itself"; }
         echo "  xwayland: xterm still open after 10 seconds"
     fi
     sleep 3
     shot program
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
     shot run
     "${V[@]}" key "$TEST" esc >/dev/null
     sleep 2
@@ -1595,7 +1620,7 @@ phase_waylandshellkeys() {   # the same in the Wayland session (wexcomp v15 and 
     desktop 600
     expect_compositor
     shell_keys_check wayland
-    gsh "pkill -x zenity; echo closed" 30 | grep -q '^closed' || fail "cannot close zenity"
+    gsh "pkill -x zenity; echo closed" 30 | grep '^closed' >/dev/null || fail "cannot close zenity"
     sleep 2
     shell_keys_check xwayland
     lock_check
@@ -1612,21 +1637,21 @@ phase_waylandshellrestart() {   # see the header: Notepad survives the shell's r
     desktop 600
     expect_compositor
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R did not open Run"; }
     "${V[@]}" type "$TEST" "notepad"
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_text "Untitled - Notepad" 60 || { shot no-notepad; fail "Notepad did not open"; }
     # Notepad covers the desktop icons (Recycle Bin): from here the desktop is looked for by the taskbar's Start button
     DESKTOP_TEXT=start
-    old=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /shell" | tail -1' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    old=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /shell" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ -n "$old" ] || fail "no explorer of $USER_NAME to kill"
     gsh 'pkill -9 -u "$USER" -f "C:.windows.system32.explorer.exe /shell"; true' >/dev/null
     sleep 5
     desktop 120 || fail "the shell did not come back after kill -9 (the supervisor's restart)"
-    new=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /shell" | tail -1' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    new=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /shell" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ -n "$new" ] && [ "$new" != "$old" ] || fail "no new explorer after the restart (old $old, new ${new:-none})"
     echo "  explorer $old killed, now $new"
-    gsh 'pgrep -u "$USER" -f "notepad.exe" >/dev/null && echo notepad=running' | grep -q '^notepad=running' ||
+    gsh 'pgrep -u "$USER" -f "notepad.exe" >/dev/null && echo notepad=running' | grep '^notepad=running' >/dev/null ||
         fail "Notepad ended with the shell"
     wait_text "Untitled - Notepad" 20 || { shot notepad-gone; fail "Notepad's window is gone after the shell's restart"; }
     "${V[@]}" key "$TEST" ctrl-o >/dev/null
@@ -1685,7 +1710,7 @@ menu_record() {   # whether the Advanced Options menu's record of a start that c
 }
 
 menu_starts_count() {   # whether this image's menu counts its starts as XP does (2026-11-12)
-    gsh 'grep -q menu-start /usr/local/sbin/wex-advanced-options && echo counts=yes' | grep -q '^counts=yes'
+    gsh 'grep -q menu-start /usr/local/sbin/wex-advanced-options && echo counts=yes' | grep '^counts=yes' >/dev/null
 }
 
 phase_vgafailed() {   # a start through the menu counts as on XP (2026-11-12): Enable VGA Mode reset before the logon
@@ -1715,7 +1740,7 @@ phase_vgafailed() {   # a start through the menu counts as on XP (2026-11-12): E
 end_display_session() {   # log the test account off: logind lets an account end its own session; the automatic logon
                           # does not come back, so LightDM shows the Welcome screen
     gsh 'loginctl terminate-session "$(loginctl show-user "$USER" -p Display --value)"; echo ended' 30 \
-        | grep -q '^ended' || fail "cannot end the desktop session"
+        | grep '^ended' >/dev/null || fail "cannot end the desktop session"
 }
 
 phase_waylandlogon() {   # the Welcome screen's session list follows the account clicked (logonui, 2026-11-12): an
@@ -1745,7 +1770,7 @@ phase_waylandxlock() {   # wexcomp ends XWayland before its X display's lock goe
     start_vm
     desktop 600
     expect_compositor
-    gsh "python3 $HELPER --user $USER_NAME --native xterm -title wexkeys >/dev/null; echo started" 30 | grep -q '^started' \
+    gsh "python3 $HELPER --user $USER_NAME --native xterm -title wexkeys >/dev/null; echo started" 30 | grep '^started' >/dev/null \
         || fail "cannot start xterm in the session"
     wait_text "WEX-PC" 60 || fail "xterm did not appear (XWayland)"
     restarts=$(gsh 'echo restarts=$(systemctl show -p NRestarts --value lightdm.service)' | grep '^restarts=' | tail -n 1)
@@ -2069,7 +2094,7 @@ expect_locale() {   # the system locale is generated (the locales package and we
 expect_taskbar() {   # the taskbar is painted and lists Notepad. It stayed black, with no buttons, while
                      # BeginBufferedPaint clipped every buffer away (until Wine 4a1d6d5a25e; taskbar-check.py)
     local out
-    gsh "python3 $HELPER --user $USER_NAME notepad.exe >/dev/null; echo started" 30 | grep -q '^started' \
+    gsh "python3 $HELPER --user $USER_NAME notepad.exe >/dev/null; echo started" 30 | grep '^started' >/dev/null \
         || fail "cannot start Notepad"
     wait_window " - Notepad$" 60 Notepad || { shot no-notepad; fail "Notepad did not appear"; }
     sleep 3   # its taskbar button is painted
@@ -2341,6 +2366,23 @@ to_logon_screen() {   # from a normal start's desktop to the logon screen (fast 
     logon_screen
 }
 
+# The accounts service by its whole way, as User Accounts and Local Users and Groups go it: a program of the user, session 0's
+# service, its server, systemd's socket, wex-accountsd, AccountsService. The suite's helper listens itself and leaves out the check
+# that the server is protected, so two faults that closed this way on every installed machine were not seen there (B404).
+accounts_chain() {
+    local bits out log
+    [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/accounts-chain-probe64.exe" ] ||
+        { echo "  accounts service: not asked (no accounts-chain-probe in WEX_TEST_PROBES)"; return 0; }
+    for bits in 32 64; do
+        log=/tmp/wex-accchain$bits.log
+        out=$(gsh "rm -f $log; python3 $HELPER --user $USER_NAME --wait --log-file $log $PROBES/accounts-chain-probe$bits.exe list >/dev/null; echo answer: \$(tr -d '\r' < $log | grep -E '^(status|total|open_error|write_error|closed)')" 120 | grep '^answer:' | tail -n 1)
+        echo "  accounts service, $bits-bit: $out"
+        grep -q '^answer: status=0 ' <<< "$out" && grep -qw "$USER_NAME" <<< "$out" && continue
+        gsh "journalctl -b --no-pager -u wex-accountsd.service | tail -n 5" 30
+        fail "the accounts service does not answer a $bits-bit program: ${out:-nothing}"
+    done
+}
+
 phase_accounts() {   # provisioning gave Administrator a test password and hid wexhidden ("Hidden Test")
     local out
     menu_choice "$ROW_SAFE" "Safe Mode"
@@ -2360,6 +2402,7 @@ phase_accounts() {   # provisioning gave Administrator a test password and hid w
     # a normal start logs the test user on automatically; its logon screen leaves out both accounts
     start_vm
     desktop 600
+    accounts_chain
     to_logon_screen
     shows "$USER_NAME" || fail "the logon screen of a normal start does not show $USER_NAME"
     hides Administrator || fail "the logon screen of a normal start shows Administrator"
@@ -2465,7 +2508,7 @@ phase_classic() {   # the classic "Log On to Windows" dialog (work order C4): se
 
 active_user() {   # the account of the seat's active session
     gsh 'loginctl show-session "$(loginctl show-seat seat0 -p ActiveSession --value)" -p Name --value' | tr -d '\r' \
-        | grep -m1 -E '^[a-z_][a-z0-9_-]*$'
+        | grep -E '^[a-z_][a-z0-9_-]*$' | sed -n 1p
 }
 
 blank_lock_check() {   # blank_lock_check x11|wayland: the blank account (wexhidden) logs on at the greeter, Win+L locks, and the
@@ -2479,10 +2522,10 @@ blank_lock_check() {   # blank_lock_check x11|wayland: the blank account (wexhid
     classic_logon WexHidden ""
     desktop 600 wexhidden
     [ "$(active_user)" = wexhidden ] || fail "wexhidden's session is not the active one after a blank logon"
-    before=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    before=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ -n "$before" ] || fail "no session of wexhidden"
     if [ "$1" = wayland ]; then
-        gsh 'pgrep -c -u wexhidden -x wexcomp' | grep -q '^[1-9]' || fail "wexhidden's session does not run under wexcomp"
+        gsh 'pgrep -c -u wexhidden -x wexcomp' | grep '^[1-9]' >/dev/null || fail "wexhidden's session does not run under wexcomp"
     fi
     echo "  $1: wexhidden logged on with a blank password (session $before)"
     sleep 3
@@ -2496,7 +2539,7 @@ blank_lock_check() {   # blank_lock_check x11|wayland: the blank account (wexhid
     desktop 120 wexhidden
     sleep 3
     [ "$(active_user)" = wexhidden ] || { shot not-unlocked; fail "the blank password did not unlock wexhidden's session"; }
-    after=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    after=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ "$after" = "$before" ] || fail "unlocking made a new session of wexhidden ($before, then $after)"
     shot unlocked
     echo "  $1: Win+L locked; an empty password for $USER_NAME was refused; the blank password unlocked session $after"
@@ -2572,7 +2615,7 @@ run_missing() {   # nothing by that name: the error (its text by OCR), and Run s
     wait_window '^Run$' 20 "Type the name" || fail "Win+R did not open Run (before the missing program)"
     "${V[@]}" type "$TEST" "wexnosuchprogram /x"
     "${V[@]}" key "$TEST" ret >/dev/null
-    wait_text "not found" 30 || { shot no-error; fail "Run did not report a program that does not exist"; }
+    wait_text "cannot find" 30 || { shot no-error; fail "Run did not report a program that does not exist"; }
     shot error
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_window '^Run$' 15 "Type the name" || { shot run-closed; fail "Run closed after the error"; }
@@ -2584,7 +2627,7 @@ phase_rundialog() {   # Run (Win+R) runs what XP's runs: see the header. Each va
     start_vm
     desktop 600
     gsh 'cd "$HOME/.wine/drive_c/users/$USER" && printf "Run test\r\n" > runtest.txt && printf "Run test 2\r\n" > runtest2.txt && mkdir -p "Run Test" && printf "Run test 3\r\n" > "Run Test/read me.txt" && echo made' \
-        | grep -q '^made' || fail "cannot make the test files"
+        | grep '^made' >/dev/null || fail "cannot make the test files"
     subresult parameters run_sysdm_advanced;  close_window esc '^System Properties$'
     subresult cpl run_cpl;                    close_window esc '^System Properties$'
     subresult environment run_notepad;        close_window alt-f4 '^runtest[.]txt - Notepad$'
@@ -2634,14 +2677,19 @@ popup_tooltip() {   # the pointer rests on the notification area's clock (the bo
 
 
 shell_kill() {   # the test account's explorer is killed; the new one's desktop and taskbar must come up (B120)
-    local old new i
-    old=$(gsh 'pgrep -u "$USER" -f "explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    local old new i gap
+    old=$(gsh 'pgrep -u "$USER" -f "explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ -n "$old" ] || fail "no explorer of $USER_NAME to kill"
-    gsh 'pkill -9 -u "$USER" -f "C:.windows.system32.explorer.exe /desktop"; true' >/dev/null
-    sleep 5
+    # In the guest, to the tenth of a second: how long after the new desktop window the new taskbar is there. The windows of the killed
+    # shell stay until then, so "the desktop is ready" alone is no answer. Batch 1275 first took 3 s here, at each logon too: a thread of
+    # the shell loaded winspool.drv, which looked for printers on the network under the loader's lock.
+    gap=$(session_probe "$USER_NAME" 100 "--restart-gap --timeout 60" | tr -d '\r' | grep -oE '^gap=([0-9]+|none)' | sed -n 1p)
+    echo "  the taskbar after the new desktop: ${gap#gap=} ms"
+    case $gap in gap=none|'') fail "no new desktop and taskbar after kill -9" ;; esac
+    [ "${gap#gap=}" -le 2000 ] || fail "the taskbar came ${gap#gap=} ms after the desktop (at most 2000)"
     desktop 120 || fail "the shell did not come back after kill -9 (the supervisor's restart)"
     for i in 1 2 3 4 5 6; do
-        new=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+        new=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
         [ -n "$new" ] && break
         sleep 2
     done
@@ -2654,7 +2702,7 @@ shell_kill() {   # the test account's explorer is killed; the new one's desktop 
 phase_shellrestart() {   # see the header
     start_vm
     desktop 600
-    POPUP_COMPOSITION=$(gsh 'grep -c "^\"Composition\"=dword:00000001" "$HOME/.wine/user.reg" 2>/dev/null; true' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    POPUP_COMPOSITION=$(gsh 'grep -c "^\"Composition\"=dword:00000001" "$HOME/.wine/user.reg" 2>/dev/null; true' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ "${POPUP_COMPOSITION:-0}" -ge 1 ] 2>/dev/null && POPUP_COMPOSITION=1 || POPUP_COMPOSITION=0
     echo "  guest desktop composition: $POPUP_COMPOSITION"
     subresult restart shell_kill
@@ -2720,7 +2768,7 @@ phase_popups() {   # see the header: the shell's popups have no black box, and a
     start_vm
     desktop 600
     # the guest's own setting (its user.reg), not the host's: 1 on an image packaged with WEX_DWM_COMPOSITION=1
-    POPUP_COMPOSITION=$(gsh 'grep -c "^\"Composition\"=dword:00000001" "$HOME/.wine/user.reg" 2>/dev/null; true' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    POPUP_COMPOSITION=$(gsh 'grep -c "^\"Composition\"=dword:00000001" "$HOME/.wine/user.reg" 2>/dev/null; true' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ "${POPUP_COMPOSITION:-0}" -ge 1 ] 2>/dev/null && POPUP_COMPOSITION=1 || POPUP_COMPOSITION=0
     echo "  guest desktop composition: $POPUP_COMPOSITION"
     # the Start menu and the context menu must have their shadow with composition on (b1140b uefi: bottom and right);
@@ -2780,7 +2828,7 @@ else
     if [ "$BASELINE" = use ] && [ -s "$VMTEST_DIR/$SOURCE/safe-mode/password" ]; then
         cp "$VMTEST_DIR/$SOURCE/safe-mode/password" "$PWFILE" || die "cannot copy the baseline's password"
     else
-        head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"
+        head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"   # pipefail: 88 bytes, written at once
         WEX_SET_USER_PASSWORD=1
     fi
 fi
@@ -2828,6 +2876,9 @@ if [ -n "$PROBE_DIR" ]; then
         install -m 755 "$PROBE_DIR/tierprobe64.exe" "$MNT$PROBES/" || die "cannot install the elevation probe"
     fi
     for bits in 32 64; do   # the display probe (waylanddisplay), when the directory has it
+        if [ -f "$PROBE_DIR/accounts-chain-probe$bits.exe" ]; then   # the accounts phase's client of the accounts service
+            install -m 755 "$PROBE_DIR/accounts-chain-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the accounts probe"
+        fi
         if [ -f "$PROBE_DIR/display-probe$bits.exe" ]; then
             install -m 755 "$PROBE_DIR/display-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the display probe"
         fi
@@ -2864,7 +2915,7 @@ fi
     fi
 fi
 # a random password for the Administrator account (work order C4), for this overlay only
-head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$ADMIN_PWFILE"
+head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$ADMIN_PWFILE"   # pipefail: 88 bytes, written at once
 install -m 600 "$ADMIN_PWFILE" "$MNT/root/wex-test-admin-password" || die "cannot copy the Administrator password"
 if [ -n "${WEX_SET_USER_PASSWORD:-}" ]; then
     install -m 600 "$PWFILE" "$MNT/root/wex-test-user-password" || die "cannot copy the test user's password"
@@ -3109,7 +3160,7 @@ for PHASE in "${PHASES[@]}"; do
         | sed -n "s/^sha256sum: \(.*\): [^:]*\$/\1/p" | sort -u)
     if [ -n "$unreadable" ]; then
         echo "FAIL ($PHASE): could not read on the stopped disk (not compared):"
-        sed 's/^/  /' <<< "$unreadable" | head -n 20
+        sed 's/^/  /' <<< "$unreadable" | sed -n 1,20p
         for f in "${compare[@]}"; do
             grep -vF -f <(sed 's/^/  /' <<< "$unreadable") "$f" > "$f.readable"
         done
@@ -3118,7 +3169,7 @@ for PHASE in "${PHASES[@]}"; do
     fi
     if ! diff -u "${compare[@]}" > "$OUT/$PHASE-changes.diff"; then
         echo "FAIL ($PHASE): the boot changed files under /etc, /var/lib/AccountsService or a .dmrc:"
-        grep '^[-+][^-+]' "$OUT/$PHASE-changes.diff" | head -n 20
+        grep '^[-+][^-+]' "$OUT/$PHASE-changes.diff" | sed -n 1,20p
         rc=1
     fi
     if [ "$rc" -eq 0 ]; then summary+=("PASS $PHASE"); else summary+=("FAIL $PHASE"); overall=1; fi

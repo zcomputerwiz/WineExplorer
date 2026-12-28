@@ -42,9 +42,15 @@ an older VM source tree before switching it. Stamps are per destination
 under ignored build/vm-sync. Private resource routing uses the local-only
 WineExplorer-local repository; public builds never apply that overlay.
 
-From the project root, package the configured build with:
+A build for the packages is configured with `installer/configure-wine.sh`, so that it is the same in every folder: the same
+commit then gives the same packages, and anybody can compare ours with their own. `package-wine.sh` takes no other build
+(`WEX_ANY_CONFIGURE=1` for packages that only you use). `configure` as above is for development. Only a build from nothing can be compared: in a tree that is built again, a DLL that did not
+change keeps the time of the older commit. So a release is built that way (`iso-fresh.sh`); a test image from the kept clone is not
+comparable. From the project root:
 
 ```bash
+bash installer/configure-wine.sh
+bash scripts/lab/wex-make.sh -C build/wow64 -j8
 BUILD_DIR="$PWD/build/wow64" bash installer/package-wine.sh
 sudo env BUILD_DIR="$PWD/build/wow64" \
   WORK_DIR=/srv/protonexplorer/wineexplorer-iso-work \

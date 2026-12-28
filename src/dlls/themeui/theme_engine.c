@@ -35,6 +35,7 @@
 
 #include "wine/debug.h"
 #include "wextheme.h"
+#include "wexsafemode.h"
 #include "wexres.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
@@ -390,19 +391,67 @@ static void apply_registry_sections(const WCHAR *path)
     HeapFree(GetProcessHeap(), 0, sections);
 }
 
+static int theme_high_contrast(const WCHAR *path);
+
+/* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
+ * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do: 3. */
+static DWORD theme_frame_style(const WCHAR *path)
+{
+    WCHAR value[64];
+
+    GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, ARRAY_SIZE(value), path);
+    if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) return 1;
+    if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) return 2;
+    if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) return 0;
+    return 3;
+}
+
+/* The desktop effects (OS-40): glass, shadows, frames and live previews come with a theme that has frames of its own (Aero,
+ * Fluent), and go with one that has not (Luna, Classic, high contrast), so that those look as on Windows XP. The user can do
+ * without them (DesktopEffects, the box in Display Properties). Off means that the values are gone, not 0: programs then get
+ * the answers that they had before there were effects. */
+static const WCHAR shell_key[] = L"Software\\WineExplorer\\Shell";
+static const WCHAR *const effect_values[] =
+{
+    L"DwmService", L"DwmAlpha", L"DwmFrameEffects", L"DwmMaterials", L"TaskbarThumbnails", L"AltTabThumbnails", L"TaskbarPeek",
+    L"Composition"
+};
+
+static BOOL effects_allowed(void)
+{
+    DWORD value = 1, size = sizeof(value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, shell_key, L"DesktopEffects", RRF_RT_REG_DWORD, NULL, &value, &size) || value;
+}
+
+static BOOL composition_set(void)
+{
+    DWORD value, size = sizeof(value);
+
+    return !RegGetValueW(HKEY_CURRENT_USER, shell_key, L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size);
+}
+
+static void apply_desktop_effects(const WCHAR *path)
+{
+    BOOL on = theme_frame_style(path) != 3 && !theme_high_contrast(path) && effects_allowed();
+    DWORD one = 1;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(effect_values); i++)
+    {
+        if (on) RegSetKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i], REG_DWORD, &one, sizeof(one));
+        else RegDeleteKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i]);
+    }
+}
+
 /* DWM frame style and colorization from the theme file (DWM P13) */
 static void apply_dwm_settings(const WCHAR *path)
 {
     WCHAR value[64];
-    DWORD frame_style = 3;
+    DWORD frame_style = theme_frame_style(path);
     HKEY key;
 
-    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
-     * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do. */
-    GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, sizeof(value)/sizeof(WCHAR), path);
-    if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) frame_style = 1;
-    else if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) frame_style = 2;
-    else if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) frame_style = 0;
+    apply_desktop_effects(path);
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
     {
         RegSetValueExW(key, L"DwmFrameStyle", 0, REG_DWORD, (const BYTE *)&frame_style, sizeof(frame_style));
@@ -701,12 +750,57 @@ void theme_get_current(THEME_CONFIG *config)
     *config = current_theme;
 }
 
+/* the taskbar reloads the shell and turns composition itself on or off */
+static void announce_theme(void)
+{
+    HWND tray;
+
+    if ((tray = FindWindowW(L"Shell_TrayWnd", NULL))) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
+}
+
+/* Whether the theme in use has desktop effects; *on is the user's choice. */
+BOOL theme_get_desktop_effects(BOOL *on)
+{
+    WCHAR path[MAX_PATH];
+
+    *on = effects_allowed();
+    read_current_theme(path);
+    return path[0] && theme_frame_style(path) != 3 && !theme_high_contrast(path);
+}
+
+static void announce_desktop_effects(void)
+{
+    SendNotifyMessageW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0);
+    announce_theme();
+}
+
+/* Not the user's choice, which stays: the shell cannot show the effects here. The values are missing then, and theme_init
+ * tries it again. */
+void theme_drop_desktop_effects(void)
+{
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(effect_values); i++) RegDeleteKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i]);
+    announce_desktop_effects();
+}
+
+void theme_set_desktop_effects(BOOL on)
+{
+    WCHAR path[MAX_PATH];
+    DWORD value = !!on;
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, shell_key, L"DesktopEffects", REG_DWORD, &value, sizeof(value));
+    read_current_theme(path);
+    if (!path[0]) return;
+    apply_desktop_effects(path);
+    announce_desktop_effects();
+}
+
 BOOL theme_apply_file(const WCHAR *path)
 {
     THEME_CONFIG config;
     WCHAR resolved[MAX_PATH];
     DWORD attrs;
-    HWND tray;
 
     if (!path || !*path) return FALSE;
     if (theme_resolve_path(path, resolved, MAX_PATH))
@@ -716,7 +810,7 @@ BOOL theme_apply_file(const WCHAR *path)
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return FALSE;
     if (!theme_load_file(path, &config) || !theme_apply(&config)) return FALSE;
     /* Reload the shell after all registry sections and wallpaper are applied. */
-    if ((tray = FindWindowW(L"Shell_TrayWnd", NULL))) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
+    announce_theme();
     return TRUE;
 }
 
@@ -776,54 +870,6 @@ void theme_play_sound(const WCHAR *event_name)
     }
 }
 
-/* The system colors are cached by every process; another process (explorer /theme) changed them in the registry.
- * Without a visual style the colors of the registry are the ones to show: take them over in this process. */
-void theme_sync_colors(void)
-{
-    static const struct { const WCHAR *name; int index; } colors[] =
-    {
-        { L"Scrollbar", COLOR_SCROLLBAR }, { L"Background", COLOR_BACKGROUND }, { L"ActiveTitle", COLOR_ACTIVECAPTION },
-        { L"InactiveTitle", COLOR_INACTIVECAPTION }, { L"Menu", COLOR_MENU }, { L"Window", COLOR_WINDOW },
-        { L"WindowFrame", COLOR_WINDOWFRAME }, { L"MenuText", COLOR_MENUTEXT }, { L"WindowText", COLOR_WINDOWTEXT },
-        { L"TitleText", COLOR_CAPTIONTEXT }, { L"ActiveBorder", COLOR_ACTIVEBORDER }, { L"InactiveBorder", COLOR_INACTIVEBORDER },
-        { L"AppWorkSpace", COLOR_APPWORKSPACE }, { L"Hilight", COLOR_HIGHLIGHT }, { L"HilightText", COLOR_HIGHLIGHTTEXT },
-        { L"ButtonFace", COLOR_BTNFACE }, { L"ButtonShadow", COLOR_BTNSHADOW }, { L"GrayText", COLOR_GRAYTEXT },
-        { L"ButtonText", COLOR_BTNTEXT }, { L"InactiveTitleText", COLOR_INACTIVECAPTIONTEXT }, { L"ButtonHilight", COLOR_BTNHIGHLIGHT },
-        { L"ButtonDkShadow", COLOR_3DDKSHADOW }, { L"ButtonLight", COLOR_3DLIGHT }, { L"InfoText", COLOR_INFOTEXT },
-        { L"InfoWindow", COLOR_INFOBK },
-        { L"HotTrackingColor", COLOR_HOTLIGHT }, { L"GradientActiveTitle", COLOR_GRADIENTACTIVECAPTION },
-        { L"GradientInactiveTitle", COLOR_GRADIENTINACTIVECAPTION }, { L"MenuHilight", COLOR_MENUHILIGHT },
-        { L"MenuBar", COLOR_MENUBAR },
-    };
-    static BOOL syncing;
-    INT indices[ARRAY_SIZE(colors)];
-    COLORREF values[ARRAY_SIZE(colors)];
-    unsigned int i, n = 0;
-    HKEY key;
-
-    if (syncing || IsThemeActive()) return;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Colors", 0, KEY_READ, &key)) return;
-    for (i = 0; i < ARRAY_SIZE(colors); i++)
-    {
-        WCHAR text[32];
-        DWORD size = sizeof(text), r, g, b;
-        WCHAR *end;
-
-        if (!lstrcmpW(colors[i].name, L"ButtonAlternateFace")) continue;
-        if (RegQueryValueExW(key, colors[i].name, NULL, NULL, (BYTE *)text, &size)) continue;
-        r = wcstoul(text, &end, 10);
-        g = wcstoul(end, &end, 10);
-        b = wcstoul(end, &end, 10);
-        indices[n] = colors[i].index;
-        values[n++] = RGB(r, g, b);
-    }
-    RegCloseKey(key);
-    if (!n) return;
-    syncing = TRUE;
-    SetSysColors(n, indices, values);
-    syncing = FALSE;
-}
-
 /* read the active theme back from the registry, so the shell knows the wallpaper, icons and Start menu style */
 void theme_reload(void)
 {
@@ -848,7 +894,13 @@ void theme_reload(void)
 
 void theme_init(HWND hwnd_main)
 {
+    WCHAR path[MAX_PATH];
+
     main_window = hwnd_main;
+    /* a theme chosen before themes had effects, or effects that the last session could not show; values that are there are left
+     * alone, also a 0 set by hand. Not in Safe Mode, which has no effects */
+    read_current_theme(path);
+    if (path[0] && !wex_safe_mode() && !composition_set() && theme_frame_style(path) != 3) apply_desktop_effects(path);
     /* uxtheme already activated the visual style in this process */
     theme_reload();
 }

@@ -10,6 +10,7 @@
 # When MOK_PASSWORD_FILE (on /run or inside TARGET) and ESP_PART are both given, vintner install is invoked with
 # --secure-boot B --mok-password-file <path in chroot>; the file's content is never read or logged here.
 # The packages are read from /setup/vintner (WEX_VINTNER_DEBS). Everything goes to TARGET/var/log/vintner-install.log.
+# With WEX_SETUP_STATUS_FD=3, descriptor 3 gets a line for each part, in Setup's words.
 # Exit status 0 only when the disk now starts through Vintner Boot and the stock loader is gone.
 set -eu
 
@@ -31,7 +32,13 @@ echo "=== $(date -u '+%Y-%m-%d %H:%M:%S') Vintner Boot: disk $DISK, root $ROOT_P
 
 in_target() {
     chroot "$TARGET" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
-        DEBIAN_FRONTEND=noninteractive "$@"
+        DEBIAN_FRONTEND=noninteractive "$@" 3>&-
+}
+
+# What Setup does now, for the log and for the status line of its screen, which textsetup draws from descriptor 3
+say() {
+    echo "--- $1"
+    if [ "${WEX_SETUP_STATUS_FD:-}" = 3 ]; then echo "$1" >&3 || true; fi
 }
 
 ESP_MOUNTED=false
@@ -85,7 +92,7 @@ fi
 mkdir -p "$TARGET$WORK"
 cp "$core" "$TARGET$WORK/vintner-core.deb"
 cp "$platform" "$TARGET$WORK/vintner-platform.deb"
-echo "--- installing vintner-core"
+say "Setup is installing the start-up files..."
 in_target dpkg -i "$WORK/vintner-core.deb"
 
 # 2. vintner install reads the payloads from the unpacked vintner-platform, which is installed afterwards, once any
@@ -103,7 +110,7 @@ fi
 echo "--- kernel options: $(cat "$TARGET/etc/kernel/cmdline")"
 
 # 4. The copied initramfs is the live system's (live-boot is purged now): build the installed system's own.
-echo "--- update-initramfs"
+say "Setup is making the start-up files for this computer..."
 in_target update-initramfs -u -k all
 
 # 5. Mounts: boot storage, the ESP (a BIOS install does not mount it), and efivarfs for the NVRAM boot entry (the
@@ -155,6 +162,7 @@ if [ -n "$MOK_PW_FILE" ] && [ -n "$ESP_PART" ]; then
     set -- "$@" --secure-boot B --mok-password-file "$MOK_PW_CHROOT"
 fi
 set -- "$@" --recovery-title "WineExplorer Recovery Console"
+say "Setup is installing the boot loader..."
 echo "--- vintner install --disk $DISK --firmware $firmware $*"
 in_target vintner install --disk "$DISK" --firmware "$firmware" --target / --esp /boot/efi --boot-storage "$BS_DIR" \
     --payload-dir "$WORK/platform/usr/lib/vintner/payloads" --update-initramfs "$@"
@@ -164,5 +172,5 @@ if in_target dpkg-query -W -f='${Status}\n' grub-pc 2>/dev/null | grep -q 'insta
     echo "grub-pc is still installed"
     exit 1
 fi
-echo "--- installing vintner-platform"
+say "Setup is completing the start-up files..."
 in_target dpkg -i "$WORK/vintner-platform.deb"

@@ -40,8 +40,36 @@ it its owner. With a machine root on a file system of its own this last case is 
 
 Outside an update the same rule holds for `system.reg` and the saved control sets (`wex-lastgood`), `/etc/locale.gen`, `ntbtlog.txt`, the lists of
 Group Policy, `smb.conf`, `krb5.conf` and `nsswitch.conf` at a domain join, a user's `~/.dmrc`, `/etc/default/keyboard` and `/etc/default/locale`,
-the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`). An installation whose stage
-file is empty all the same begins OOBE again when the template prefix is linked to the machine root, else GUI-mode Setup (`wex_setup_stage`).
+the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`).
+
+## An installation that is cut off
+
+The file `/etc/wineexplorer/setup/stage` names what the next start begins again. The text mode writes the first stage, the two runners the others;
+`setup.exe` and `oobe.exe` write none (until batch 1275 `setup.exe` wrote `oobe` before the machine root was made, and `oobe.exe` removed the file before
+the runner had cleaned up).
+
+| Stage | Who | A start after a cut in it |
+|---|---|---|
+| `gui` | `wex-gui-setup.sh` | `setup.exe` asks its questions again, with a new template prefix: a cut while Wine made it leaves empty program files, which Wine keeps (B361) |
+| `machine` | `wex-gui-setup.sh` | no questions; settings published, template prefix and machine root made again from where they are |
+| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup`, and the first logon of each account copies the template again, since the contents of its files may not have reached the disk; the prefix that is there is put aside (`.wine.backup-DATE.XXXXXX`), never removed: it can be an old system's, when the text mode left the file system intact |
+| `cleanup` | `wex-oobe.sh` | the installation's account, files and rights go; the stage file last, then the logon screen comes |
+
+`setup-machine-root.sh` moves the template's `windows` folder into the machine root last, after the registry: without the folder everything before it is
+done again, with it everything before it is there. What it copies is on the disk (`sync -f`) before the source goes. In the second start session 0 can be
+starting beside the runner: `wex-setup.service` comes after it, and setup waits until it runs or does not run before it touches the registry (B81). `oobe` without the file `stage-oobe` is from an older `setup.exe` and means `machine`; any other content
+means `machine` when the template belongs to the machine root already, else `gui` (`wex_setup_stage`). A cut while `oobe.exe` makes the
+accounts: it has noted each name before (`setup/accounts-begun`), `wex-oobe.sh` makes what is missing (home folder, group, template's files; a half prefix
+is put aside), and `oobe.exe` completes the same accounts. Nothing is removed. Not covered: the file of a new account in
+`/var/lib/AccountsService/users` (session and picture) can stay empty after a cut in the two seconds after `oobe.exe` was done; the logon works, with
+the defaults.
+
+**A step that fails.** The stage stays, nothing restarts by itself (a full disk would do that for ever), and Setup's text screen on tty1 says why:
+"Setup could not complete the installation", the last line of what the step said, the log's name; ENTER restarts and the stage goes on. The same for
+an Xorg that does not start and a `setup.exe` or `oobe.exe` that ends early (`wex_setup_failed`, from the EXIT trap of both runners). For an unattended
+installation the line "Setup could not complete the installation: ..." is in the journal of `wex-setup.service` or `wex-oobe.service` and on the first
+serial port at once, and the unit has failed. While the machine's files are made the same screen says "Setup is completing the installation"
+(`wex-setup-screen@.service`, `wex-advanced-options --setup-screen`).
 
 **Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
 versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a
@@ -78,6 +106,10 @@ from what is left of it, else from `accountsd.conf`, else the defaults (`sudo`, 
 (`wex-setup-machine`) say so. **Everything else is refused as before:** a whole file with a wrong line, a file that somebody else owns or can
 write, a link. The scripts that ask for the machine root (`wex_machine_root`) take no line without its end either, and other values only from
 the shared reader (`wex_sysrun_value`).
+
+When the machine root is not the default one, a `sysrun.conf` that does not name it any more (missing, cut off before its line, a key twice, or
+writable by others) stops setup before it changes anything: session 0's drop-in still has the root, and setup names both
+(`WEX_MACHINE_ROOT` says which). Setup also stops when session 0 runs on another root than the one it is for.
 
 ## A session 0 that does not run
 

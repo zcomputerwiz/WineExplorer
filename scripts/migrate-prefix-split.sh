@@ -51,8 +51,7 @@ fi
 
 # Ensure wineserver is not running for this prefix
 if command -v wineserver >/dev/null 2>&1; then
-    WINEPREFIX="$TARGET_PFX" wineserver -k 2>/dev/null || true
-    sleep 1
+    WINEPREFIX="$TARGET_PFX" wex_end_wineserver wineserver || { echo "Error: Wine still runs for $TARGET_PFX; nothing was changed." >&2; exit 1; }
 fi
 
 # Measure original size

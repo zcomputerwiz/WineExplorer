@@ -8,10 +8,18 @@ After=local-fs.target
 Before=display-manager.service wex-oobe.service wex-setup.service systemd-user-sessions.service
 ConditionPathExists=/usr/sbin/locale-gen
 
+# four more tries within the hour (a full disk, a package manager at work); the logon screen does not wait for those
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/wex-locale-gen
-TimeoutSec=300
+# A locale takes minutes on a slow processor, and one that is ended halfway is not there: with a fixed limit it would never
+# be, at any start. It is ended when it has done nothing for 2 minutes (wex-while-working), or after an hour.
+ExecStart=/usr/local/sbin/wex-while-working 120 3600 /usr/local/sbin/wex-locale-gen
+TimeoutStartSec=65min
+Restart=on-failure
+RestartSec=1min
 
 [Install]
 WantedBy=multi-user.target

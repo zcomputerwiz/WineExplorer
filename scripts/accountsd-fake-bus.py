@@ -35,6 +35,24 @@ next_uid = [2000]
 def log(**kw):
     with open(logfile, 'a') as f:
         f.write(json.dumps(kw) + '\n')
+    # LOGFILE.thenfail "OP METHOD": METHOD fails from the moment OP was asked for
+    try:
+        with open(logfile + '.thenfail') as f:
+            op, method = f.read().split()
+    except (OSError, ValueError):
+        return
+    if kw.get('op') == op:
+        with open(logfile + '.fail', 'w') as f:
+            f.write(method)
+
+
+def slowly():
+    """LOGFILE.slowall: every call to AccountsService that uses this takes so many seconds"""
+    try:
+        with open(logfile + '.slowall') as f:
+            time.sleep(float(f.read()))
+    except OSError:
+        pass
 
 
 def add(name, uid, full='', admin=False, locked=False, system=False):
@@ -68,13 +86,35 @@ for n in filter(None, os.environ.get('FAKE_BLANK', '').split(',')):
 
 
 def injected(method):
-    """LOGFILE.fail lists the methods that fail now (F2); LOGFILE.slow makes SetRealName take 12 s (F6)"""
+    """LOGFILE.fail lists the methods that fail now (F2); LOGFILE.slow makes SetRealName take 12 s (F6). LOGFILE.lost lists methods
+    whose next call is not answered in time, once each."""
+    try:
+        with open(logfile + '.lost') as f:
+            lost = f.read().split()
+    except OSError:
+        lost = []
+    if method in lost:
+        lost.remove(method)
+        with open(logfile + '.lost', 'w') as f:
+            f.write(' '.join(lost))
+        log(op='lost', method=method)
+        raise dbus.exceptions.DBusException('too late', name='org.freedesktop.DBus.Error.NoReply')
     try:
         with open(logfile + '.fail') as f:
             if method in f.read().split():
                 raise dbus.exceptions.DBusException('injected failure', name='org.freedesktop.Accounts.Error.Failed')
     except OSError:
         pass
+
+
+def late():
+    """LOGFILE.late: so many seconds for CreateUser, in which nothing is answered, as with the real service while useradd copies
+    /etc/skel. The caller gets the error of a call that waited too long at once, unless there is LOGFILE.quiet."""
+    try:
+        with open(logfile + '.late') as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return 0
 
 
 def path_of(name):
@@ -91,6 +131,7 @@ class User(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
     def Get(self, iface, prop):
+        injected('Get')
         u = self.u()
         if prop == 'Uid': return dbus.UInt64(u['uid'])
         if prop == 'UserName': return dbus.String(u['name'])
@@ -119,6 +160,16 @@ class User(dbus.service.Object):
         self.u()['icon'] = copy
 
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='s')
+    def SetXSession(self, name):
+        injected('SetXSession')
+        log(op='SetXSession', user=self.name, value=str(name))
+
+    @dbus.service.method('org.freedesktop.Accounts.User', in_signature='b')
+    def SetAutomaticLogin(self, v):
+        injected('SetAutomaticLogin')
+        log(op='SetAutomaticLogin', user=self.name, value=bool(v))
+
+    @dbus.service.method('org.freedesktop.Accounts.User', in_signature='s')
     def SetRealName(self, name):
         log(op='SetRealName', user=self.name, value=str(name))
         if os.path.exists(logfile + '.slow'):
@@ -128,6 +179,7 @@ class User(dbus.service.Object):
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='i')
     def SetAccountType(self, t):
         injected('SetAccountType')
+        slowly()
         log(op='SetAccountType', user=self.name, value=int(t))
         self.u()['type'] = int(t)
 
@@ -148,7 +200,14 @@ class User(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='s')
     def SetUserName(self, name):
-        log(op='SetUserName', user=self.name, value=str(name))
+        injected('SetUserName')
+        # what the account map's tool would find now (the helper's --state-dir is beside the log)
+        try:
+            with open(os.path.join(os.path.dirname(logfile), 'state', 'rename')) as f:
+                note = f.read()
+        except OSError:
+            note = None
+        log(op='SetUserName', user=self.name, value=str(name), note=note)
         u = users.pop(self.name)
         u['name'] = str(name)
         users[str(name)] = u
@@ -157,7 +216,10 @@ class User(dbus.service.Object):
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='ss')
     def SetPassword(self, password, hint):
         injected('SetPassword')
+        slowly()
         log(op='SetPassword', user=self.name, value=str(password))
+        # the whole shadow field, with the "!" of a disabled account or without it (measured on Debian 13)
+        self.u()['locked'] = str(password).startswith('!')
         self.u()['blank'] = False
         self.u()['wasblank'] = False
 
@@ -191,6 +253,7 @@ class Accounts(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts', in_signature='s', out_signature='o')
     def FindUserByName(self, name):
+        injected('FindUserByName')
         if os.path.exists(logfile + '.slowfind'):
             time.sleep(12)
         if str(name) not in users:
@@ -205,16 +268,27 @@ class Accounts(dbus.service.Object):
                 return dbus.ObjectPath(path_of(n))
         raise dbus.exceptions.DBusException('no such user', name='org.freedesktop.Accounts.Error.Failed')
 
-    @dbus.service.method('org.freedesktop.Accounts', in_signature='ssi', out_signature='o')
-    def CreateUser(self, name, full, t):
+    @dbus.service.method('org.freedesktop.Accounts', in_signature='ssi', out_signature='o', async_callbacks=('answer', 'fail'))
+    def CreateUser(self, name, full, t, answer, fail):
         name = str(name)
+        slowly()
         log(op='CreateUser', user=name, full=str(full), type=int(t))
         if name in users:
-            raise dbus.exceptions.DBusException('exists', name='org.freedesktop.Accounts.Error.UserExists')
+            fail(dbus.exceptions.DBusException('exists', name='org.freedesktop.Accounts.Error.UserExists'))
+            return
+        seconds, quiet = late(), os.path.exists(logfile + '.quiet')
+        if seconds and not quiet:
+            fail(dbus.exceptions.DBusException('too late', name='org.freedesktop.DBus.Error.NoReply'))
+            bus.flush()
+        time.sleep(seconds)
         add(name, next_uid[0], str(full), admin=(int(t) == 1))
+        if os.environ.get('FAKE_PASSWD'):
+            with open(os.environ['FAKE_PASSWD'], 'a') as f:
+                f.write('%s:x:%d:%d::/home/%s:/bin/sh\n' % (name, next_uid[0], next_uid[0], name))
         next_uid[0] += 1
         make(name)
-        return dbus.ObjectPath(path_of(name))
+        if quiet or not seconds:
+            answer(dbus.ObjectPath(path_of(name)))
 
     @dbus.service.method('org.freedesktop.Accounts', in_signature='xb')
     def DeleteUser(self, uid, remove):
@@ -303,8 +377,32 @@ class Systemd(dbus.service.Object):
         return dbus.ObjectPath('/org/freedesktop/systemd1/job/1')
 
 
+class Timedate(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, '/org/freedesktop/timedate1')
+
+    @dbus.service.method('org.freedesktop.timedate1', in_signature='sb')
+    def SetTimezone(self, zone, interactive):
+        injected('SetTimezone')
+        log(op='SetTimezone', value=str(zone))
+
+
+class Hostname(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, '/org/freedesktop/hostname1')
+
+    @dbus.service.method('org.freedesktop.hostname1', in_signature='sb')
+    def SetStaticHostname(self, name, interactive):
+        injected('SetStaticHostname')
+        log(op='SetStaticHostname', value=str(name))
+
+
+# (the last two for setup.exe, scripts/setup-slow-check.sh)
 names = [dbus.service.BusName(n, bus) for n in
-         ('org.freedesktop.Accounts', 'org.freedesktop.login1', 'org.freedesktop.systemd1')]
+         ('org.freedesktop.Accounts', 'org.freedesktop.login1', 'org.freedesktop.systemd1', 'org.freedesktop.timedate1',
+          'org.freedesktop.hostname1')]
+Timedate()
+Hostname()
 Accounts()
 Login()
 Session()

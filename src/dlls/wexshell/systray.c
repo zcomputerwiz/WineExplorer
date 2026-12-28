@@ -27,6 +27,7 @@
 
 #include <wine/debug.h>
 #include <wine/list.h>
+#include <wine/wex_hotkey.h>
 
 #include "explorer_private.h"
 #include "shellres.h"
@@ -34,12 +35,15 @@
 #include "desktop_view.h"
 #include "shellfolders.h"
 #include "resource.h"
+#include "restrictions.h"
+#include "taskbar_props.h"
 #include "wexres.h"
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexwayland.h"
 #include "linux_windows.h"
 #include "toasts.h"
+#include "appmenu.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(systray);
 
@@ -53,10 +57,11 @@ WINE_DEFAULT_DEBUG_CHANNEL(systray);
 #define IDHK_FIND           0x1f9
 #define IDHK_SYS_PROPERTIES 0x1fd
 #define IDHK_DESKTOP        0x1fe
-#define IDHK_LOCK           0x1ff
+#define IDHK_LOCK           WEX_IDHK_LOCK
 #define IDHK_ATTENTION      0x200   /* Ctrl+Alt+Delete */
 #define IDHK_TASKMGR        0x201   /* Ctrl+Shift+Esc */
 #define TRAY_MINIMIZE_ALL_UNDO 416
+#define TRAY_PROPERTIES 413
 
 struct notify_data_icon
 {
@@ -605,6 +610,7 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_AUTOHIDE 9998
 #define IDT_THEMEREDRAW 9997
 #define IDT_ICON_AGING 9996
+#define IDT_FULLSCREEN_GONE 9993   /* while the taskbar is lowered: is the full-screen window still there? (B408) */
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
 /* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
@@ -714,20 +720,20 @@ static void place_start_button(void)
 static void position_taskbar(void)
 {
     TASKBAR_SETTINGS *s = taskbar_settings_get();
-    int screen_w = GetSystemMetrics( SM_CXSCREEN ), screen_h = GetSystemMetrics( SM_CYSCREEN );
+    int screen_h = GetSystemMetrics( SM_CYSCREEN );
     int total = tray_top + tray_height;
     int y = (s->autohide && taskbar_hidden) ? screen_h - 2 : screen_h - total;
     /* like Windows XP: the taskbar only takes its place out of the work area when it stays on top and does not hide */
-    RECT work = { 0, 0, screen_w, (s->autohide || !s->always_on_top) ? screen_h : screen_h - total }, current;
+    BOOL reserves = !s->autohide && s->always_on_top;
+    RECT shown = { 0, screen_h - total, tray_width, screen_h };
 
-    appbar_publish_reservation(tray_window, ABE_BOTTOM, (s->autohide || !s->always_on_top) ? 0 : total);
+    appbar_publish_reservation(tray_window, ABE_BOTTOM, reserves ? total : 0);
     SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, y,
                   tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | (fullscreen_app ? SWP_NOZORDER : 0) );
     if (fullscreen_app) lower_tray();   /* showing it again puts it at the top of the non-topmost band, above the window */
     /* Off-screen auto-hide pixels cannot be reused when the tray is revealed. */
     RedrawWindow( tray_window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
-    if (SystemParametersInfoW( SPI_GETWORKAREA, 0, &current, 0 ) && !EqualRect( &current, &work ))
-        SystemParametersInfoW( SPI_SETWORKAREA, TRUE, &work, SPIF_SENDCHANGE );   /* TRUE: maximized windows follow */
+    appbar_taskbar_placed( &shown, reserves );
 }
 
 static void autohide_tick(void)
@@ -809,7 +815,12 @@ struct fs_eval
     HWND target;        /* the window the taskbar stays below, NULL: restored */
     BOOL was_on;
     BOOL skipped;       /* a 0x8004 with window 0: nothing was evaluated */
+    BOOL restored;      /* the taskbar was put back: what SetWindowPos returned, the extended style before and after it */
+    BOOL result;
+    DWORD ex_before, ex_after;
 };
+
+#define FS_TRIGGER_AGAIN 0xd0d1   /* no SHELLHOOK code: the taskbar was put back by the timer, after a first try that did not work */
 
 static struct fs_eval fs_ring[64];
 static unsigned int fs_ring_count;
@@ -892,6 +903,44 @@ static void lower_tray(void)
     if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
 }
 
+static BOOL tray_wants_topmost(void)
+{
+    const TASKBAR_SETTINGS *s = taskbar_settings_get();
+
+    return s->always_on_top || s->autohide;
+}
+
+/* the taskbar gets its place back. What ends the timer is that it has it, not that it was asked for (B408): a window can stay
+ * behind although SetWindowPos says that it worked */
+static void restore_tray( struct fs_eval *eval )
+{
+    BOOL want = tray_wants_topmost();
+
+    eval->restored = TRUE;
+    eval->ex_before = GetWindowLongW( tray_window, GWL_EXSTYLE );
+    eval->result = SetWindowPos( tray_window, want ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    eval->ex_after = GetWindowLongW( tray_window, GWL_EXSTYLE );
+    if (want && !(eval->ex_after & WS_EX_TOPMOST)) SetTimer( tray_window, IDT_FULLSCREEN_GONE, 1000, NULL );
+    else KillTimer( tray_window, IDT_FULLSCREEN_GONE );
+}
+
+/* the timer after a restore that did not work. Only a try that works is written to the ring, the others would fill it */
+static void restore_tray_again(void)
+{
+    struct fs_eval eval = {0};
+
+    if (!tray_wants_topmost() || (GetWindowLongW( tray_window, GWL_EXSTYLE ) & WS_EX_TOPMOST))
+    {
+        KillTimer( tray_window, IDT_FULLSCREEN_GONE );
+        return;
+    }
+    restore_tray( &eval );
+    if (!(eval.ex_after & WS_EX_TOPMOST)) return;
+    QueryPerformanceCounter( &eval.time );
+    eval.trigger = FS_TRIGGER_AGAIN;
+    fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)] = eval;
+}
+
 static void dump_fs_ring(void);
 static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 {
@@ -935,20 +984,20 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
         fullscreen_hwnd = foreground;
         fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
         lower_tray();
+        /* the end of the window is told (by its program, by the server when that was killed) and looked at once each time. Once in a
+         * test all of these looks left the taskbar behind (B408): it looks again until it is back */
+        SetTimer( tray_window, IDT_FULLSCREEN_GONE, 1000, NULL );
         /* Windows 10 (probe a7): a full-screen popup that gets a caption through SetWindowLong + SWP_FRAMECHANGED, same rectangle,
          * gives topmost back: Wine's EVENT_OBJECT_LOCATIONCHANGE for the remembered window covers it (CASE=fstaskbar, caption round,
          * passes with a 10 s timer in place of the event, so no timer is kept) */
     }
     else
     {
-        TASKBAR_SETTINGS *s = taskbar_settings_get();
-
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
         /* fullscreen_hwnd stays while it is valid: the FULLSCREENENTER of the window that restored the taskbar (Windows
          * 10 probe, case 19) must not lower it again, and the remembered window itself lowers it when it is first again */
-        SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        restore_tray( eval );
     }
 }
 
@@ -995,6 +1044,13 @@ static void dump_fs_ring(void)
                         (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
                         e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on, e->skipped ? " (skipped: window 0)" : "" );
         WriteFile( file, line, len, &len, NULL );
+        if (e->restored)
+        {
+            len = snprintf( line, sizeof(line), "            put back%s: SetWindowPos returned %d, style %#lx before, %#lx after: %s\r\n",
+                            e->trigger == FS_TRIGGER_AGAIN ? " by the timer" : "", e->result, e->ex_before, e->ex_after,
+                            (e->ex_after & WS_EX_TOPMOST) ? "topmost" : "NOT topmost" );
+            WriteFile( file, line, len, &len, NULL );
+        }
     }
     CloseHandle( file );
 }
@@ -2623,6 +2679,12 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
                 toggle_desktop();
                 break;
             }
+            /* Windows' own number; the Control Panel sends it */
+            if (LOWORD(wparam) == TRAY_PROPERTIES && !shell_restricted( L"NoSetTaskbar" ))
+            {
+                taskbar_props_show( hwnd );
+                break;
+            }
         }
         break;
 
@@ -2690,8 +2752,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_THEMECHANGED:
         /* the icon packs belong to the theme: reload them everywhere */
+        composition_follow_theme();
         theme_reload();
-        theme_sync_colors();
         shellres_reset();
         shellres_sync_shell_icons();
         shellres_reload_shell_icons();
@@ -2702,6 +2764,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         SetTimer( hwnd, IDT_THEMEREDRAW, 300, NULL );
         /* fall through */
     case WM_SETTINGCHANGE:
+        if (msg == WM_SETTINGCHANGE && wparam == SPI_SETWORKAREA) break;   /* the shell's own (appbar.c), or a program's: that one stays until a bar changes */
         /* not inside the program's SystemParametersInfo call: the theme takes a while */
         if (msg == WM_SETTINGCHANGE && wparam == SPI_SETHIGHCONTRAST) PostMessageW( hwnd, WM_TRAY_HIGHCONTRAST, 0, 0 );
         if (msg == WM_SETTINGCHANGE && lparam && !lstrcmpiW( (const WCHAR *)lparam, L"UserAccount" ))
@@ -2790,6 +2853,16 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         break;
 
     case WM_TIMER:
+        if (wparam == IDT_FULLSCREEN_GONE)
+        {
+            if (!fullscreen_app) restore_tray_again();
+            else if (!IsWindow( fullscreen_hwnd ))
+            {
+                abn_update( 0, NULL );
+                update_fullscreen_app( 0, NULL );
+            }
+            return 0;
+        }
         if (wparam == IDT_ICON_AGING)
         {
             KillTimer(hwnd, IDT_ICON_AGING);
@@ -2993,4 +3066,5 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     /* As the XP taskbar does once it exists: programs with a notification icon add it again (a shell that started
      * after them, or again after it ended and was restarted) */
     if (enable_taskbar) PostMessageW( HWND_BROADCAST, RegisterWindowMessageW( L"TaskbarCreated" ), 0, 0 );
+    if (enable_taskbar) app_menu_start();
 }

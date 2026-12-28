@@ -27,10 +27,13 @@
  *                       error and starting the account map sync when it completes. A second delete of the same account
  *                       while it is pending returns WEXA_BUSY.
  *   WEXA_RENAME_USER    (name, new name)                 -> ()
+ *                       the account keeps its SID: the helper leaves wex-accounts a note first (tools/wex-accounts/rename_note.h)
  *   WEXA_SET_FULLNAME   (name, full name)                -> ()
  *   WEXA_SET_LOCKED     (name, u32 locked)               -> ()
  *   WEXA_SET_TYPE       (name, u32 type)                 -> ()
- *   WEXA_SET_PASSWORD   (name, hash)                     -> ()
+ *   WEXA_SET_PASSWORD   (name, hash[, u32 locked])       -> ()
+ *                       locked: the account is disabled (1) or enabled (0) with it, in one write (absent: it stays as it is). A refusal comes before
+ *                       anything is changed
  *   WEXA_START_SYNC     ()                               -> ()
  * A record: name, full name, u32 uid, u32 type (0 standard, 1 administrator), u32 locked (0 or 1).
  * The password is only ever a crypt(3) SHA-512 hash made by the client (the helper checks its form).

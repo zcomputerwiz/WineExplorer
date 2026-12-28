@@ -23,7 +23,7 @@ done
 
 x86_64-w64-mingw32-gcc -Wall -Werror -I "$SELF_DIR/../src/include" \
     "$SELF_DIR/network-connections-probe.c" \
-    -o "$OUT/probe.exe" || { echo "FAIL compile probe"; exit 1; }
+    -o "$OUT/probe.exe" -lgdi32 || { echo "FAIL compile probe"; exit 1; }
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR
@@ -133,6 +133,27 @@ assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2', 'Update2']
 assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
 assert kns[2].get('psk_flags') == 2 and not kns[2].get('has_psk_in_request'), kns[2]   # drops the refused key
 assert kns[3].get('psk_flags') == 1 and not kns[3].get('has_psk_in_request'), kns[3]
+
+# a changed key is tried in memory (flags 2); the disk gets the profile when the network has accepted the key, and at no other time
+wifi_rows = [r for r in rows if r.get('ssid') and r.get('op') in ('Update2', 'Save')]
+assert all(r['flags'] == (2 if r['op'] == 'Update2' else 1) for r in wifi_rows), wifi_rows
+for ssid in {r['ssid'] for r in wifi_rows}:
+    tried = accepted = False
+    last = ''   # a new key comes after GetSecrets; another Update2 with a key puts the old one back
+    for r in (r for r in rows if r.get('ssid') == ssid):
+        if r['op'] == 'Save':
+            assert accepted, 'a key that %s has not accepted is on the disk' % ssid
+            tried = False
+        elif r['op'] == 'AddAndActivateConnection' or (r['op'] == 'Update2' and last == 'GetSecrets'):
+            assert not (tried and accepted), 'the key that %s has accepted is not on the disk' % ssid
+            tried, accepted = True, False
+        elif r['op'] == 'Update2':
+            tried = accepted = False
+        elif r['op'] == 'Connected':
+            accepted = True
+        last = r['op']
+    assert not (tried and accepted), 'the key that %s has accepted is not on the disk' % ssid
+assert any(r['op'] == 'Save' for r in wifi_rows)
 PY
 grep -q 'wrongpass\|correctpass\|hotspotsecret' "$OUT/bus.log" "$OUT/online.log" "$OUT/scan.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"
@@ -200,6 +221,24 @@ cat "$OUT/nores.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/nores.txt" && pass "no-resolved probe" || bad "no-resolved probe"
 stop_bus
 
+# 2a. A saved network with WPA3 stays one when its password is changed, whatever access point of that name comes first; with
+# WPA2 a new password could be guessed from what is sent. Only a network that is seen with WPA2 alone is saved so
+start_bus || { echo "FAIL start_bus (WPA3)"; exit 1; }
+FAKE_SAE=1 start_fake || { cat "$OUT/fake.err"; echo "FAIL start_fake (WPA3)"; exit 1; }
+BEFORE_SAE=$(wc -l <"$OUT/bus.log")
+./wine "$OUT/probe.exe" sae >"$OUT/sae.txt" 2>"$OUT/sae.log"
+cat "$OUT/sae.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/sae.txt" && pass "WPA3 probe" || bad "WPA3 probe"
+python3 - "$OUT/bus.log" "$BEFORE_SAE" <<'PY' && pass "a new password keeps WPA3" || bad "a new password and WPA3"
+import json, sys
+rows = [json.loads(l) for i, l in enumerate(open(sys.argv[1])) if i >= int(sys.argv[2]) and l.strip()]
+def saved(ssid):
+    return [r['settings']['802-11-wireless-security'].get('key-mgmt') for r in rows if r['op'] == 'Update2' and r.get('ssid') == ssid]
+assert saved('Guarded') == ['sae'], 'Guarded: %r' % saved('Guarded')
+assert saved('Moved') == ['wpa-psk'], 'Moved: %r' % saved('Moved')
+PY
+stop_bus
+
 # 3. Without NetworkManager
 start_bus || { echo "FAIL start_bus (offline)"; exit 1; }
 ./wine "$OUT/probe.exe" offline >"$OUT/offline.txt" 2>"$OUT/offline.log"
@@ -230,6 +269,15 @@ dialog status wlan0 "Wireless Network Connection Status"
 dialog properties wlan0 "Wireless Network Connection Properties"
 dialog repair wlan0 "Repair Wireless Network Connection"
 dialog wireless "" "Connect to Wireless Network"
+# its texts are not cut off. rundll32 is no DPI-aware program: at 120 and 144 dpi the same picture is enlarged
+timeout 60 ./server/wineserver -w
+timeout 60 ./wine rundll32.exe "$entry" wireless >/dev/null 2>&1 &
+for _ in $(seq 120); do xwininfo -root -tree 2>/dev/null | grep -qF '"Connect to Wireless Network"' && break; sleep 0.25; done
+sleep 2   # the networks come after the window
+./wine "$OUT/probe.exe" fits "Connect to Wireless Network" >"$OUT/fits.txt" 2>/dev/null
+grep FAIL "$OUT/fits.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/fits.txt" && pass "no text of the wireless dialog is cut off" || bad "texts of the wireless dialog"
+./server/wineserver -k
 stop_bus
 
 [ "$FAIL" = 0 ] && { echo "PASS network-connections-check"; exit 0; }

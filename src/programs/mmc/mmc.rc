@@ -47,3 +47,7 @@ IDI_MMC ICON mmc.ico
 4 WINE_DATA_FILE compmgmt.msc
 /* @makedep: eventvwr.msc */
 5 WINE_DATA_FILE eventvwr.msc
+/* @makedep: services.msc */
+6 WINE_DATA_FILE services.msc
+/* @makedep: lusrmgr.msc */
+7 WINE_DATA_FILE lusrmgr.msc

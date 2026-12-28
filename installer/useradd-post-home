@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# /etc/shadow-maint/useradd-post.d/50-wineexplorer-home: useradd has made the account $SUBJECT. A folder of that name which the system
+# before this one left in /home is given to it (OS-146). An error is only noted: the account is there, and useradd would report it as
+# failed; "wex-home-handover --pending" tries again.
+[ "$ACTION" = useradd ] && [ -n "$SUBJECT" ] && [ -e /home/.previous-owners ] || exit 0
+/usr/local/sbin/wex-home-handover "$SUBJECT" 2>&1 | /usr/bin/logger -t wex-home-handover -p auth.notice
+exit 0

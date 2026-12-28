@@ -38,6 +38,8 @@ if [ "${WEX_MACHINE:-}" = 1 ]; then
   catalog="$WINEPREFIX/drive_c/ProgramData/WineExplorer/appx-catalog"
 fi
 leftovers() { { ls -A "$store" 2>/dev/null; ls -A "$catalog" 2>/dev/null; } | wc -l; }
+# every file and record of the installed packages, with size and time
+contents() { find "$store" "$catalog" -mindepth 1 -printf '%p %s %T@\n' 2>/dev/null | sort; }
 
 w "$run/wineboot.log" wineboot -i || { note "FAIL wineboot"; exit 1; }
 mkdir -- "$WINEPREFIX/drive_c/u1out" "$run/pkg"
@@ -76,9 +78,16 @@ for arch in x64 x86; do
     full=$(tr -d '\r' < "$run/$arch-$case-install.log" | sed -n 's/^Installed //p')
     aumid=$(tr -d '\r' < "$run/$arch-$case-install.log" | sed -n 's/^Application: //p')
     if [ "$rc" != 0 ] || [ -z "$full" ] || [ -z "$aumid" ]; then note "FAIL $arch $case install (exit $rc)"; overall=1; continue; fi
-    # a second install of the same package is refused and changes nothing
-    w "$run/$arch-$case-again.log" wexappx install --development $mflag "Z:$run/pkg/$arch-$case.appx"; [ $? != 0 ]; check $? "$arch $case second install refused"
-    w "$run/$arch-$case-list.log" wexappx list $mflag; tr -d '\r' < "$run/$arch-$case-list.log" | grep -q -x -F "$full"; check $? "$arch $case listed"
+    # as on Windows (docs/uwp/PACKAGE_UPDATES.md): the same file once more is a success that changes nothing, the same version with
+    # other contents is refused (0x80073CFB, of which the shell sees the low byte)
+    before=$(contents)
+    w "$run/$arch-$case-again.log" wexappx install --development $mflag "Z:$run/pkg/$arch-$case.appx"; rc=$?
+    [ "$rc" = 0 ] && [ "$(contents)" = "$before" ]; check $? "$arch $case second install changes nothing"
+    # (missing_dll only lacks a file of positive)
+    other=positive; [ "$case" = positive ] && other=missing_dll
+    w "$run/$arch-$case-other.log" wexappx install --development $mflag "Z:$run/pkg/$arch-$other.appx"; rc=$?
+    [ "$rc" = $((0x80073cfb & 255)) ] && [ "$(contents)" = "$before" ]; check $? "$arch $case other contents of the same version refused"
+    w "$run/$arch-$case-list.log" wexappx list $mflag; tr -d '\r' < "$run/$arch-$case-list.log" | grep -x -F "$full" >/dev/null; check $? "$arch $case listed"
     [ -f "$store/$full/[Content_Types].xml" ] && [ -f "$store/$full/Assets/note.txt" ]; check $? "$arch $case files extracted"
     w "$run/$arch-$case-launch.log" "$fixture/$arch/launcher.exe" "$aumid" "$case" "C:\\u1out\\$arch-$case.txt" "$full"; rc=$?
     text="$WINEPREFIX/drive_c/u1out/$arch-$case.txt"

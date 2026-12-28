@@ -65,6 +65,10 @@ struct power_can_params { DWORD action; DWORD result; DWORD err; };
 struct power_do_params { DWORD action; DWORD err; };
 struct battery_get_params { WEX_BATTERY info; DWORD err; };
 struct hostname_get_params { WEX_HOSTNAME info; DWORD err; };
+struct release_get_params { WEX_RELEASE info; DWORD err; };
+C_ASSERT( sizeof(WEX_RELEASE) == 368 && FIELD_OFFSET(WEX_RELEASE, version) == 32 && FIELD_OFFSET(WEX_RELEASE, stage) == 64 &&
+          FIELD_OFFSET(WEX_RELEASE, build) == 96 && FIELD_OFFSET(WEX_RELEASE, package) == 112 && FIELD_OFFSET(WEX_RELEASE, text) == 208 );
+extern NTSTATUS release_get( void *args );
 /* B216: which of the linked sessions (their servers' pids and accounts' uids) is seat0's active logind session (its
  * index, or ~0) */
 #define WEX_CONSOLE_MAX_SESSIONS 256
@@ -85,6 +89,7 @@ struct update_action_params { DWORD value, err; };
 struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
+struct net_wifi_state_params { DWORD state; DWORD err; };
 struct net_scan_wifi_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
 struct net_disconnect_params { DWORD err; };
 struct net_enable_params { DWORD err; };
@@ -95,7 +100,7 @@ struct net_get_ip_params { char key[64]; WEX_NET_IP ip; DWORD err; };
 struct net_set_ip_params { char key[64]; WEX_NET_IP ip; DWORD which; char message[512]; DWORD err; };
 struct net_action_params { char key[64]; DWORD action; DWORD reason; char message[512]; DWORD err; };
 struct net_rename_params { char key[64]; char name[128]; char message[512]; DWORD err; };
-struct net_join_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD reason; char message[512]; DWORD err; };
+struct net_join_wifi_params { char ssid[64]; char passphrase[128]; DWORD flags; DWORD reason; char message[512]; DWORD err; };
 struct dns_flush_params { DWORD err; };
 struct display_get_params { WEX_DISPLAY display; DWORD err; };
 struct display_set_params { WEX_DISPLAY_MODE mode; BOOL persist; DWORD err; };
@@ -145,7 +150,7 @@ struct users_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; 
 struct locale_set_params { char locale[64]; char layout[64]; DWORD err; };
 struct keyboard_set_now_params { char model[32]; char layout[64]; char variant[64]; char options[64]; DWORD err; };
 struct root_pass_set_params { char password[WEX_PASSWORD_UTF8_MAX]; DWORD err; };
-struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[WEX_PASSWORD_UTF8_MAX]; DWORD err; };
+struct user_create_params { char name[64]; char real_name[128]; int account_type; BOOL begun; char password[WEX_PASSWORD_UTF8_MAX]; DWORD err; };
 struct user_set_session_params { char name[64]; char session[64]; BOOL autologin; DWORD err; };
 struct greeter_params { char text[512]; DWORD value; DWORD err; };
 struct greeter_read_params { ULONG64 buffer; DWORD size; DWORD timeout; DWORD err; };
@@ -288,7 +293,7 @@ extern const struct wm_backend_ops wayland_wm_backend;
 extern BOOL wayland_wm_native_environment(char wayland[108], char xdisplay[128]);
 #endif
 
-struct composition_params { BOOL enabled; DWORD err; };
+struct composition_params { BOOL enabled; DWORD err; DWORD slow_ms; /* a frame that takes longer is slow, 0: none is */ };
 extern NTSTATUS composition_set(void *args);
 extern NTSTATUS composition_get(void *args);
 struct composition_shadow_params { UINT64 window; BOOL shadow; DWORD err; };
@@ -304,7 +309,8 @@ extern NTSTATUS composition_peek(void *args);
 struct composition_clock_wait_params { UINT64 generation; DWORD timeout_ms; };
 extern NTSTATUS composition_clock_wait(void *args);
 /* x11wm calls these with x_mutex held; Display/XEvent stay on the Unix side. */
-extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled);
+extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled, DWORD slow_ms);
+extern DWORD compose_ended(void);   /* the error when composition ended by itself since the last call */
 extern BOOL compose_enabled(void);
 extern DWORD compose_shadow(unsigned long window, BOOL shadow);
 extern void compose_active(unsigned long window);
@@ -406,8 +412,13 @@ struct monitor_timeout_params { DWORD seconds, err; };
 struct power_info_get_params { WEX_POWER_INFO info; DWORD err; };
 struct power_profile_set_params { char profile[32]; DWORD err; };
 struct sleep_delay_params { BOOL hold, pending; DWORD err; };
+struct power_hold_params { BOOL hold; DWORD err; };   /* idle_inhibit, monitor_hold; idle_reset (without hold) */
+struct execution_state_params { BOOL open_event; DWORD state, display_count, system_count, event, err; };
 extern NTSTATUS idle_get(void *args);
+extern NTSTATUS idle_reset(void *args);
 extern NTSTATUS monitor_timeout_set(void *args);
+extern NTSTATUS monitor_hold(void *args);
+extern NTSTATUS execution_state_get(void *args);
 /* polkit's authentication agent (unixlib.c): the helper that checks a password (password.c) */
 extern int polkit_authorize( const char *user, const char *cookie, const char *password );
 

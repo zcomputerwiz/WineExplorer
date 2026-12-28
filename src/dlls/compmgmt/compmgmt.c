@@ -5,7 +5,8 @@
  * lists its children), a hosted snap-in (Device Manager, a child window of this one) or a snap-in that is not there (the
  * node is shown grayed, and its result pane says why).
  *
- * The same window with only one snap-in is that snap-in's own console: eventvwr.msc shows Event Viewer as the root.
+ * The same window with only one snap-in is that snap-in's own console, with the snap-in as the root of the tree: eventvwr.msc,
+ * services.msc and lusrmgr.msc.
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
@@ -68,6 +69,17 @@ static const struct { int parent; enum kind kind; } nodes[] =
 };
 #define NODE_COUNT ARRAY_SIZE(nodes)
 #define EVENTS_NODE 2
+#define USERS_NODE 4
+#define SERVICES_NODE 12
+
+/* the consoles of this window: the whole tree first */
+static const struct console { int node; UINT title, root, about; const WCHAR *file; } consoles[] =
+{
+    { 0, IDS_APPNAME, IDS_NODE_BASE, 0, L"compmgmt" },
+    { EVENTS_NODE, IDS_EVT_TITLE, IDS_EVT_ROOT, IDS_EVT_ABOUT, L"eventvwr" },
+    { USERS_NODE, IDS_NODE_BASE + USERS_NODE, IDS_LUG_ROOT, IDS_LUG_ABOUT, L"lusrmgr" },
+    { SERVICES_NODE, IDS_NODE_BASE + SERVICES_NODE, IDS_SVC_ROOT, IDS_SVC_ABOUT, L"services" },
+};
 
 /* the entries below Event Viewer are the logs events.c knows: this plus their index is what the tree has for them */
 #define LOG_NODE 0x1000
@@ -103,10 +115,18 @@ const WCHAR *cm_string( UINT id )
     return text;
 }
 
+static const struct console *cm_console( void )
+{
+    unsigned int i;
+
+    for (i = ARRAY_SIZE(consoles) - 1; i; i--) if (consoles[i].node == cm.root) break;
+    return &consoles[i];
+}
+
 /* the console's name, for titles and questions */
 static const WCHAR *cm_title( void )
 {
-    return cm_string( cm.root == EVENTS_NODE ? IDS_EVT_TITLE : IDS_APPNAME );
+    return cm_string( cm_console()->title );
 }
 
 static int stock_image( HIMAGELIST list, SHSTOCKICONID id, int fallback )
@@ -157,7 +177,7 @@ static HTREEITEM insert_item( HTREEITEM parent, const WCHAR *text, int image, in
 
 static HTREEITEM add_node( int node )
 {
-    const WCHAR *name = cm_string( node && node == cm.root ? IDS_EVT_ROOT : IDS_NODE_BASE + node );
+    const WCHAR *name = cm_string( node == cm.root ? cm_console()->root : IDS_NODE_BASE + node );
 
     return insert_item( node == cm.root ? TVI_ROOT : cm.items[nodes[node].parent], name, node_image( node ), node );
 }
@@ -322,7 +342,7 @@ BOOL cm_offer_elevation( HWND owner )
     /* the programs of the system folder, not whatever the current directory has under those names */
     n = GetSystemDirectoryW( program, ARRAY_SIZE(program) - 12 );
     if (!n || n >= ARRAY_SIZE(program) - 12) return FALSE;
-    swprintf( console, ARRAY_SIZE(console), L"\"%ls\\%ls.msc\"", program, cm.root == EVENTS_NODE ? L"eventvwr" : L"compmgmt" );
+    swprintf( console, ARRAY_SIZE(console), L"\"%ls\\%ls.msc\"", program, cm_console()->file );
     wcscat( program, L"\\mmc.exe" );
     if ((INT_PTR)ShellExecuteW( owner, L"runas", program, console, NULL, SW_SHOWNORMAL ) <= 32) return FALSE;
     /* not at once: the caller may be a page of a property sheet, which goes on using its data after the notification */
@@ -756,8 +776,8 @@ static BOOL run_console( HWND parent, const WCHAR *machine, int show, int root )
     hwnd = CreateWindowExW( 0, wc.lpszClassName, cm_title(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 560,
                             parent, NULL, compmgmt_module, NULL );
     if (!hwnd) return FALSE;
-    if (root == EVENTS_NODE)
-        ModifyMenuW( GetMenu( hwnd ), IDM_ABOUT, MF_BYCOMMAND | MF_STRING, IDM_ABOUT, cm_string( IDS_EVT_ABOUT ) );
+    if (cm_console()->about)
+        ModifyMenuW( GetMenu( hwnd ), IDM_ABOUT, MF_BYCOMMAND | MF_STRING, IDM_ABOUT, cm_string( cm_console()->about ) );
     ShowWindow( hwnd, show ? show : SW_SHOWNORMAL );
     UpdateWindow( hwnd );
     while (GetMessageW( &msg, NULL, 0, 0 ) > 0)
@@ -784,6 +804,22 @@ BOOL WINAPI CompMgmt_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *mac
 BOOL WINAPI EventVwr_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
 {
     return run_console( parent, machine, show, EVENTS_NODE );
+}
+
+/***********************************************************************
+ *              Services_ExecuteW (COMPMGMT.@)
+ */
+BOOL WINAPI Services_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
+{
+    return run_console( parent, machine, show, SERVICES_NODE );
+}
+
+/***********************************************************************
+ *              LocalUsers_ExecuteW (COMPMGMT.@)
+ */
+BOOL WINAPI LocalUsers_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
+{
+    return run_console( parent, machine, show, USERS_NODE );
 }
 
 /***********************************************************************

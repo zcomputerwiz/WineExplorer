@@ -242,7 +242,8 @@ static void find_logs( void )
     for (i = 0; i < ARRAY_SIZE(standard); i++) add_view( standard[i], FALSE, standard[i], FALSE );
     if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, EVENTLOG_KEY, 0, KEY_READ, &key )) return;
     for (i = 0; len = ARRAY_SIZE(name), !RegEnumKeyExW( key, i, name, &len, NULL, NULL, NULL, NULL ); i++)
-        if (lstrcmpiW( name, standard[0] ) && lstrcmpiW( name, standard[1] ) && lstrcmpiW( name, standard[2] ))
+        if (lstrcmpiW( name, standard[0] ) && lstrcmpiW( name, standard[1] ) && lstrcmpiW( name, standard[2] ) &&
+            lstrcmpiW( name, L"Parameters" ))   /* the key of every service, also of this one */
             add_view( name, FALSE, name, FALSE );
     RegCloseKey( key );
 }
@@ -2002,7 +2003,14 @@ static LRESULT CALLBACK pane_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
         stop();
         while (PeekMessageW( &pending, hwnd, WM_EVT_NEWS, WM_EVT_NEWS, PM_REMOVE ))
+        {
+            if (pending.message == WM_QUIT)   /* comes through every filter; it is for the console's loop */
+            {
+                PostQuitMessage( (int)pending.wParam );
+                break;
+            }
             evt_free_news( (struct evt_news *)pending.lParam );
+        }
         ev.current = -2;
         ev.loaded = ev.reading = ev.complete = FALSE;
         ev.status = 0;

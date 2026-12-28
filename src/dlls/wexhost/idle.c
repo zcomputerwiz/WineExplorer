@@ -22,7 +22,9 @@
 
 /* The X server counts input of every program, Linux ones included, which Wine's GetLastInputInfo does not: its SYNC
  * extension has the counter IDLETIME (libXext, which winex11 needs anyway; libXss is not needed for it). DPMS turns the
- * monitor off by the server's own count. A Wayland session has neither: ERROR_NOT_SUPPORTED. */
+ * monitor off by the server's own count. A Wayland session has neither: ERROR_NOT_SUPPORTED.
+ * With libXss the monitor is held by XScreenSaverSuspend: the server forgets it when the shell ends, and other programs may
+ * hold the monitor at the same time. Without libXss DPMS is off meanwhile. */
 
 #if 0
 #pragma makedep unix
@@ -46,7 +48,9 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winerror.h>
+#include <winternl.h>
 #include "wine/debug.h"
+#include "wine/server.h"
 #include "wexhost_unix.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
@@ -54,7 +58,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
 #ifdef SONAME_LIBX11
 
 #define X11_FUNCS \
-    FUNC(XOpenDisplay) FUNC(XSync)
+    FUNC(XOpenDisplay) FUNC(XSync) FUNC(XResetScreenSaver)
 #define XEXT_FUNCS \
     FUNC(XSyncQueryExtension) FUNC(XSyncInitialize) FUNC(XSyncQueryCounter) FUNC(XSyncListSystemCounters) \
     FUNC(XSyncFreeSystemCounterList)
@@ -68,17 +72,23 @@ static Bool (*pDPMSCapable)( Display * );
 static int (*pDPMSEnable)( Display * );
 static int (*pDPMSDisable)( Display * );
 static int (*pDPMSSetTimeouts)( Display *, unsigned short, unsigned short, unsigned short );
+/* libXss, optional */
+static Bool (*pXScreenSaverQueryExtension)( Display *, int *, int * );
+static void (*pXScreenSaverSuspend)( Display *, Bool );
 
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static BOOL loaded;
 static pthread_mutex_t idle_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Display *display;            /* our own connection, kept: the shell asks twice a minute */
 static XSyncCounter idle_counter;   /* None without one */
-static BOOL has_dpms;
+static BOOL has_dpms, has_suspend;
+static unsigned short dpms_seconds;   /* what monitor_timeout_set was told */
+static BOOL held;
 
 static void load_libraries( void )
 {
     void *x11 = dlopen( SONAME_LIBX11, RTLD_NOW ), *xext = dlopen( "libXext.so.6", RTLD_NOW );
+    void *xss = dlopen( "libXss.so.1", RTLD_NOW );
 
     if (!x11 || !xext) return;
 #define FUNC(name) if (!(p##name = dlsym( x11, #name ))) return;
@@ -88,6 +98,11 @@ static void load_libraries( void )
     XEXT_FUNCS
     FUNC(DPMSQueryExtension) FUNC(DPMSCapable) FUNC(DPMSEnable) FUNC(DPMSDisable) FUNC(DPMSSetTimeouts)
 #undef FUNC
+    if (xss)
+    {
+        pXScreenSaverQueryExtension = dlsym( xss, "XScreenSaverQueryExtension" );
+        pXScreenSaverSuspend = dlsym( xss, "XScreenSaverSuspend" );
+    }
     loaded = TRUE;
 }
 
@@ -109,7 +124,8 @@ static BOOL connect_display( void )
         pXSyncFreeSystemCounterList( counters );
     }
     has_dpms = pDPMSQueryExtension( display, &event, &error ) && pDPMSCapable( display );
-    TRACE( "idle counter %lx, DPMS %d\n", idle_counter, has_dpms );
+    has_suspend = pXScreenSaverQueryExtension && pXScreenSaverSuspend && pXScreenSaverQueryExtension( display, &event, &error );
+    TRACE( "idle counter %lx, DPMS %d, suspend %d\n", idle_counter, has_dpms, has_suspend );
     return TRUE;
 }
 
@@ -137,22 +153,15 @@ NTSTATUS idle_get( void *args )
     return STATUS_SUCCESS;
 }
 
-NTSTATUS monitor_timeout_set( void *args )
+NTSTATUS idle_reset( void *args )
 {
-    struct monitor_timeout_params *params = args;
-    unsigned short seconds = min( params->seconds, 65535 );
+    struct power_hold_params *params = args;
 
     params->err = ERROR_NOT_SUPPORTED;
     pthread_mutex_lock( &idle_mutex );
-    if (connect_display() && has_dpms)
+    if (connect_display())
     {
-        /* the session script turned DPMS off (xset -dpms), so that nothing blanks without a power scheme */
-        if (seconds)
-        {
-            pDPMSEnable( display );
-            pDPMSSetTimeouts( display, seconds, seconds, seconds );
-        }
-        else pDPMSDisable( display );
+        pXResetScreenSaver( display );
         pXSync( display, False );
         params->err = ERROR_SUCCESS;
     }
@@ -160,7 +169,73 @@ NTSTATUS monitor_timeout_set( void *args )
     return STATUS_SUCCESS;
 }
 
+/* idle_mutex held */
+static void set_dpms( unsigned short seconds )
+{
+    /* the session script turned DPMS off (xset -dpms), so that nothing blanks without a power scheme */
+    if (seconds)
+    {
+        pDPMSEnable( display );
+        pDPMSSetTimeouts( display, seconds, seconds, seconds );
+    }
+    else pDPMSDisable( display );
+    pXSync( display, False );
+}
+
+NTSTATUS monitor_timeout_set( void *args )
+{
+    struct monitor_timeout_params *params = args;
+
+    params->err = ERROR_NOT_SUPPORTED;
+    pthread_mutex_lock( &idle_mutex );
+    if (connect_display() && has_dpms)
+    {
+        dpms_seconds = min( params->seconds, 65535 );
+        if (!held || has_suspend) set_dpms( dpms_seconds );
+        params->err = ERROR_SUCCESS;
+    }
+    pthread_mutex_unlock( &idle_mutex );
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS monitor_hold( void *args )
+{
+    struct power_hold_params *params = args;
+    BOOL hold = !!params->hold;
+
+    params->err = ERROR_NOT_SUPPORTED;
+    pthread_mutex_lock( &idle_mutex );
+    if (connect_display() && (has_suspend || has_dpms))
+    {
+        if (hold != held)   /* the X server counts the calls */
+        {
+            held = hold;
+            if (!has_suspend) set_dpms( hold ? 0 : dpms_seconds );
+            else
+            {
+                pXScreenSaverSuspend( display, hold );
+                pXSync( display, False );
+            }
+        }
+        params->err = ERROR_SUCCESS;
+    }
+    pthread_mutex_unlock( &idle_mutex );
+    return STATUS_SUCCESS;
+}
+
 #else /* SONAME_LIBX11 */
+
+NTSTATUS idle_reset( void *args )
+{
+    ((struct power_hold_params *)args)->err = ERROR_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS monitor_hold( void *args )
+{
+    ((struct power_hold_params *)args)->err = ERROR_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS idle_get( void *args )
 {
@@ -179,3 +254,23 @@ NTSTATUS monitor_timeout_set( void *args )
 }
 
 #endif
+
+/* the requests of the Windows programs in this session, which the wineserver keeps */
+NTSTATUS execution_state_get( void *args )
+{
+    struct execution_state_params *params = args;
+    NTSTATUS status;
+
+    SERVER_START_REQ( get_session_execution_state )
+    {
+        req->open_event = params->open_event;
+        status = wine_server_call( req );
+        params->state = reply->state;
+        params->display_count = reply->display_seq;
+        params->system_count = reply->system_seq;
+        params->event = reply->event;
+    }
+    SERVER_END_REQ;
+    params->err = status ? ERROR_GEN_FAILURE : params->open_event && !params->event ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
+    return STATUS_SUCCESS;
+}

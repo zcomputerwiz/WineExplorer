@@ -32,6 +32,7 @@
  *   caps connections|handles|subs  fill one per-account cap; prints how many were granted and the refusal
  *   notify LOG SECONDS             wait for one record written to LOG
  *   hold LOG SECONDS               a handle and a subscription that reconnect after a restart of the service
+ *   classic LOG FILE               advapi32's own OpenEventLog, and BackupEventLog to FILE when it gives a handle
  *   sqos                           the client's open asks for identification level only (prints the flags)
  *   tokenview                      this caller's token as session 0's services see it (tokenview=STATUS user= owner=
  *                                  sy= ba= integrity= syaccess=), for the link-bound token hardening */
@@ -477,6 +478,18 @@ int main( int argc, char **argv )
             pos += rec->Length + 8;
         }
         printf( "openbackup=0 records=%lu\n", (unsigned long)count );
+        return 0;
+    }
+    if (!strcmp( argv[1], "classic" ) && argc == 4)
+    {
+        HANDLE log = OpenEventLogA( NULL, argv[2] );
+        DWORD err = log ? 0 : GetLastError();
+        BOOL ret = log && BackupEventLogA( log, argv[3] );
+        DWORD why = log && !ret ? GetLastError() : 0;
+
+        printf( "classic=%lu backup=%d file=%d why=%lu\n", (unsigned long)err, ret,
+                GetFileAttributesA( argv[3] ) != INVALID_FILE_ATTRIBUTES, (unsigned long)why );
+        if (log) CloseEventLog( log );
         return 0;
     }
     if (!strcmp( argv[1], "caps" ) && argc == 3) return caps_test( argv[2] );

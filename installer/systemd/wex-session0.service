@@ -15,6 +15,8 @@ Before=display-manager.service
 # can log on (B363). A sync that fails or hangs does not hold this up: the watcher and the timer try again
 Wants=wex-accounts.service
 After=wex-accounts.service
+# the machine root's file system, when it is one of its own: without it the server would begin a new, empty registry
+RequiresMountsFor=/var/lib/wineexplorer/machine
 
 [Service]
 # the server tells systemd when it can serve (sd_notify READY=1): its socket listens, the machine registry is loaded and

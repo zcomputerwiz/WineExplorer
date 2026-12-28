@@ -15,8 +15,41 @@
 #   x11fx         the X11 composer's corner, shadow and backdrop pixels, compared with a run on BASE (printed, not run):
 #                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
+#   wifivm        the first start's wireless networks in a VM with simulated adapters: scripts/lab/wifi-vm.sh (printed, not run)
+#   desk:NAME     a test of the desktop with real windows on a screen of its own, declared below (printed, not run; wex-harness.sh runs them, step desk)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
+
+# The desk tests: @NAME, its seconds (measured on 2026-12-26 and 27 with two others beside it), when it runs, its script in
+# scripts/wexbuild-root (or ../ for scripts), its variables. W, OUT and WINEPREFIX come from the caller, for SESSION=wayland COMP too;
+# LUNA (the folder with the built Luna.msstyles) adds Luna to effects, effects-32 and shell-dpi. scripts/lab/desk-tests.sh gives all
+# of them, runs three at a time, and fails for a script that is not in the tree. When:
+#   batch   in every batch: it is what a user meets first, or changes far away have broken it
+#   files   when a path below names it
+#   full    every few batches, with all the others: the same rows for the other width, or facts that only a new table changes;
+#           and when a path below names it
+@start-looks           111  batch  x11-start-looks.sh
+@altgr-keys            157  batch  altgr-keys.sh SESSION=x11
+@effects               193  batch  theme-effects.sh PART=themes
+@effects-guards        451  files  theme-effects.sh PART=guards
+@effects-wayland       261  files  theme-effects.sh SESSION=wayland
+@effects-32            193  full   theme-effects.sh PART=themes BITS=32
+@shell-dpi             270  files  x11-shell-dpi.sh
+@shell-dpi-32          272  full   x11-shell-dpi.sh BITS=32
+@start-looks-32        111  full   x11-start-looks.sh BITS=32
+@fluent-32             190  full   x11-fluent-style.sh BITS=32
+@dwm-frame-32          565  full   x11-dwm-frame.sh PROBE_CC=i686-w64-mingw32-gcc
+@altgr-keys-wayland    167  files  altgr-keys.sh SESSION=wayland
+@key-codes             391  files  x11-key-codes.sh
+@layout-wayland        253  files  wayland-layout-change.sh
+@layout-wayland-codes  235  full   wayland-layout-change.sh ROWS=codes
+@theme-hosted          134  files  hosted-theme-change.sh SESSION=x11
+@theme-hosted-wayland  130  files  hosted-theme-change.sh SESSION=wayland
+@metrics-change        124  files  x11-metrics-change.sh
+@max-caption            57  files  x11-max-caption.sh
+# PipeWire is what Debian 13 has; PulseAudio answers the same calls. The parts power and sleep need the screen of a VM
+@sound                 179  files  ../audio-power-check.sh PARTS="devices card sound" SOUND_SERVER=pipewire
+@sound-pulse           165  full   ../audio-power-check.sh PARTS="devices card sound"
 
 docs/*                                  none
 *.md                                    none
@@ -38,6 +71,13 @@ scripts/dwm-adopt-probe.c              normalsuite
 scripts/test_broker_e1s18.sh            normalsuite
 scripts/eventlog-*                      normalsuite
 scripts/accounts-probe.c                normalsuite
+# (these need a build: W=BUILD bash scripts/polkit-agent-check.sh, W=BUILD bash scripts/service-slow-check.sh)
+scripts/polkit-agent-*                  none
+scripts/service-slow-*                  none
+scripts/service-start-order-*           none
+# (Search on a folder, 75 s: W=BUILD bash scripts/wexbuild-root/x11-search-folder.sh)
+scripts/search-folder-probe.c           none
+scripts/wexbuild-root/x11-search-folder.sh none
 scripts/accounts-fake-helper.py         normalsuite
 scripts/test_e1s6_transport.sh          lab
 scripts/e1s10_issue_probe.c             lab
@@ -45,9 +85,14 @@ scripts/lab/system-tier-t1.sh           t1suite
 scripts/lab/r8-lab-build.sh             lab
 scripts/lab/wex-run.sh                  none
 scripts/lab/wex-test.sh                 none
-scripts/lab/test-map.txt                none
+scripts/lab/test-map.txt                py:scripts/test_desk_tests.py
+scripts/lab/desk-tests.sh               py:scripts/test_desk_tests.py
+scripts/test_desk_tests.py              py:scripts/test_desk_tests.py
 scripts/lab/wex-batch.sh                none
-scripts/lab/wex-make.sh                 none
+scripts/lab/wex-make.sh                 py:scripts/test_package_versions.py
+scripts/lib/wine-source-date.sh         py:scripts/test_package_versions.py
+src/include/wexpatience.h               sh:scripts/test_patience.sh
+scripts/test_patience.sh                sh:scripts/test_patience.sh
 tests/wam/*                             normalsuite
 tests/uwp/*                             normalsuite
 
@@ -60,6 +105,7 @@ scripts/lab/wexgpo-*                    none
 scripts/lab/gpolab-*                    none
 scripts/lab/wex-suite-only.sh           none
 scripts/lab/vm-prune.sh                 none
+scripts/lab/old-disk.sh                 none
 installer/systemd/wex-accountsd*        py:scripts/test_accountsd_units.py,gpolab
 installer/systemd/wex-accounts-sync*    py:scripts/test_accountsd_units.py,gpolab
 installer/polkit/49-wexaccounts.rules   py:scripts/test_accountsd_units.py,gpolab
@@ -68,6 +114,12 @@ tools/wex-accountsd/*                   py:scripts/test_accountsd.py
 scripts/test_accountsd.py               py:scripts/test_accountsd.py
 scripts/accountsd-fake-bus.py           py:scripts/test_accountsd.py
 # protected data and the password (docs/DPAPI_SECRETS.md 4.9.11); its lab tests (test-pam.sh, test-recover.sh, wex-bkrp's) are run by hand
+# (packages that are the same when built twice: installer/tests/test-packages-twice.sh, by hand, with a Wine build;
+# Wine itself: installer/tests/test-wine-twice.sh, by hand, 45 minutes)
+installer/package-*.sh                  py:scripts/test_package_versions.py,py:scripts/test_safemode.py,sh:scripts/test_protect_package.sh,chain,sh:scripts/refactor/check-package-source.sh
+scripts/refactor/check-package-source.sh sh:scripts/refactor/check-package-source.sh
+installer/configure-wine.sh             py:scripts/test_package_versions.py
+scripts/test_package_versions.py        py:scripts/test_package_versions.py
 installer/stage-protect.sh              sh:scripts/test_protect_package.sh
 installer/pam/wexprotect                sh:scripts/test_protect_package.sh
 installer/systemd/wex-protect-recover.* sh:scripts/test_protect_package.sh
@@ -85,7 +137,8 @@ scripts/gpedit-model-test.c             sh:scripts/test_gpedit_model.sh
 scripts/test_gpupdate_users.sh          sh:scripts/test_gpupdate_users.sh
 installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,sh:scripts/test_put_whole.sh,normalsuite,gpolab
 installer/scripts/wex-domain-state.sh   normalsuite,gpolab
-scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh
+scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh sh:scripts/test_register_profiles_temp.sh
+scripts/test_register_profiles_temp.sh   sh:scripts/test_register_profiles_temp.sh
 installer/tests/test-register-profiles.sh sh:installer/tests/test-register-profiles.sh
 installer/scripts/wex-gpupdate.sh       sh:scripts/test_gpupdate_users.sh,normalsuite,gpolab
 scripts/wex-domain-admit-pam.sh         gpolab
@@ -106,6 +159,59 @@ src/dlls/gpedit/*                       sh:scripts/test_gpedit_model.sh,normalsu
 src/dlls/wexgpstore/*                   normalsuite,gpolab
 src/dlls/wexjoin/*                      normalsuite,gpolab
 src/dlls/sysdm.cpl/*                    normalsuite,image,gpolab
+
+# the desktop: a change of these tests runs them, not the normal suite
+scripts/altgr-keys-*                    desk:altgr-keys,desk:altgr-keys-wayland
+scripts/wexbuild-root/altgr-keys.sh     desk:altgr-keys,desk:altgr-keys-wayland
+scripts/key-codes-*                     desk:key-codes,desk:layout-wayland-codes
+scripts/wexbuild-root/x11-key-codes.sh  desk:key-codes
+scripts/dead-key*                       desk:layout-wayland
+scripts/wexbuild-root/wayland-layout-change.sh  desk:layout-wayland
+scripts/start-looks-probe.c             desk:start-looks
+scripts/wexbuild-root/x11-start-looks.sh  desk:start-looks
+scripts/shell-dpi-probe.c               desk:shell-dpi
+scripts/wexbuild-root/x11-shell-dpi.sh  desk:shell-dpi
+scripts/theme-effects-probe.c           desk:effects,desk:effects-guards,desk:effects-wayland
+scripts/wexbuild-root/theme-effects.sh  desk:effects,desk:effects-guards,desk:effects-wayland
+scripts/wexbuild-root/hosted-theme-change.sh  desk:theme-hosted,desk:theme-hosted-wayland
+scripts/metrics-change-probe.c          desk:metrics-change
+scripts/wexbuild-root/x11-metrics-change.sh  desk:metrics-change
+scripts/caption-row-probe.c             desk:max-caption
+scripts/wexbuild-root/x11-max-caption.sh  desk:max-caption
+scripts/audio-power-check.*             desk:sound
+scripts/fake-sound-card.c               desk:sound
+# the keyboard. In server/queue.c the state of the keys changes, in win32u the messages are made from it
+wine:server/queue.c                     normalsuite,t1suite,lab,desk:altgr-keys,desk:altgr-keys-wayland
+wine:dlls/winex11.drv/keyboard.c        image,desk:altgr-keys,desk:key-codes
+wine:dlls/winewayland.drv/wayland_keyboard.c  image,desk:altgr-keys-wayland,desk:layout-wayland
+wine:include/wine/wex_layout_keys.h     image,desk:altgr-keys,desk:key-codes,desk:layout-wayland,desk:layout-wayland-codes
+wine:dlls/win32u/input.c                image,desk:altgr-keys,desk:altgr-keys-wayland,desk:key-codes,desk:layout-wayland
+wine:dlls/riched20/*                    image,desk:altgr-keys
+# win32u hands the messages of frames and glass to the programs; a wrong one there has left black windows
+wine:dlls/win32u/message.c              image,desk:altgr-keys,desk:effects,desk:effects-wayland
+wine:dlls/win32u/defwnd.c               image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
+wine:dlls/win32u/dce.c                  image,desk:effects,desk:effects-wayland
+wine:dlls/win32u/window.c               image,desk:effects,desk:effects-wayland
+wine:dlls/win32u/sysparams.c            image,desk:metrics-change,desk:shell-dpi,desk:start-looks
+wine:dlls/uxtheme/*                     image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
+wine:dlls/dwmapi/*                      image,desk:effects,desk:effects-guards,desk:effects-wayland
+wine:programs/explorer/dwmhost.c        image,desk:effects,desk:effects-guards,desk:effects-wayland
+wine:programs/wineboot/*                normalsuite,image,desk:shell-dpi
+src/dlls/themeui/*                      image,desk:effects,desk:effects-guards,desk:effects-wayland
+src/dlls/wexshell/dwm_bridge.c          image,desk:effects,desk:effects-guards,desk:effects-wayland
+src/dlls/wexshell/desktop.c             image,desk:effects,desk:effects-guards,desk:effects-wayland,desk:start-looks
+src/dlls/wexshell/desktop_view.c        image,desk:start-looks,desk:shell-dpi
+src/dlls/wexshell/startmenu*            image,desk:start-looks,desk:shell-dpi
+src/dlls/wexshell/shell_dpi.*           image,desk:shell-dpi
+src/dlls/wexshell/taskband.c            image,desk:shell-dpi
+src/dlls/wexshell/toolbars.c            image,desk:shell-dpi
+src/dlls/wexshell/tray_clock.c          image,desk:shell-dpi
+src/dlls/wexshell/systray.c             image,desk:shell-dpi,desk:sound
+src/dlls/desk.cpl/*                     image,desk:effects,desk:shell-dpi
+src/dlls/mmsys.cpl/*                    image,desk:sound
+src/programs/sndvol32/*                 image,desk:sound
+src/dlls/stobject/*                     image,desk:sound
+src/resources/themes/*                  image,desk:effects,desk:theme-hosted
 
 # the system tier: server, accounts, registry, services, elevation
 wine:server/*                           normalsuite,t1suite,lab
@@ -145,12 +251,14 @@ src/dlls/wexhost/wex-window-v1.xml      normalsuite,sh:scripts/check-wex-protoco
 wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite,sh:scripts/check-wex-protocol-xml.sh
 wexcomp                                  normalsuite,sh:scripts/check-wex-protocol-xml.sh
 # the X11 composer: its pixels before and after (scripts/wexbuild-root/x11-effects-compare.sh)
-src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
+src/dlls/wexhost/compose.c              normalsuite,lab,x11fx,desk:effects,desk:effects-guards
 src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
+src/dlls/wexhost/audio.c                normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,desk:sound,desk:sound-pulse
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/unixlib.c              normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,wifivm
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -163,6 +271,15 @@ wine:include/wine/appservice_broker.h   normalsuite
 scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
+installer/tests/test-setup-stages.sh    sh:installer/tests/test-setup-stages.sh
+installer/tests/test-live-account.sh    sh:installer/tests/test-live-account.sh
+installer/textsetup/liveuser.*          sh:installer/tests/test-live-account.sh,image
+installer/tests/test_previous_system.py py:installer/tests/test_previous_system.py
+installer/tests/test_setup_log.py       py:installer/tests/test_setup_log.py
+installer/live-build/config/includes.chroot/etc/initramfs-tools/* sh:installer/tests/check-trim-hook.sh,chain
+installer/tests/check-trim-hook.sh      sh:installer/tests/check-trim-hook.sh
+installer/useradd-post-home             py:installer/tests/test_previous_system.py,image
+scripts/wex-home-handover.py            py:installer/tests/test_previous_system.py,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
 scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
@@ -170,6 +287,7 @@ scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
 # files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
 scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
 scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-while-working.sh            py:scripts/test_safemode.py,chain
 scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
@@ -178,7 +296,7 @@ scripts/wex-advanced-options.py         py:scripts/test_safemode.py,sh:scripts/t
 scripts/wex-apply-regional.py           py:scripts/test_regional.py,sh:scripts/test_put_whole.sh,chain
 scripts/test_regional.py                py:scripts/test_regional.py
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
-scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
+scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,py:scripts/test_safemode.py,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
@@ -189,6 +307,9 @@ scripts/test_component_*.py             py:scripts/test_component_review.py,py:s
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
 scripts/wexcommon.py                    py:scripts/test_wexcommon.py,sh:scripts/test_put_whole.sh,py:scripts/test_safemode.py,py:scripts/test_regional.py,py:scripts/test_timesync1.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
+# "cmd | grep -q" and the like under pipefail; the harness runs it over every shell script
+scripts/pipefail_check.py               py:scripts/test_pipefail_check.py
+scripts/test_pipefail_check.py          py:scripts/test_pipefail_check.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py
 scripts/wexrootsvc.py                   py:scripts/test_wexrootsvc.py,normalsuite
@@ -200,6 +321,15 @@ scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:script
 
 # User Accounts, Change Password and Windows Security: scripts/user-accounts-check.sh needs a build (the harness runs it in bint)
 src/dlls/nusrmgr.cpl/*                  image
+# Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same; its wireless networks: scripts/setup-wifi-check.sh
+scripts/oobe-fake-coordinator.py        image
+src/programs/oobe/oobe_wifi.c           image,wifivm
+src/programs/oobe/*                     image
+scripts/setup-wifi-check.sh             none
+scripts/net-fake-bus.py                 none
+scripts/lab/wifi-vm*                    wifivm
+src/programs/setup/*                    image
+src/include/wexpatience.h               image
 src/dlls/msgina/*                       py:scripts/test_safemode.py,image
 src/programs/logonui/*                  py:scripts/test_safemode.py,chain
 scripts/password-exchange-test.c        sh:scripts/test_password_exchange.sh
@@ -210,26 +340,32 @@ scripts/user-accounts-*                 none
 scripts/updates-*                       none
 scripts/account-picture-*               none
 scripts/tray-icon-*                     none
+scripts/winver-check.sh                 none
 # events written by programs of session 0: scripts/evtlog-write-check.sh needs a build (the harness runs it in bint)
 wine:include/wine/wex_evtlog_write.h    normalsuite
 scripts/evtlog-write-*                  none
 
 # what the image installs and boots
-installer/systemd/*                     chain
+installer/systemd/wex-setup*            py:scripts/test_safemode.py,sh:scripts/test_machine_root_change.sh,image
+installer/systemd/*                     py:scripts/test_safemode.py,chain
 installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain
 installer/dbus/*                        chain
-installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
+src/programs/setup/*                    sh:installer/tests/test-setup-stages.sh,image
+src/programs/oobe/*                     sh:installer/tests/test-setup-stages.sh,image
+installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,image
+installer/textsetup/*                   py:installer/tests/test_copydirs.py,py:installer/tests/test_previous_system.py,py:installer/tests/test_setup_log.py,py:scripts/test_secureboot.py,image
 installer/*                             image
 vintner/*                               chain
-scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
+scripts/test_machine_root_change.sh     sh:scripts/test_machine_root_change.sh
+scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_machine_root_change.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
 scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain
-scripts/wex-startup-check.sh            chain
+scripts/wex-startup-check.sh            py:scripts/test_safemode.py,chain
 
 # the rest of the product: programs and shell modules are covered by their own Wine tests and the image smoke check
 src/*                                   image

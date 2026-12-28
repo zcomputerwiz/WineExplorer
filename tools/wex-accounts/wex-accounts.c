@@ -6,6 +6,7 @@
 #define WEX_ACCOUNTS_STANDALONE
 #define WEX_ACCOUNTS_TOOL
 #include "../../wine/server/accounts.c"
+#include "rename_note.h"
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -215,18 +216,18 @@ static int check_domain_records( struct account_map *map )
     char out[256], flat[16];
     uint32_t sid[3], rid;
     unsigned int i;
-    int changed = 0, any = 0;
+    int changed = 0;
 
-    for (i = 0; i < map->count; i++) if (map->records[i].domain && map->records[i].active) any = 1;
-    if (map->version != 2 || !any) return 0;
+    /* also without an active record: a logon never changes the map's domain, so nobody of the new one could log on */
+    if (map->version != 2) return 0;
     if (run_wbinfo( out, sizeof(out), "--ping-dc", NULL ) || !winbind_domain( flat, sid )) return 0;
     if (memcmp( sid, map->domain, sizeof(sid) ) || strcmp( flat, map->domain_name ))
     {
-        for (i = 0; i < map->count; i++)
-            if (map->records[i].domain && map->records[i].active) { map->records[i].active = 0; changed = 1; }
+        if (!memcmp( sid, map->machine, sizeof(sid) )) return 0;  /* never a domain (admit_domain_user refuses it too) */
+        for (i = 0; i < map->count; i++) if (map->records[i].domain) map->records[i].active = 0;
         memcpy( map->domain, sid, sizeof(sid) );
         strcpy( map->domain_name, flat );
-        return changed;
+        return 1;
     }
     for (i = 0; i < map->count; i++)
     {
@@ -473,9 +474,10 @@ static int record_domain_groups( int dir, const struct account_map *map, gid_t g
     char sidtext[64], *line, *next, *text = NULL, *keep = NULL;
     uint32_t rids[GROUPS_MAX], sid[3], rid;
     unsigned int count = 0, i, j;
-    size_t length, used = 0, room;
+    size_t length, used = 0;
     int fd = -1, ok = 0;
     FILE *f = NULL;
+    long size;
 
     for (i = 0; i < map->count; i++)
         if (map->records[i].active && map->records[i].domain && !strcmp( map->records[i].name, name ))
@@ -497,12 +499,11 @@ static int record_domain_groups( int dir, const struct account_map *map, gid_t g
         if (count == GROUPS_MAX) return 0;
         rids[count++] = rid;
     }
-    /* the other active domain records' lines stay as they are */
-    room = sizeof(out);
-    if (!(keep = malloc( room ))) return 0;
-    keep[0] = 0;
+    /* the other active domain records' lines stay as they are, all of them */
     if (!read_protected( dir, "domain-groups", group, &text, &length ) && !strncmp( text, "WEXGROUPS 1\n", 12 ))
     {
+        if (!(keep = malloc( length + 1 ))) goto done;
+        keep[0] = 0;
         for (line = text + 12; *line; line = next)
         {
             /* a last line without its newline is a cut file: dropped, since a cut number is another group
@@ -512,18 +513,27 @@ static int record_domain_groups( int dir, const struct account_map *map, gid_t g
             if (strlen( line ) < 33 || !strncmp( line, r->key, 32 )) continue;
             for (j = 0; j < map->count; j++)
                 if (map->records[j].active && map->records[j].domain && !strncmp( map->records[j].key, line, 32 )) break;
-            if (j == map->count || used + strlen( line ) + 2 > room) continue;
-            used += sprintf( keep + used, "%s\n", line );
+            if (j < map->count) used += sprintf( keep + used, "%s\n", line );
         }
     }
     if ((fd = openat( dir, ".domain-groups.new", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600 )) == -1)
         goto done;
     if (fchown( fd, 0, group ) || fchmod( fd, 0640 ) || !wex_sysrun_conf_no_acl( fd ) || !(f = fdopen( fd, "w" ))) goto done;
     fd = -1;
-    fprintf( f, "WEXGROUPS 1\n%s%s", keep, r->key );
-    for (j = 0; j < count; j++) fprintf( f, " %u", rids[j] );
-    fputc( '\n', f );
-    ok = !ferror( f ) && !fflush( f ) && !fsync( fileno( f ) );
+    fprintf( f, "WEXGROUPS 1\n%s", keep ? keep : "" );
+    /* an account without a group has no line: one with the key alone is not valid, and would cost everybody's groups */
+    if (count)
+    {
+        fprintf( f, "%s", r->key );
+        for (j = 0; j < count; j++) fprintf( f, " %u", rids[j] );
+        fputc( '\n', f );
+    }
+    ok = !ferror( f ) && !fflush( f ) && (size = ftell( f )) >= 0 && !fsync( fileno( f ) );
+    if (ok && size > MAP_LIMIT)
+    {
+        fprintf( stderr, "wex-accounts: the domain groups of all accounts take %ld bytes, more than their file may have\n", size );
+        ok = 0;
+    }
     if (fclose( f )) ok = 0;
     f = NULL;
     if (ok) ok = !renameat( dir, ".domain-groups.new", dir, "domain-groups" ) && !fsync( dir );
@@ -575,6 +585,61 @@ static enum wex_account_status restore_domain_user( struct account_map *map, con
     return WEX_ACCOUNT_OK;
 }
 
+/* After the host rename: OLD_NAME is no account any more, NEW_NAME has the uid of OLD_NAME's active record and no record of its own. That one keeps its key and
+ * its SID under the new name */
+static int rename_record( struct account_map *map, const struct account_native *users, unsigned int count, const char *old_name, const char *new_name )
+{
+    unsigned int i, j;
+
+    for (i = 0; i < map->count; i++) if (map->records[i].active && !strcmp( map->records[i].name, old_name )) break;
+    if (i == map->count) return 0;
+    for (j = 0; j < count; j++) if (!strcmp( users[j].name, old_name )) return 0;
+    for (j = 0; j < count; j++) if (!strcmp( users[j].name, new_name ) && users[j].uid == map->records[i].uid) break;
+    if (j == count) return 0;
+    for (j = 0; j < map->count; j++) if (map->records[j].active && !strcmp( map->records[j].name, new_name )) return 0;
+    strcpy( map->records[i].name, new_name );
+    return 1;
+}
+
+/* The accounts helper's own rename (rename_note.h), for a sync. USERS were read before the note, so a new name in them has its note already. *OVER: the note has
+ * done its work or can no longer be true, and goes once the map is written. 1 when the map changed, -1 when the note is there and cannot be read now: then a sync
+ * could cost the account its identity, so it has to wait */
+static int announced_rename( struct account_map *map, const struct account_native *users, unsigned int count, const struct account_policy *policy,
+                             int folder, uid_t owner, int *over, ino_t *file )
+{
+    const struct account_record *r = NULL;
+    struct rename_note note = { 0 };
+    unsigned int i;
+    int got = rename_note_read( folder, owner, &note );
+
+    *over = 0;
+    if (!got) return 0;
+    if (got == -2)
+    {
+        fprintf( stderr, "wex-accounts: the note of a rename cannot be read: %s\n", strerror( errno ) );
+        return -1;
+    }
+    *over = 1;
+    *file = note.file;
+    if (got < 0 || !accounts_valid_name( note.old_name ) || !accounts_valid_name( note.new_name ))
+    {
+        fprintf( stderr, "wex-accounts: the note of a rename is not valid: it is removed\n" );
+        return 0;
+    }
+    for (i = 0; i < map->count; i++)
+        if (map->records[i].active && !map->records[i].domain && map->records[i].uid == note.uid && !strcmp( map->records[i].name, note.old_name ))
+            r = &map->records[i];
+    for (i = 0; i < count; i++) if (users[i].uid == note.uid && !strcmp( users[i].name, note.old_name ))
+    {
+        *over = !rename_note_fresh( &note );  /* not renamed yet, or never (the map may get this account only now) */
+        return 0;
+    }
+    if (!r || !strcmp( note.old_name, policy->builtin_admin )) return 0;
+    if (!rename_record( map, users, count, note.old_name, note.new_name )) return 0;
+    printf( "wex-accounts: account %s (uid %u) is now %s\n", note.old_name, note.uid, note.new_name );
+    return 1;
+}
+
 int main( int argc, char **argv )
 {
     struct account_map *map = NULL;
@@ -588,7 +653,10 @@ int main( int argc, char **argv )
     const char *admit_user = NULL, *restore_name = NULL;
     char admitted[64] = "";
     unsigned int count, i, j;
-    int dir = -1, lock = -1, initialize = 0, fresh = 0, changed = 0, ok = 0;
+    int dir = -1, lock = -1, initialize = 0, fresh = 0, changed = 0, ok = 0, renames = -1, rename_over = 0;
+    const char *rename_folder = RENAME_NOTE_FOLDER;
+    uid_t rename_owner = 0;
+    ino_t rename_file = 0;
     size_t length;
     enum wex_account_status status = WEX_ACCOUNT_MAP_INVALID;
 
@@ -607,6 +675,7 @@ int main( int argc, char **argv )
         }
         else if (!strcmp( argv[i], "--test-passwd" ) && i + 1 < (unsigned int)argc) test_passwd = argv[++i];
         else if (!strcmp( argv[i], "--test-group" ) && i + 1 < (unsigned int)argc) test_group = argv[++i];
+        else if (!strcmp( argv[i], "--test-rename-folder" ) && i + 1 < (unsigned int)argc) rename_folder = argv[++i];
         else if (!strcmp( argv[i], "--test-wbinfo" ) && i + 1 < (unsigned int)argc) wbinfo_path = argv[++i];
         else if (!strcmp( argv[i], "--test-winbind-passwd" ) && i + 1 < (unsigned int)argc) test_winbind_passwd = argv[++i];
         else if (!strcmp( argv[i], "--test-server-uid" ) && i + 1 < (unsigned int)argc)
@@ -740,14 +809,23 @@ recovered:
     {
         if (rename_old)
         {
-            for (i = 0; i < map->count; i++) if (map->records[i].active && !strcmp( map->records[i].name, rename_old )) break;
-            if (i == map->count) goto done;
-            for (j = 0; j < count; j++) if (!strcmp( users[j].name, rename_old )) goto done;
-            for (j = 0; j < count; j++) if (!strcmp( users[j].name, rename_new ) && users[j].uid == map->records[i].uid) break;
-            if (j == count) goto done;
-            for (j = 0; j < map->count; j++) if (map->records[j].active && !strcmp( map->records[j].name, rename_new )) goto done;
-            strcpy( map->records[i].name, rename_new );
+            if (!rename_record( map, users, count, rename_old, rename_new )) goto done;
             changed = 1;
+        }
+        /* (no folder: a machine without the helper) */
+        else if ((renames = rename_note_open( rename_folder, &rename_owner )) != -1)
+        {
+            int renamed = announced_rename( map, users, count, &policy, renames, rename_owner, &rename_over, &rename_file );
+
+            if (renamed < 0) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
+            if (renamed) changed = 1;
+        }
+        else if (errno != ENOENT)
+        {
+            int err = errno;
+
+            fprintf( stderr, "wex-accounts: %s cannot be used: %s\n", rename_folder, strerror( err ) );
+            if (err != ENOTDIR && err != ELOOP && err != EACCES) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
         }
         /* local records follow /etc/passwd; domain records follow Winbind (check_domain_records), except that a
          * local account always wins a UID */
@@ -810,6 +888,7 @@ save:
         map->generation++;
         if (!save_map( dir, map, policy.system_gid, fresh )) goto done;
     }
+    if (rename_over) rename_note_drop( renames, rename_file );
     /* the admitted account's domain groups, after its record is in the map (WO 2) */
     status = WEX_ACCOUNT_NSS_ERROR;
     if (admitted[0] && !record_domain_groups( dir, map, policy.system_gid, admitted )) goto done;
@@ -824,6 +903,7 @@ done:
     free( domain_check.map );
     free( users );
     free( map );
+    if (renames != -1) close( renames );
     if (lock != -1) close( lock );
     if (dir != -1) close( dir );
     return !ok;

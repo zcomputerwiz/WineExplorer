@@ -45,6 +45,7 @@ BEGIN
     IDS_CPL_NAME           "Sounds and Audio Devices"
     IDS_CPL_INFO           "Changes the computer sounds, and configures settings for speakers and recording devices."
     IDS_SND_NONE           "(None)"
+    IDS_NO_AUDIO_DEVICE    "No Audio Device"
     IDS_SND_DEFAULT_SCHEME "Windows Default"
     IDS_SND_NO_SOUNDS      "No Sounds"
     IDS_SND_SCHEME_EMPTY   "Please enter a name for the sound scheme."
@@ -80,7 +81,7 @@ CAPTION "Volume"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "Device volume", -1, 6, 6, 240, 102
-    CONTROL         IDB_VOLSPKR, IDC_VOL_SPKR_ICON, "Static", SS_BITMAP, 14, 20, 24, 24
+    ICON            IDI_CPL_MMSYS, IDC_VOL_SPKR_ICON, 14, 20, 21, 20
     LTEXT           "Default Audio Device", IDC_VOL_DEVICENAME, 44, 20, 194, 16
     LTEXT           "Low", -1, 44, 46, 20, 8
     RTEXT           "High", -1, 168, 46, 24, 8
@@ -143,16 +144,14 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "Sound playback", -1, 6, 6, 240, 64
     LTEXT           "Default device:", -1, 14, 18, 60, 8
-    /* Disabled: no wexhost/helper exists to switch the host default sink */
-    COMBOBOX        IDC_AUD_PLAYBACK, 14, 28, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
+    COMBOBOX        IDC_AUD_PLAYBACK, 14, 28, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "&Volume...", IDC_AUD_VOL_PLAY, 128, 48, 52, 14
     /* Disabled: DirectSound hardware acceleration/SRC dialogs do not apply to PipeWire/Wine */
     PUSHBUTTON      "A&dvanced...", -1, 186, 48, 52, 14, WS_DISABLED
 
     GROUPBOX        "Sound recording", -1, 6, 76, 240, 64
     LTEXT           "Default device:", -1, 14, 88, 60, 8
-    /* Disabled: no wexhost/helper exists to switch the host default source */
-    COMBOBOX        IDC_AUD_RECORD, 14, 98, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
+    COMBOBOX        IDC_AUD_RECORD, 14, 98, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "V&olume...", IDC_AUD_VOL_REC, 128, 118, 52, 14
     /* Disabled: DirectSound capture hardware acceleration dialogs do not apply to PipeWire/Wine */
     PUSHBUTTON      "Ad&vanced...", -1, 186, 118, 52, 14, WS_DISABLED

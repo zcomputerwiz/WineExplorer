@@ -382,6 +382,8 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         HWND hList = GetDlgItem(hwnd, IDC_WZCQCFG_NETWORKS);
         HWND hWarnIco = GetDlgItem(hwnd, IDC_WZCQCFG_ICO_WARN);
         LVCOLUMNW col = {0};
+        RECT width = {83, 0, 34, 0};    /* of the name and of the signal, in dialog units */
+        RECT client;
         HICON hIconMain;
         int i;
 
@@ -395,16 +397,18 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         /* Configure List View */
         SendMessageW(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
 
+        MapDialogRect(hwnd, &width);
+        GetClientRect(hList, &client);
         col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.cx = 125;
+        col.cx = width.left;
         col.pszText = (LPWSTR)L"Network Name";
         SendMessageW(hList, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
 
-        col.cx = 40;
+        col.cx = width.right;
         col.pszText = (LPWSTR)L"Signal";
         SendMessageW(hList, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
 
-        col.cx = 65;
+        col.cx = client.right - GetSystemMetrics(SM_CXVSCROLL) - width.left - width.right;
         col.pszText = (LPWSTR)L"Security";
         SendMessageW(hList, LVM_INSERTCOLUMNW, 2, (LPARAM)&col);
 

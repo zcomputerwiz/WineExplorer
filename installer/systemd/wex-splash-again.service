@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The boot splash once more, after the Advanced Options menu or the failure screen (their OnSuccess=): plymouthd ended
+# for them, and the rest of a slow start, a minute and more, would be a black screen. LightDM ends it as in any start
+# (dropins/lightdm-wex-plymouth.conf), and wex-splash-end.service when LightDM does not come. Not in Safe Mode
+# (which has no splash on XP either) nor with the options for reading errors (wex-advanced-options --splash-wanted).
+[Unit]
+Description=Boot Splash After A Menu
+DefaultDependencies=no
+After=wex-advanced-options.service wex-failure-screen.service
+Before=display-manager.service wex-splash-end.service wex-setup.service wex-oobe.service shutdown.target
+Conflicts=shutdown.target
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=forking
+RemainAfterExit=yes
+KillMode=mixed
+ExecCondition=/usr/local/sbin/wex-advanced-options --splash-wanted
+ExecStart=/usr/sbin/plymouthd --mode=boot --attach-to-session
+ExecStartPost=-/usr/bin/plymouth show-splash
+TimeoutStartSec=20

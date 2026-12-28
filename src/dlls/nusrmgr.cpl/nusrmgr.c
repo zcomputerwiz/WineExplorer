@@ -123,7 +123,8 @@ static void go( enum page page )
     PostMessageW( ua.dlg, WM_SHOW_PAGE, page, 0 );
 }
 
-/* reads the accounts again; the account stays the current one when it is still there */
+/* reads the accounts again; the account stays the current one when it is still there, else the own one is: ask is_current() before a page
+ * goes on with it */
 static DWORD reload( const WCHAR *name )
 {
     struct account *accounts;
@@ -142,6 +143,11 @@ static DWORD reload( const WCHAR *name )
     return ERROR_SUCCESS;
 }
 
+static BOOL is_current( const WCHAR *name )
+{
+    return !lstrcmpiW( current()->name, name );
+}
+
 /* the end of a change: the message for an error, the page to go on with when it was made */
 static void finish( DWORD err, enum page page )
 {
@@ -152,7 +158,10 @@ static void finish( DWORD err, enum page page )
     if (err && err != ERROR_CANCELLED) message( MB_ICONERROR, IDS_MSG_FAILED, account_error_text( err ) );
     lstrcpyW( name, current()->name );
     reload( name );
-    if (!err) go( page );
+    /* Somebody else has deleted the account, or it could not be read: the current one is another now. The page still shows the name of the
+     * first, and what is typed there would be done to the other, a new password for example. */
+    if (!is_current( name )) go( PAGE_HOME );
+    else if (!err) go( page );
 }
 
 static void wait_cursor( void )
@@ -578,7 +587,8 @@ static void show_page( enum page page )
     if (visible)
     {
         SendMessageW( ua.dlg, WM_SETREDRAW, TRUE, 0 );
-        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN );
+        /* the frame as well: under a window manager nothing of the window is left on the screen by now */
+        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN );
     }
     if ((first = GetNextDlgTabItem( ua.dlg, NULL, FALSE ))) SendMessageW( ua.dlg, WM_NEXTDLGCTL, (WPARAM)first, TRUE );
 }
@@ -1151,6 +1161,7 @@ static void run( HWND owner, enum page page, const WCHAR *name )
     wait_cursor();
     err = reload( name );
     SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_ARROW ) );
+    if (!err && name && *name && !is_current( name )) page = PAGE_HOME;   /* as in finish() */
     /* (only read: a call that broke off is the same here as nobody being there) */
     if (err) message( MB_ICONERROR, IDS_MSG_NO_ACCOUNTS, account_error_text( err == RPC_S_CALL_FAILED ? RPC_S_SERVER_UNAVAILABLE : err ) );
     else DialogBoxParamW( nusrmgr_instance, MAKEINTRESOURCEW( IDD_FRAME ), owner, frame_proc, page );

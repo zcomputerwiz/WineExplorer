@@ -35,6 +35,10 @@
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
 #   wexcomp  wexcomp's own tests at the commit REV pins, then the placement cases (full screen, maximize, full screen from the start) on its compositor
+#   desk     the tests of the desktop that scripts/lab/test-map.txt declares (scripts/lab/desk-tests.sh, three at a time): those of
+#            every batch, and those that a changed path calls for. All of them when WEX_HARNESS_MODE1=full or WEX_HARNESS_DESK=all is
+#            set by hand (not when auto comes to "full", as it does for most batches): do that every few batches. The tests of the
+#            Wayland session use the compositor of the step wexcomp (WEX_HARNESS_COMP names another one)
 #
 # The last line is "HARNESS PASS TAG ..." or "HARNESS FAILED TAG: ..." with every failed check; the exit status is 0
 # only for a pass. A run of some steps says PARTIAL. Logs: /var/tmp/wex-batch/TAG*; what a failed or flaky check left
@@ -54,7 +58,7 @@ L=/var/tmp/wex-batch
 H=$L/$TAG-harness
 K=$L/keep-$TAG
 B=/root/WE-prefetch/build/wow64
-ALL_STEPS="mode0 mode1 static modules appsvc bint x11fx wexcomp"
+ALL_STEPS="mode0 mode1 static modules appsvc bint x11fx wexcomp desk"
 STEPS=${WEX_HARNESS_STEPS:-$ALL_STEPS}
 for s in $STEPS; do [[ " $ALL_STEPS " == *" $s "* ]] || { echo "unknown step '$s' (steps: $ALL_STEPS)"; exit 2; }; done
 if pgrep -f 'run-chain.sh|wex-batch.sh|wex-run.sh|quick-run.sh' > /dev/null; then echo "busy"; exit 3; fi
@@ -229,11 +233,11 @@ if want static; then
     # test_accountsd and test_accountsd_units are not unittest files (scripts/lab/test-map.txt runs them);
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
-    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_newer test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_regional test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
+    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_newer test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture test_desk_tests"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_regional test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_pipefail_check test_package_versions test_secureboot"
     # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp; the files that a
     # power cut must not leave half written
-    STATIC_SH="test_b3_machine_root test_put_whole"
+    STATIC_SH="test_b3_machine_root test_machine_root_change test_put_whole"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
     # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
@@ -298,14 +302,19 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # rpcrt4:server flakes (B2): warnings of the rpc channels and thread/process ids go to win.log, which is kept only when
     # the failure count differs from the baseline (no repeat loops; -all everywhere else)
     wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
-    ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
+    # with a copy of the test that is the user's own: some change the permissions of their own file (advapi32:security)
+    ru=; if [[ " $flags" == *" user "* ]]; then
+        cp "$e" "$dir/"; e=$dir/${d}_test.exe; chown -R wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"
+    fi
     # a minute before the limit, what it hangs in is written down
     ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
     w=$!
     seal=alone disp=-a
     case "$dt" in   # these ask servers on the network
-    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain) seal= disp="-n $(free_display)" ;; esac
-    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
+    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain|ws2_32:protocol|qmgr:job) seal= disp="-n $(free_display)" ;; esac
+    # no sound server: the desktop's (WSLg) is a socket file, which a network namespace does not hide. It lets one program
+    # record, which then waits for sound that never comes (winmm:mci hung so in batch 1276), and refuses the next one
+    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR PULSE_SERVER=unix:/nonexistent $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
         timeout $MODLIMIT xvfb-run $disp -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
     kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
@@ -504,7 +513,6 @@ if want bint; then
     x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
     # the Fluent visual style, and changes of theme with programs open (BINT-94, 95)
     x11case fluent x11-fluent-style.sh "PASS x11 fluent-style"
-    x11case fluent32 x11-fluent-style.sh "PASS x11 fluent-style" BITS=32
     # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
     x11case two x11-two-monitors.sh "PASS x11 two monitors"
     x11case folderopt ../folder-options-check.sh "PASS folder-options-check"
@@ -513,6 +521,7 @@ if want bint; then
     # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
     x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
+    x11case setupslow ../setup-slow-check.sh "PASS slow Setup"
     x11case trayicon ../tray-icon-check.sh "PASS tray-icon-check"
     x11case evtwrite ../evtlog-write-check.sh "PASS evtlog-write-check"
     x11case accpicture ../account-picture-check.sh "PASS account-picture-check"
@@ -535,9 +544,8 @@ if want bint; then
     # two layouts and Alt+Shift: which keys, characters and messages programs get, and who may change the layout (B345)
     x11case layout x11-layout-change.sh "PASS x11-layout-change"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
-    # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
+    # the frames, borders and shadows of windows with the DWM settings on; for a 32-bit program, as the Fluent style above, in the step desk
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
-    x11case frame32 x11-dwm-frame.sh "PASS x11 dwm-frame" PROBE_CC=i686-w64-mingw32-gcc
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
@@ -712,6 +720,27 @@ if want wexcomp; then
     fi
 fi
 
+# ---- desk --------------------------------------------------------------------------------------------------------------
+DESK_SKIPPED=
+if want desk; then
+    echo desk > "$H/step"
+    echo "== desk tests $(date +%T)"
+    when=files; if [ "${WEX_HARNESS_DESK:-}" = all ] || [ "${WEX_HARNESS_MODE1:-}" = full ]; then when=full; fi
+    rm -rf "$H/desk" "$H/desk-changed.txt"
+    [ $KNOWN = 0 ] || { echo "$WE_CHANGED"; sed 's/^./wine:&/' <<<"$WINE_CHANGED"; } > "$H/desk-changed.txt"
+    COMP=${WEX_HARNESS_COMP:-/root/wexcomp-$TAG/build/labwc} \
+        bash "$R/scripts/lab/desk-tests.sh" "$R" "$B" "$H/desk" $when $([ $KNOWN = 0 ] || echo "$H/desk-changed.txt") > "$H/desk.log" 2>&1; rc=$?
+    cut -c1-250 "$H/desk.log"
+    while read -r line; do fail "desk ${line#FAIL }"; done < <(grep -a '^FAIL ' "$H/desk.log" | cut -c1-200)
+    # a tool that is not installed here: no failure of the batch, but said in the verdict
+    DESK_SKIPPED=$(sed -n '$s/.*, \([0-9]* SKIPPED ([^)]*)\).*/; desk: \1/p' "$H/desk.log")
+    while read -r line; do note "desk ${line#SKIP } (SKIPPED)"; done < <(grep -a '^SKIP ' "$H/desk.log")
+    if [ $rc != 0 ] || ! tail -1 "$H/desk.log" | grep -q '^DESK PASS'; then
+        keep "$H/desk.log" "$H/desk"
+        grep -aq '^FAIL ' "$H/desk.log" || fail "desk: $(tail -1 "$H/desk.log" | cut -c1-200) (status $rc)"
+    fi
+fi
+
 # ---- the verdict ------------------------------------------------------------------------------------------------------
 stop_monitors
 trap - EXIT
@@ -721,11 +750,11 @@ for n in "${NOTES[@]}"; do echo "NOTE $n"; done
 PARTIAL=; [ "$STEPS" = "$ALL_STEPS" ] || PARTIAL=" PARTIAL (steps: $STEPS)"
 mins=$(( (SECONDS - T0 + 30) / 60 ))
 if [ ${#FAILED[@]} = 0 ]; then
-    echo "HARNESS PASS $TAG $REV ($mins min; mode1 $MODE1)$PARTIAL"
+    echo "HARNESS PASS $TAG $REV ($mins min; mode1 $MODE1$DESK_SKIPPED)$PARTIAL"
     exit 0
 fi
 for f in "${FAILED[@]}"; do echo "FAILED: $f"; done
-echo "HARNESS FAILED $TAG: ${#FAILED[@]} checks ($mins min; mode1 $MODE1)$PARTIAL"
+echo "HARNESS FAILED $TAG: ${#FAILED[@]} checks ($mins min; mode1 $MODE1$DESK_SKIPPED)$PARTIAL"
 exit 1
 }
 main "$@"

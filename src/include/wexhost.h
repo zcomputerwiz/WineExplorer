@@ -99,6 +99,14 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 
+/* Which WineExplorer is installed: /usr/lib/wineexplorer/release, written by installer/package-wine.sh. Printable ASCII.
+ * stage, build (digits) and package may be empty. text is what to show: "WineExplorer 1.0 Preview (Build 1276)".
+ * Without our package, or with a file that is none, an error and all fields empty. The structure never changes, its size
+ * neither: programs without this header have a copy of it (Wine's winver), and the call does not get a size. */
+typedef struct { char name[32]; char version[32]; char stage[32]; char build[16]; char package[96]; char text[160]; } WEX_RELEASE;
+
+DWORD WINAPI WexReleaseGet( WEX_RELEASE *info );
+
 /* computer name: hostname1 */
 typedef struct { char static_name[64]; char pretty_name[128]; char transient_name[64]; } WEX_HOSTNAME;
 
@@ -241,6 +249,13 @@ typedef struct
 
 DWORD WINAPI WexNetGetStatus( WEX_NET_STATUS *status );
 DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count );
+/* Can this computer use wireless networks? */
+#define WEX_WIFI_NONE      0   /* no wireless adapter was found */
+#define WEX_WIFI_NO_DRIVER 1   /* there is one, without a driver or its firmware */
+#define WEX_WIFI_SWITCH    2   /* off by a switch or a key of the computer */
+#define WEX_WIFI_OFF       3   /* off by NetworkManager; WexNetAction turns it on */
+#define WEX_WIFI_READY     4
+DWORD WINAPI WexNetWifiState( DWORD *state );
 DWORD WINAPI WexNetDisconnect( void );
 DWORD WINAPI WexNetEnable( void );
 
@@ -324,6 +339,7 @@ typedef struct
 #define WEX_NET_FAIL_CABLE          5   /* no cable */
 #define WEX_NET_FAIL_REASON_MASK    0x00ff
 #define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: the previous Wi-Fi key is not back after a failed join */
+#define WEX_NET_FAIL_UNSURE         0x0200   /* flag, with WEX_NET_FAIL_KEY: it can also be a weak signal */
 
 DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
 DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );
@@ -335,8 +351,10 @@ DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *rea
 /* the name of a profile (WEX_NET_VPN, WEX_NET_BRIDGE) */
 DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size );
 /* Joins a wireless network and waits until it is connected. A saved profile for the SSID is activated (and updated when a
- * key is given); otherwise a new one is made, and a failed new one is not remembered. */
-DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+ * key is given); otherwise a new one is made, for all users, and a failed new one is not remembered. */
+#define WEX_WIFI_JOIN_SAE    1   /* WPA3 */
+#define WEX_WIFI_JOIN_HIDDEN 2   /* the network does not tell its name */
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, DWORD flags, DWORD *reason,
                              char *message, DWORD message_size );
 /* Empties the DNS cache of systemd-resolved; ERROR_NOT_SUPPORTED when it does not run, so that there is no cache. */
 DWORD WINAPI WexDnsFlush( void );
@@ -447,6 +465,7 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 
 #define WEX_WM_REFOCUS   15   /* X11, no window: the X window WexWmFocus chose last is gone and others appeared, as when Wine
                                * makes the X window of the foreground window again: call WexWmFocus for that one */
+#define WEX_WM_COMPOSITION 16 /* X11, no window: composition ended by itself; value: the error, as WexCompositionSetEnabled has it */
 
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
@@ -459,6 +478,7 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 #define WEX_WM_MOVE       0x08   /* CONFIGURE */
 #define WEX_WM_SIZE       0x10   /* CONFIGURE */
 #define WEX_WM_KEY_UP     0x20   /* KEY */
+#define WEX_WM_OUTPUT     0x40   /* STATE, full screen: on the monitor at rect.left, rect.top (BINT-125) */
 
 #define WEX_WM_STATE_FULLSCREEN  0x01
 #define WEX_WM_STATE_MAXIMIZED   0x02
@@ -476,6 +496,10 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 /* X11: the backend sends _NET_WM_SYNC_REQUEST with each resize of a client that supports it, and reports the client's
  * answer as OBSERVED with rect and the configure serial (the server has SYNC and libXext loaded). */
 #define WEX_WM_CAP_SYNC_SERIAL  0x10
+
+
+/* WexCompositionSetEnabled, WEX_WM_COMPOSITION: composition works, but this computer draws too slowly for it */
+#define ERROR_WEX_COMPOSITION_SLOW ERROR_NOT_CAPABLE
 
 typedef struct
 {
@@ -690,7 +714,9 @@ DWORD WINAPI WexLocaleSet( const char *locale, const char *layout );
 /* Apply an XKB layout immediately to the current X11 session via setxkbmap (no shell). */
 DWORD WINAPI WexKeyboardSetNow( const char *model, const char *layout, const char *variant, const char *options );
 DWORD WINAPI WexRootPasswordSet( const char *password );
-DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password );
+/* begun: an earlier call began this account and did not finish it (ERROR_TIMEOUT: the reply came too late, and the account may
+ * exist without a password). The call completes it, or makes it. With FALSE an account that exists is ERROR_USER_EXISTS. */
+DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password, BOOL begun );
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );
 
 /* Visible freedesktop applications. UTF-8 rows: desktop ID, name, description,
@@ -789,6 +815,10 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
 #define WEX_AUDIO_PLAYBACK  0   /* playback devices */
 #define WEX_AUDIO_RECORDING 1   /* recording devices */
 #define WEX_AUDIO_STREAM    2   /* what the programs play (their own streams) */
+/* With one of the first two, for WexAudioList: also the sockets of the sound cards that are not in use and have something
+ * plugged in, such as HDMI beside the speakers. These have no volume. WexAudioSetDefault turns the card to such a one;
+ * it then has another name and index. */
+#define WEX_AUDIO_OTHER_PORTS 0x100
 
 #define WEX_AUDIO_LINE_OTHER      0
 #define WEX_AUDIO_LINE_MICROPHONE 1
@@ -844,6 +874,24 @@ DWORD WINAPI WexPowerProfileSet( const char *profile );
 /* hold: the computer waits with going to sleep (logind gives five seconds) until this is called with FALSE, so that the
  * session can be locked first. *pending (may be NULL): TRUE from WEX_HOST_CHANGE_SLEEP before the sleep to the one after. */
 DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending );
+
+/* What Windows programs asked for with SetThreadExecutionState and PowerSetRequest, for the caller's session */
+typedef struct
+{
+    DWORD state;           /* ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED, ES_AWAYMODE_REQUIRED: held now */
+    DWORD display_count;   /* these count the calls that only start the idle time again */
+    DWORD system_count;
+} WEX_EXECUTION_STATE;
+
+/* *event (event may be NULL) is set after a change, an auto-reset event; one waiter per session. The caller closes it. */
+DWORD WINAPI WexExecutionStateGet( WEX_EXECUTION_STATE *state, HANDLE *event );
+/* While held the computer does not go to sleep by itself, whoever's session is on the screen (logind's "idle" lock); Stand by
+ * and the lid work as before. The end of the process gives it back. */
+DWORD WINAPI WexIdleInhibit( BOOL hold );
+/* The idle time starts again, as if somebody had used the mouse. X11 only. */
+DWORD WINAPI WexIdleReset( void );
+/* While held the monitor stays on; afterwards it has its full time again. X11 only. */
+DWORD WINAPI WexMonitorHold( BOOL hold );
 
 #ifdef __cplusplus
 }

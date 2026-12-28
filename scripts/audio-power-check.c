@@ -16,6 +16,8 @@
  *   menu TITLE ID                   gray or enabled
  *   page TITLE N                    a property sheet's page
  *   pos TITLE ID                    a trackbar's position
+ *   play FILE                       plays a wave file again and again until it is ended
+ *   track TITLE ID N                moves a horizontal trackbar
  *   strips                          Volume Control's strips: name|volume|balance|mute|select|enabled
  *   slide N volume|balance VALUE    moves a strip's slider
  *   press N mute|select             a strip's box
@@ -24,6 +26,7 @@
  */
 #include <windows.h>
 #include <commctrl.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <wchar.h>
 
@@ -150,6 +153,17 @@ int wmain( int argc, WCHAR **argv )
         SendMessageW( find_window( argv[2] ), PSM_SETCURSEL, _wtoi( argv[3] ), 0 );
     else if (!wcscmp( action, L"pos" ) && argc == 4)
         printf( "%d\n", (int)SendMessageW( find_control( argv[2], argv[3] ), TBM_GETPOS, 0, 0 ));
+    else if (!wcscmp( action, L"play" ) && argc == 3)
+    {
+        if (!PlaySoundW( argv[2], NULL, SND_FILENAME | SND_LOOP | SND_ASYNC )) return 3;
+        Sleep( INFINITE );
+    }
+    else if (!wcscmp( action, L"track" ) && argc == 5)
+    {
+        hwnd = find_control( argv[2], argv[3] );
+        SendMessageW( hwnd, TBM_SETPOS, TRUE, _wtoi( argv[4] ));
+        SendMessageW( GetParent( hwnd ), WM_HSCROLL, TB_ENDTRACK, (LPARAM)hwnd );
+    }
     else if (!wcscmp( action, L"strips" ))
     {
         find_strips();

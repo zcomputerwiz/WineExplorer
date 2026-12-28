@@ -177,8 +177,8 @@ We will add a small clean-room packager (`tools/mkmsstyles.py`) that compiles SV
 ### 4.1 Registry Schema
 
 **As built (2026-12-26):** there is no `DwmMode`, `CompositionBackend` or `EnableBlur`. The switches are `Composition`, `DwmService`, `DwmAlpha`, `DwmFrameEffects`,
-`DwmMaterials`, `TaskbarThumbnails`, `AltTabThumbnails` and `TaskbarPeek`, all 0 by default, and a theme sets `DwmFrameStyle` only. What is missing before
-they can be on: `OPEN_STEPS.md` section 9. The table is the plan.
+`DwmMaterials`, `TaskbarThumbnails`, `AltTabThumbnails` and `TaskbarPeek`. A theme sets `DwmFrameStyle` and, with a frame style of its own, all eight to 1; any other theme
+deletes them, which is their default (`theme_engine.c`, `apply_desktop_effects`). `DesktopEffects` = 0 is the user's choice to do without them. The table is the plan.
 We maintain two synchronized registry keys so both WineExplorer shell components (`wexshell`, `wexhost`) and third-party Windows apps querying standard DWM keys see consistent values:
 
 **1. `HKCU\Software\WineExplorer\Shell` (Master WineExplorer configuration):**
@@ -196,7 +196,8 @@ We maintain two synchronized registry keys so both WineExplorer shell components
 
 ### 4.2 Per-Theme Defaults & XP Mode vs Aero Mode Switch
 
-(Not built: `OPEN_STEPS.md` OS-40.)
+(Built in 2026-12 with the switches of 4.1 in place of `DwmMode`: Aero and Fluent on, the others off. `[WineExplorer] FrameStyle` of the `.theme` file decides; a high contrast theme has none.
+`WM_DWMCOMPOSITIONCHANGED` comes from the shell, `composition_follow_theme` in `wexshell/desktop.c`. The rest of this list is the plan.)
 - When the user applies a theme in Display Properties (`src/dlls/themeui` / `wextheme`):
   - **Luna / Classic / Royale / Zune / Embedded / Aero Basic:** Sets `Composition = 0` (unless user explicitly checked "Enable desktop composition" in Advanced settings), `DwmMode = 1`, `uxtheme` uses classic/v3 path, and `wexshell` broadcasts `WM_DWMCOMPOSITIONCHANGED` (`0x031E`).
   - **Aero (Vista/7):** Sets `Composition = 1`, `DwmMode = 2`, `ColorizationColor = 0x6B74B8FC`.

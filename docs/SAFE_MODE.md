@@ -170,7 +170,7 @@ the XP VM, 2026-11-11). Any screen narrower than 800 pixels gets it:
 
 The tiles are in alphabetical order in every layout, as on XP.
 
-The Wayland session (`wine-explorer-wayland-session.sh`, "WineExplorer (Wayland)" in the Welcome screen's session
+The Wayland session (`wine-explorer-wayland-session.sh`, "WineExplorer (Wayland, preview)" in the Welcome screen's session
 list) reads the mode the same way (work order A3, 2026-11-10). In `safe` and `safenet` it starts its compositor,
 `wexcomp`, and Explorer with `WEXMODE` exported, skipping the same optional steps. In `safecmd` it starts no Wine:
 the compositor runs the recovery console as its session command (`wexcomp -S`), an xterm on the compositor's
@@ -239,7 +239,14 @@ the logon screen is up:
 - or there is a graphical session after an automatic logon (a console or serial logon does not count);
 - or, while Setup runs, `wex-setup.service` or `wex-oobe.service` is active.
 
-It waits up to 15 minutes, enough for a prefix update after a Wine update, and otherwise fails. The unit is ordered
+A slow start is not a failed one (since 2026-12-26). After 15 minutes the check fails only once the programs that
+bring the logon screen up (session 0, LightDM, the greeter's session; found by their control groups) have done nothing
+for 3 minutes: less than 15 seconds of processor time and less than 8 MB read from the disk (an idle system uses 2 to 5
+seconds and reads nothing). A start on which nothing
+runs fails after 15 minutes, as before; one that stays busy and never gets there fails after 2 hours. The check ends
+once the same logon screen (the same process) has been there for 10 seconds, so that one that crashes again and again does not count; no later, because a restart before Vintner Boot has marked the start good costs a try. What only
+records the start (the acknowledged fall-back, the last known good configuration) comes after the mark, in
+`wex-startup-record.service`, which the check starts. The unit is ordered
 before `boot-complete.target`, where Vintner Boot marks a start good (`docs/VINTNER_BOOT.md` section 4.4), so a
 failed check leaves the start uncounted. In the Advanced Options variant it counts the start unless the mode is a
 Safe Mode, in which case it reports "not counted"; Safe Mode boots also do not reach `multi-user.target`, so the check
@@ -305,8 +312,8 @@ programs, user settings and files stay as they are. WineExplorer does the same w
 (`/var/lib/wineexplorer/machine/system.reg`), where Wine keeps the control set in `System\ControlSet001` and
 `System\CurrentControlSet` links to it.
 
-- **Save:** when the start-up check counts a start as successful (section 4), outside Setup, it runs
-  `wex-lastgood save`, which copies the control set's keys to `/var/lib/wineexplorer/lastgood/controlset.reg`
+- **Save:** when the start-up check counts a start as successful (section 4), outside Setup,
+  `wex-startup-record.service` runs `wex-lastgood save`, which copies the control set's keys to `/var/lib/wineexplorer/lastgood/controlset.reg`
   (root only). A start through the menu counts and saves unless it is a Safe Mode (decision 3, revised
   2026-11-12: XP's Enable VGA Mode updated Last Known Good, Safe Mode did not); a start that goes on from the
   failure screen with Start Normally counts, and saves.
@@ -315,6 +322,9 @@ programs, user settings and files stay as they are. WineExplorer does the same w
   control set's keys, keeps every other key (`Software` included), and keeps the replaced keys as
   `failed-controlset.reg`. The new file is a copy of the old one (owner, mode and ACLs) renamed over it, so the
   prefixes' links to it stay valid. If the restore fails, the menu starts normally.
+- **The lock:** where the machine root has a `.reg.lock` (from before R4c), both take it, and neither goes on without it
+  (since 2026-12-26). A save that does not get it within 2 minutes is left out, with a line in the journal, and the copy
+  of the earlier start stays. A restore waits 10 minutes and then refuses.
 - **The previous good generation.** With Vintner Boot the kernel and initramfs are part of the last known good
   configuration too. Before drawing, the menu reads `vintner status --json` (Vintner Boot 4.5, its
   `docs/status.md`). This boot's generation may be newer than the newest `GOOD` one, which means it has not
@@ -484,7 +494,7 @@ MountMgr, NDIS and nsiproxy, and, in Safe Mode, the error from starting the spoo
 | `waylanddisplay` | Only when named; needs `WEX_TEST_WINE` and the display probes (`installer/tests/display-probe.c`) in `WEX_TEST_PROBES`. In that Wayland session, the 64-bit probe lists the compositor's real output and modes through wexhost (`WexDisplayGet`, as Display Properties) and sets 1024x768 with the profile saved (`WexDisplaySet`). The screen changes, the 32-bit probe sees it, and the next Wayland session starts at 1024x768 |
 | `vlasttry` | Only when named, and last: it leaves the generation with no tries. With LightDM held back as for `vfailed`, it resets once before the logon screen and once on the next start's failure screen. The third start is the generation's last try. Its failure screen's Safe Mode with Command Prompt must still restart into the variant in that mode (`vintner next-boot variant --generation`). Read from the stopped disk's journal, that screen's start logged 2 earlier failures and no refusal. An image whose Vintner Boot lacks the flag is reported, not failed |
 | `lastgoodgen` | Last in the default list. The test appends a token to the Advanced Options variant on the stopped disk and adds a unit that runs `vintner publish` at the next start and powers off, so generation 2 is published. The variant is then put back. Generation 2 is started only through its variant, which counts nothing, so it never starts successfully. The registry is changed as in `lastgood`. Last Known Good from generation 2's menu then restarts with no menu into generation 1: a normal start whose recorded `vintner status --json` says `booted` generation 1, generation 2 not `GOOD`. The registry ends as in `lastgood` |
-| `waylandsafe` | Only when named. Safe Mode with "WineExplorer (Wayland)" chosen in the Welcome screen's session list: the message box, the desktop, `WEXMODE=safe`, a `wexcomp` process for the account, and with `WEX_TEST_PROBES` the probes as in `safe`. The test account's AccountsService file and `.dmrc` are left out of the record, because LightDM saves the chosen session there |
+| `waylandsafe` | Only when named. Safe Mode with "WineExplorer (Wayland, preview)" chosen in the Welcome screen's session list: the message box, the desktop, `WEXMODE=safe`, a `wexcomp` process for the account, and with `WEX_TEST_PROBES` the probes as in `safe`. The test account's AccountsService file and `.dmrc` are left out of the record, because LightDM saves the chosen session there |
 | `waylandcmd` | Only when named. Safe Mode with Command Prompt in the Wayland session: the recovery console, no wineserver, and `wexcomp` running. Its 80 columns came out as 79 on 2026-11-12, once the image had a UTF-8 locale (`wex-locale-gen`): in UTF-8 mode xterm asks for its size again after mapping (579 pixels), while its size hints still give the base without the scroll bar's border (18), and wexcomp snapped the request to those hints (578). Under Xorg no window manager runs there, so nothing snapped. The console's scroll bar now has no border line (`XTerm*vt100.scrollBarBorder: 0`), so xterm's first size is already its final one (578 pixels, 80 columns); checked in `safecmd` and `waylandcmd` on both firmwares. Since wexcomp `1f8e5d3a` a client's own size request is no longer snapped at all, so the border would fit as well (`docs/WAYLAND_DEFAULT.md`) |
 | `accounts` | Needs `WEX_TEST_WINE`, a tarball of this branch's Wine. Provisioning gives Administrator a random password and adds `wexhidden` ("Hidden Test") with a value of 0 in the logon prefix's `SpecialAccounts\UserList`. The Safe Mode Welcome screen then shows Administrator and the test user but not Hidden Test, and Administrator logs on, through the message box. In a normal start, the logon screen (after switching user) shows the test user only |
 
@@ -720,3 +730,22 @@ screen and `plymouth-quit-wait.service` (which `getty@` would wait for) is maske
 and `lightdm.service` Want and come After `wex-plymouth-quit.service` (`installer/systemd/dropins/`), and the unit has
 `RemainAfterExit=yes`, so every caller shares one run. A test image logs plymouthd's state at each LightDM start to
 `/var/log/wex-test/plymouth-at-lightdm.txt`, and `wex-stuck-dump.py` dumps on its own when Xorg has waited 60 s.
+
+**The login prompt in place of the splash (2026-12-26).** The drop-ins of B268 let every start want
+`wex-plymouth-quit.service`, so systemd ran it at once, right after `sysinit.target`. LightDM waits for session 0,
+which takes a minute or more on a slow disk, and for that time the text console's "login:" stood on the screen. Now
+only the menu and the failure screen want that unit. LightDM ends the splash itself, when it may start
+(`ExecStartPre=`, `wex-advanced-options --quit-plymouth --retain-splash`: no text shows until Xorg does; the screen is
+black for that moment, and until the logon screen has drawn).
+If that leaves tty1 in graphics mode without an owner (`KD_GRAPHICS` with `VT_AUTO`), the kernel allows no switch to Xorg's console; then,
+and only then, tty1 is set to text, and the journal says so (`release_console`, B268).
+`getty@tty1` waits for `wex-splash-end.service` (`wex-advanced-options --free-console`), which comes after LightDM's
+start, or Setup's, and waits until their X server shows. When LightDM failed, was skipped or is not part of the start,
+or when no X server showed in 2 minutes, it ends the splash and puts the console in text mode, so a failed start ends
+at the login prompt. While the splash is up, Ctrl+Alt+F2 gives a login and Esc shows the start's messages. The early
+unit must not wait for LightDM instead: the failure screen, which needs it, runs before `basic.target`.
+After the menu or the failure screen the splash comes back for the rest of the start (`wex-splash-again.service`, their
+`OnSuccess=`), except in Safe Mode and with "Disable automatic restart on system failure" or Debugging Mode.
+Filmed on a small Debian 13 in QEMU with these units, the splash and LightDM, and stand-ins for session 0 (40 s) and the
+failure screen (the menu is the real one): before, "login:" from second 4 to 43; now the splash. A LightDM or an X server that fails, one that hangs (console after
+2 minutes), `multi-user.target`, Setup's stage, Ctrl+Alt+F2 and the failure screen were run too. Not yet on a WineExplorer image.

@@ -360,28 +360,28 @@ COMPONENTS_METADATA = {
         'publisher': 'WineExplorer contributors and the Uno Platform',
         'description': 'Lets UWP applications such as Calculator show their user interface; built on the Uno '
                        'Platform and the .NET runtime.',
-        'size': '~110 MiB download',
+        'size': '~145 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.34/TERMS.txt',
-        'terms_sha256': '444b9595367b5175780e8037970b617794f0b3cc8a59b40d4d498f3bb98bf110',
-        'terms_text_sha256': '444b9595367b5175780e8037970b617794f0b3cc8a59b40d4d498f3bb98bf110',
-        'release': '0.3.34',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/TERMS.txt',
+        'terms_sha256': 'cfcd881e42a647e1c124f71610a25689114d6065a4537d3228544b6015f06f9c',
+        'terms_text_sha256': 'cfcd881e42a647e1c124f71610a25689114d6065a4537d3228544b6015f06f9c',
+        'release': '0.3.35',
         'execution_policy': 'uwp-xaml-extract-register-v1',
         # x64 for 64-bit applications, x86 (its own directory and the 32-bit registry view) for 32-bit ones
         'payloads': [
-            {'name': 'xamlshim-0.3.34-win-x64.zip', 'architecture': 'x64', 'size': 60881589,
-             'sha256': '90d0194398eb447dc751efdbcd99dd6771043ba8b9395c6b6bda8360254c9dda',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.34/xamlshim-0.3.34-win-x64.zip'},
-            {'name': 'xamlshim-0.3.34-win-x86.zip', 'architecture': 'x86', 'size': 57090609,
-             'sha256': '11785e2cb4ce6d2d06c920feedf61044f3f69443ed759baa69df3a7ffa728f69',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.34/xamlshim-0.3.34-win-x86.zip'},
+            {'name': 'xamlshim-0.3.35-win-x64.zip', 'architecture': 'x64', 'size': 79823275,
+             'sha256': '7794cd90b2dbccb242a7929bdcb024e81223ecb1641438278424e28aa4995d4d',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/xamlshim-0.3.35-win-x64.zip'},
+            {'name': 'xamlshim-0.3.35-win-x86.zip', 'architecture': 'x86', 'size': 72596994,
+             'sha256': 'f22f9776222cee288d0de2ac70e6a87fc71d4c3033038eff4411adb4db4a380c',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/xamlshim-0.3.35-win-x86.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.34-win-x64.zip', '90d0194398eb447dc751efdbcd99dd6771043ba8b9395c6b6bda8360254c9dda'),
-            ('xamlshim-0.3.34-win-x86.zip', '11785e2cb4ce6d2d06c920feedf61044f3f69443ed759baa69df3a7ffa728f69'),
+            ('xamlshim-0.3.35-win-x64.zip', '7794cd90b2dbccb242a7929bdcb024e81223ecb1641438278424e28aa4995d4d'),
+            ('xamlshim-0.3.35-win-x86.zip', 'f22f9776222cee288d0de2ac70e6a87fc71d4c3033038eff4411adb4db4a380c'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607
@@ -829,9 +829,18 @@ def corefonts_publish_modes(machine):
             except ValueError:
                 continue
             try:
-                if os.fstat(fd).st_nlink == 1:          # a hard link to a file elsewhere is never changed
+                before = os.fstat(fd)
+                if before.st_nlink == 1:                # a hard link to a file elsewhere is never changed
                     os.fchown(fd, -1, group)
                     os.fchmod(fd, 0o644)
+                    if (before.st_gid, stat.S_IMODE(before.st_mode)) != (group, 0o644):
+                        # B369 step 3: a stored descriptor planted for the new group or mode must not become valid
+                        # (docs/STORED_FILE_DESCRIPTORS.md); session 0's files are trusted by ownership
+                        try:
+                            os.removexattr(fd, 'user.WINESD')
+                        except OSError as error:
+                            if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+                                raise
             except OSError:
                 pass
             finally:
@@ -885,7 +894,7 @@ def repair_runtime_artifacts(machine, cache):
 def publish_system_files(machine, staged):
     """Publish (directory, name, bytes) items into windows/system32 or syswow64 of the machine root: every destination
     directory is opened and checked first (by descriptor, never through a link), then each file is written under a
-    temporary name and renamed over its name, root and the machine group, 775 like every library there."""
+    temporary name and renamed over its name, 775 like every library there."""
     gid = machine_admin_gid(machine)
     directories = {}
     try:
@@ -2514,7 +2523,7 @@ MAINTENANCE_WINESERVER = '/usr/local/libexec/wineexplorer/wex-maint-wineserver'
 # B241: session 0 serves no program that connects to its master socket on its own; root starts its programs (and
 # winetricks' many wine calls) through wex-s0-run --unix (docs/SESSION0_LAUNCH_CAPABILITY.md)
 S0_RUN = '/usr/local/sbin/wex-s0-run'
-HIVE_SAVE_TIMEOUT = 20      # session 0 saves a changed hive every 5 seconds (server/registry.c)
+HIVE_SAVE_TIMEOUT = 120     # session 0 saves a changed hive every 5 seconds (server/registry.c); on a slow disk a save takes long
 IN_CLOSE_WRITE, IN_MOVED_TO = 0x08, 0x80
 
 
@@ -2557,6 +2566,12 @@ def wait_for_newer(directory, name, since_ns, timeout):
                 os.read(fd, 65536)
     finally:
         os.close(fd)
+
+
+WHILE_WORKING = '/usr/local/sbin/wex-while-working'
+INSTALLER_QUIET = 300       # seconds without any work: the installer hangs (it may wait for an answer that nobody can give)
+INSTALLER_TIMEOUT = 7200    # and in all
+REG_TIMEOUT = 600           # reg.exe: the first program of a slow computer starts for minutes
 
 
 class MachineWine:
@@ -2688,11 +2703,18 @@ class MachineWine:
                     WINESERVER=MAINTENANCE_WINESERVER, W_CACHE=str(self.w_cache or self.run_dir / 'home'),
                     XDG_CACHE_HOME=home + '/.cache')
 
-    def command(self, argv, *, timeout, isolate=False):
-        """ARGV bounded by TIMEOUT seconds; ISOLATE: without a network. With session 0 inside a transient unit (a
-        deadline of systemd's too, past the inner one), started by root's wex-s0-run --unix as the account with the
-        environment below, so that the program's wine calls reach session 0 (B241)."""
+    def command(self, argv, *, timeout, isolate=False, quiet=None):
+        """ARGV bounded by TIMEOUT seconds, and ended after QUIET seconds in which it and session 0 did nothing (status
+        124); ISOLATE: without a network. With session 0 inside a transient unit (a deadline of systemd's too, past
+        the inner one), started by root's wex-s0-run --unix as the account with the environment below, so that the
+        program's wine calls reach session 0 (B241)."""
         bounded = ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', f'{timeout}s', *argv]
+        if quiet:
+            # the rule that session 0's services have (wex-while-working: an installer works when it writes, too). It ends
+            # timeout(1), which passes that on to all programs of its process group
+            bounded[2:4] = ['--kill-after=5s', f'{timeout + 30}s']
+            unit = ['-u', 'wex-session0.service'] if self.session0 else []
+            bounded = [WHILE_WORKING, '-w', *unit, str(quiet), str(timeout), *bounded]
         if not self.session0:
             return ['/usr/bin/unshare', '--net', *bounded] if isolate else bounded
         home = str(self.run_dir / 'home')
@@ -2708,7 +2730,7 @@ class MachineWine:
         launcher += [f'{key}={value}' for key, value in sorted(env.items())]
         return command + ['--', *launcher, *bounded]
 
-    def run(self, argv, *, timeout, isolate=False, **kwargs):
+    def run(self, argv, *, timeout, isolate=False, quiet=None, **kwargs):
         """Run ARGV (see command()). Without session 0 root's environment is the program's; with it systemd-run gets
         a bare one and passes the program its own."""
         self.started_ns = self.started_ns or time.time_ns()
@@ -2720,9 +2742,9 @@ class MachineWine:
                     self._server('-w', timeout=60)
                 except subprocess.TimeoutExpired:
                     self.stop()
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate), env=self.environment(), **kwargs)
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet), env=self.environment(), **kwargs)
         try:
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate),
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet),
                                   env={'PATH': self.PATH, 'LANG': 'C.UTF-8'}, timeout=timeout + 90, **kwargs)
         finally:
             # what this program changed is in session 0's server now: a save of system.reg after this moment holds
@@ -2733,8 +2755,8 @@ class MachineWine:
         argv = [self.WINE, 'reg.exe', *args]
         if not self.session0:
             self.started_ns = self.started_ns or time.time_ns()
-            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=90, check=check)
-        return self.run(argv, timeout=90, capture_output=True, check=check)
+            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=REG_TIMEOUT, check=check)
+        return self.run(argv, timeout=REG_TIMEOUT, capture_output=True, check=check)
 
     def _server(self, *args, timeout, check=True):
         return subprocess.run([self.WINESERVER, *args], env=self.environment(), timeout=timeout, check=check)
@@ -2760,23 +2782,36 @@ class MachineWine:
 
     def wait_idle(self, timeout=120):
         """After Wine programs that changed the machine: their changes are in system.reg. Without session 0 root's
-        server has exited; with it session 0 has saved the hive since the last program of this run ended (when
-        nothing changed it saves nothing: the verification that follows decides). Not since the first one started:
-        session 0 saves during a long installer, and the writes after it would be missing from the file the
-        verification reads. Nothing to wait for when no program ran."""
+        server has exited; with it session 0 has saved the hive since the last program of this run ended. Not since
+        the first one started: session 0 saves during a long installer, and the writes after it would be missing from
+        the file the verification reads. Nothing to wait for when no program ran."""
         if self.started_ns is None:
             return
         if not self.session0:
             self._server('-w', timeout=timeout)
             return
-        wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, min(timeout, HIVE_SAVE_TIMEOUT))
+        if wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, 0):
+            return
+        # Session 0 saves nothing when nothing has changed since its last save, and the wait would then last until its
+        # end: a value of our own makes the hive changed. (A save ends within the server, between requests: one that is
+        # newer than this moment has all that the programs before it wrote.)
+        since = time.time_ns()
+        self.reg('add', 'HKLM\\Software\\WineExplorer\\Components', '/v', 'LastChange', '/d', str(since), '/f')
+        self.finished_ns = since    # (our own value is nothing to wait for the next time)
+        if not wait_for_newer(self.machine, 'system.reg', since, min(timeout, HIVE_SAVE_TIMEOUT)):
+            print('Session 0 has not saved the registry yet; checking what is there', file=sys.stderr)
 
     def stop(self, check=True):
         """End what is left of an install. Without session 0 root's whole server; with it nothing is left to end:
         systemd ended the unit's programs with the unit."""
         if not self.session0:
-            self._server('-k', timeout=15, check=check)
-            self._server('-w', timeout=30, check=check)
+            # SIGINT: the server ends the programs and saves the registry. "-k" alone would kill it after 10 seconds
+            self._server('-k2', timeout=15, check=check)
+            try:
+                self._server('-w', timeout=300, check=check)
+            except subprocess.TimeoutExpired:
+                self._server('-k', timeout=30, check=False)
+                self._server('-w', timeout=30, check=check)
 
 
 WINE_LIBRARIES = Path('/usr/local/lib/wine')
@@ -2955,9 +2990,13 @@ def protect_builtins(machine, wine, libraries=WINE_LIBRARIES):
                     except ValueError:
                         continue
                     try:
-                        current = machine_fd_sha256(copy)
-                    except ValueError:
-                        current = None
+                        try:
+                            current = machine_fd_sha256(copy)
+                        except ValueError:
+                            current = None
+                        if current != digest and os.fstat(copy).st_nlink == 1:
+                            # written in place: still the installing account's, and the next installer could not update it
+                            os.fchown(copy, machine_file_owner(), gid)
                     finally:
                         os.close(copy)
                     if current == digest:
@@ -3247,14 +3286,25 @@ def ensure_installer_regedit(machine, libraries=WINE_LIBRARIES):
 # UWP XAML support (execution policy uwp-xaml-extract-register-v1). Nothing third-party runs: the pinned archive is
 # downloaded and verified, its members are checked and unpacked into the machine root's Program Files (published by
 # rename), and one reg import names the directory to Wine's windows.ui.xaml.dll (HKLM\Software\Wine\Xaml
-# ComponentPath) and registers the component's Windows.UI.Xaml classes to that library. The receipt lists every
-# installed file with its digest and every registered class; uninstall removes exactly those.
+# ComponentPath) and registers the component's Windows.UI.Xaml classes, and seven named ones of
+# Windows.UI.Composition, to that library. The receipt lists every installed file with its digest and every
+# registered class; uninstall removes exactly those.
 # ---------------------------------------------------------------------------
 UWP_XAML_POLICY = 'uwp-xaml-extract-register-v1'
 UWP_XAML_ROOT = 'drive_c/Program Files/WineExplorer/Xaml'
 UWP_XAML_WINDOWS_ROOT = 'C:\\Program Files\\WineExplorer\\Xaml'
 UWP_XAML_DLL = 'C:\\windows\\system32\\windows.ui.xaml.dll'
-UWP_XAML_CLASS = re.compile(r'^Windows\.UI\.Xaml(\.[A-Za-z_][A-Za-z0-9_]*)+$')
+UWP_XAML_CLASS = re.compile(r'Windows\.UI\.Xaml(\.[A-Za-z_][A-Za-z0-9_]*)+')
+# what the component serves outside Windows.UI.Xaml: by name, never by a pattern, because Wine has (or gets) classes of
+# its own in these namespaces and the component must not take them over, nor its uninstall remove them
+UWP_XAML_OTHER_CLASSES = frozenset((
+    'Windows.UI.Composition.CompositionPath',
+    'Windows.UI.Composition.Interactions.CompositionConditionalValue',
+    'Windows.UI.Composition.Interactions.InteractionTracker',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaMotion',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaNaturalMotion',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaRestingValue',
+    'Windows.UI.Composition.Interactions.VisualInteractionSource'))
 UWP_XAML_MEMBER = re.compile(r'^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$')
 UWP_XAML_REQUIRED = ('XamlShim.exe', 'XamlShim.dll', 'hostfxr.dll', 'classes.txt', 'LICENSE.txt', 'NOTICE.txt')
 UWP_XAML_REDIRECTS = ('https://github.com/zcomputerwiz/uno-uwp/releases/download/',
@@ -3268,6 +3318,13 @@ UWP_XAML_OWNER = 0   # owner of the directories it publishes into (tests run unp
 # the registry view of each architecture's component: 32-bit Wine reads HKLM\Software through Wow6432Node, so the x86
 # component (32-bit applications) has its own ComponentPath and class keys there
 UWP_XAML_VIEWS = {'x64': 'Software', 'x86': 'Software\\Wow6432Node'}
+
+
+def uwp_xaml_classes_valid(classes):
+    """Whether CLASSES is a list of names the component may register: the one check of an archive's list and of a
+    receipt's (an upgrade, a verification and an uninstall read it)."""
+    return isinstance(classes, list) and all(
+        isinstance(name, str) and (UWP_XAML_CLASS.fullmatch(name) or name in UWP_XAML_OTHER_CLASSES) for name in classes)
 
 
 def uwp_xaml_payloads(verb):
@@ -3349,9 +3406,10 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-# The machine root's layout (setup-machine-root.sh): root:<machine group> (wexsys, or WEX_MACHINE_GROUP), directories
-# 2775 with a default ACL g:<group>:rwX, files 664 (775 for .exe and .dll). No desktop user is in that group; machine
-# writes go through session 0 / wex-sysrun. What the components add there follows the same layout.
+# The machine root's layout below drive_c (setup-machine-root.sh): the account of the tree (machine_file_owner()) and the
+# machine group (wexsys, or WEX_MACHINE_GROUP), directories 2775 with a default ACL g:<group>:rwX, files 664 (775 for .exe
+# and .dll). No desktop user is in that group; machine writes go through session 0 / wex-sysrun. What the components add
+# there follows the same layout.
 MACHINE_DIR_MODE = 0o2775
 
 
@@ -3392,6 +3450,13 @@ def machine_tree_owner():
     return None
 
 
+def machine_file_owner():
+    """The owner of everything this script puts below drive_c: the account of the tree, as for what an elevated installer
+    puts there, else root. A file of root's breaks the next installer that updates it: Wine lets an elevated program set
+    the times of that account's files only, so the installer fails halfway, and its rollback takes the files away."""
+    return machine_tree_owner() or UWP_XAML_OWNER
+
+
 def machine_open_dir(parent_fd, name, admin_gid, create=False):
     """A directory of the machine root as a descriptor, opened from its parent without following a link and checked: root
     or the account of the tree owns it, others cannot write it (or it is sticky: they add to it, and cannot replace what
@@ -3404,7 +3469,7 @@ def machine_open_dir(parent_fd, name, admin_gid, create=False):
         os.mkdir(name, 0o700, dir_fd=parent_fd)
         fd = os.open(name, DIR_OPEN_FLAGS, dir_fd=parent_fd)
         try:
-            os.fchown(fd, UWP_XAML_OWNER, admin_gid)
+            os.fchown(fd, machine_file_owner(), admin_gid)
             os.fchmod(fd, MACHINE_DIR_MODE)
         except BaseException:
             os.close(fd)
@@ -3499,9 +3564,20 @@ def machine_stage_area(machine):
     return area
 
 
+def machine_acl(mode, gid, named):
+    """A POSIX ACL as setup-machine-root.sh sets it: MODE's owner, group and others, and NAMED for the group GID (its
+    access_acl(); a test compares the two)."""
+    entries = ((0x01, mode >> 6 & 7, 0xffffffff), (0x04, mode >> 3 & 7, 0xffffffff), (0x08, named, gid),
+               (0x10, mode >> 3 & 7 | named, 0xffffffff), (0x20, mode & 7, 0xffffffff))
+    return struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *entry) for entry in entries)
+
+
 def machine_stage_finalize(tree, admin_gid):
     """Owner, group and modes of a staged tree, which only root can reach: directories 2775, files 664 (775 for .exe and
-    .dll), all root and the machine group. Anything that is not a plain file or directory is refused."""
+    .dll), all machine_file_owner()'s and the machine group's. Anything that is not a plain file or directory is refused.
+    The ACLs too: the tree is made outside the machine root, inherits none there, and no later setup pass adds them to
+    what belongs to that account. Without them, what is made in such a folder later is not writable for the group."""
+    owner = machine_file_owner()
     entries = [tree]
     for directory, directories, files in os.walk(tree):
         entries.extend(os.path.join(directory, name) for name in directories + files)
@@ -3513,8 +3589,15 @@ def machine_stage_finalize(tree, admin_gid):
             mode = machine_file_mode(Path(entry))
         else:
             raise ValueError(f'Unexpected entry in a staged tree: {entry}')
-        os.lchown(entry, UWP_XAML_OWNER, admin_gid)
+        os.lchown(entry, owner, admin_gid)
         os.chmod(entry, mode)
+        try:
+            os.setxattr(entry, 'system.posix_acl_access', machine_acl(mode, admin_gid, 7 if mode & 0o111 else 6))
+            if stat.S_ISDIR(info.st_mode):
+                os.setxattr(entry, 'system.posix_acl_default', machine_acl(0o775, admin_gid, 7))
+        except OSError as error:
+            if error.errno != errno.EOPNOTSUPP:     # a file system without ACLs: setup warns about it
+                raise
 
 
 def remove_staged(path):
@@ -3560,12 +3643,12 @@ def machine_remove(parent_fd, name, area):
 
 def machine_write_file(dir_fd, name, data, admin_gid, mode=0o664, owner=None):
     """A file of a machine root directory, written to a temporary name and renamed over NAME, all by descriptor.
-    OWNER: root's (UWP_XAML_OWNER) unless another account is named."""
+    OWNER: machine_file_owner() unless another account is named."""
     temporary = '.record-' + uuid.uuid4().hex
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, 'wb', closefd=False) as out:
-            os.fchown(fd, UWP_XAML_OWNER if owner is None else owner, admin_gid)
+            os.fchown(fd, machine_file_owner() if owner is None else owner, admin_gid)
             os.fchmod(fd, mode)
             out.write(data)
             out.flush()
@@ -3582,7 +3665,8 @@ def machine_write_file(dir_fd, name, data, admin_gid, mode=0o664, owner=None):
 
 
 def machine_symlink(dir_fd, name, target):
-    """A link of a machine root directory, made under a temporary name and renamed over NAME, all by descriptor."""
+    """A link of a machine root directory, made under a temporary name and renamed over NAME, all by descriptor. It stays
+    root's, as setup's own links."""
     temporary = '.link-' + uuid.uuid4().hex
     os.symlink(target, temporary, dir_fd=dir_fd)
     try:
@@ -3735,7 +3819,7 @@ def uwp_xaml_unpack(archive, machine, arch):
             if required not in files:
                 raise ValueError('UWP XAML archive lacks ' + required)
         classes = (tree / 'classes.txt').read_text(encoding='utf-8').split()
-        if not classes or len(classes) > UWP_XAML_MAX_CLASSES or any(not UWP_XAML_CLASS.match(c) for c in classes):
+        if not classes or len(classes) > UWP_XAML_MAX_CLASSES or not uwp_xaml_classes_valid(classes):
             raise ValueError('UWP XAML archive has an invalid class list')
         machine_stage_finalize(tree, gid)
         directory = machine_open_path(machine, ('drive_c', 'Program Files'), gid, ('WineExplorer', 'Xaml'))
@@ -3815,7 +3899,7 @@ def verify_uwp_xaml(machine, data, full=False):
     """Files of the receipt present with their sizes (digests too when full) and the hive entries present, for each
     architecture."""
     by_arch, classes = uwp_xaml_receipt_files(data), data.get('classes')
-    if not isinstance(classes, list):
+    if not uwp_xaml_classes_valid(classes):
         raise ValueError('Malformed UWP XAML receipt')
     for arch, files in by_arch.items():
         try:
@@ -3841,6 +3925,27 @@ def verify_uwp_xaml(machine, data, full=False):
             raise ValueError('UWP XAML registration missing: ' + arch)
 
 
+def uwp_xaml_import(wine, text):
+    """One reg import of TEXT."""
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', prefix='uwp-xaml-', suffix='.reg',
+                                     delete=False) as out:
+        registry = Path(out.name)
+        out.write(text)
+    try:
+        wine.import_file(registry)
+    finally:
+        registry.unlink(missing_ok=True)
+
+
+def uwp_xaml_unregister_text(views, classes):
+    """The .reg text that deletes the class keys of CLASSES in VIEWS; a key that is missing is fine for reg import."""
+    lines = ['Windows Registry Editor Version 5.00', '']
+    for view in views:
+        for name in classes:
+            lines += ['[-HKEY_LOCAL_MACHINE\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name + ']', '']
+    return '\r\n'.join(lines) + '\r\n'
+
+
 def uwp_xaml_unregister(wine, classes):
     """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it) in both registry views;
     missing keys are fine."""
@@ -3851,8 +3956,7 @@ def uwp_xaml_unregister(wine, classes):
 
 def uwp_xaml_unregister_view(wine, view, classes):
     """In one registry view: delete the class keys and ComponentPath (and the Xaml key when nothing else is in it)."""
-    for name in classes:
-        wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+    uwp_xaml_unregister_classes(wine, classes, (view,))
     key = 'HKLM\\' + view + '\\Wine\\Xaml'
     wine.reg('delete', key, '/v', 'ComponentPath', '/f')
     query = wine.reg('query', key)
@@ -3879,16 +3983,14 @@ def uwp_xaml_previous_classes(receipt_dir, verb):
         classes = json.loads(receipt.read_text(encoding='utf-8')).get('classes')
     except (OSError, ValueError, AttributeError):
         return []
-    if not isinstance(classes, list) or any(not isinstance(c, str) or not UWP_XAML_CLASS.match(c) for c in classes):
-        return []
-    return classes
+    return classes if uwp_xaml_classes_valid(classes) else []
 
 
-def uwp_xaml_unregister_classes(wine, classes):
-    """Delete only these class keys (ComponentPath stays), in both registry views; missing keys are fine."""
-    for view in UWP_XAML_VIEWS.values():
-        for name in classes:
-            wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+def uwp_xaml_unregister_classes(wine, classes, views=None):
+    """Delete only these class keys (ComponentPath stays), in both registry views unless VIEWS says which; missing keys
+    are fine. One import for all: a reg.exe for each of the 677 classes in two views took nearly two hours."""
+    if classes:
+        uwp_xaml_import(wine, uwp_xaml_unregister_text(views or UWP_XAML_VIEWS.values(), classes))
 
 
 def uwp_xaml_drop_receipt(receipt_dir, verb):
@@ -3913,10 +4015,15 @@ def uwp_xaml_remove_directory(machine, arch):
 
 def uwp_xaml_rollback(machine, arches, classes, wine):
     """After a failed unpack, registration or verification: best effort, never masking the original error."""
+    for view in UWP_XAML_VIEWS.values():                    # each by itself: one that fails does not keep the other
+        try:
+            uwp_xaml_unregister_view(wine, view, classes)
+        except Exception as error:
+            print(f'UWP XAML rollback: registry cleanup failed ({view}): {error}', file=sys.stderr)
     try:
-        uwp_xaml_unregister(wine, classes)
+        wine.wait_idle()
     except Exception as error:
-        print(f'UWP XAML rollback: registry cleanup failed: {error}', file=sys.stderr)
+        print(f'UWP XAML rollback: waiting for Wine failed: {error}', file=sys.stderr)
     for arch in ([arches] if isinstance(arches, str) else arches):
         try:
             uwp_xaml_remove_directory(machine, arch)
@@ -4003,14 +4110,7 @@ def install_uwp_xaml(verb, accepted_digest):
                 if arch not in arches:
                     uwp_xaml_unregister_view(wine, UWP_XAML_VIEWS[arch], sorted(set(classes) | set(previous)))
                     uwp_xaml_remove_directory(MACHINE, arch)
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=CACHE, prefix='.uwp-xaml-',
-                                             suffix='.reg', delete=False) as out:
-                registry = Path(out.name)
-                out.write(uwp_xaml_registry_text(arches, classes))
-            try:
-                wine.import_file(registry)
-            finally:
-                registry.unlink(missing_ok=True)
+            uwp_xaml_import(wine, uwp_xaml_registry_text(arches, classes))
             wine.wait_idle()
             verify_uwp_xaml(MACHINE, data, full=True)
         except BaseException:
@@ -4767,7 +4867,7 @@ def uninstall(verb):
             raise ValueError(f'{verb} is not installed')
         data = json.loads(receipt.read_text(encoding='utf-8'))
         arches, classes = list(uwp_xaml_receipt_files(data)), data.get('classes')
-        if not isinstance(classes, list) or any(not isinstance(c, str) or not UWP_XAML_CLASS.match(c) for c in classes):
+        if not uwp_xaml_classes_valid(classes):
             raise ValueError('Malformed UWP XAML receipt')
         uwp_xaml_unregister(wine, classes)
         for arch in arches:
@@ -4895,7 +4995,8 @@ def install(verb, accepted_digest):
             if recovery is not None:
                 recovery['safe_to_restore'] = False
             # Without a network; the lock and builtin snapshots stay until Wine has also stopped.
-            result = wine.run(argv, timeout=1800, isolate=isolate)
+            # A slow computer needs its time: ended when it hangs. One that downloads may do little for long.
+            result = wine.run(argv, timeout=INSTALLER_TIMEOUT, isolate=isolate, quiet=INSTALLER_QUIET if isolate else None)
             try:
                 # Microsoft's installer leaves its update service running: stop what is
                 # left once the installer succeeded, and after a deadline.

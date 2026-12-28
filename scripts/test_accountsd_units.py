@@ -104,7 +104,15 @@ postinst = package[package.index("cat > \"$STAGE_SESSION/DEBIAN/postinst\""):pac
 dropin = re.search(r'^machine_root_dropin\(\).*?^}$', setup, re.M | re.S).group(0)
 check(dropin.count('systemctl daemon-reload') == 1 and dropin.count('|| return 0') == 2,
       'setup: the machine root\'s drop-ins reload systemd only when one has changed')
-for name, text in (('setup', setup.replace(dropin, '')), ('the package', postinst)):
+# and so has session0_units_current: only when systemd says that session 0's units have changed, before the first restart of session 0
+current = re.search(r'^session0_units_current\(\).*?^}$', setup, re.M | re.S)
+current = current.group(0) if current else ''
+check(current.count('systemctl daemon-reload') == 1 and '-p NeedDaemonReload --value' in current,
+      'setup: changed units of session 0 are read again, only then')
+call, restart = re.search(r'^ +session0_units_current$', setup, re.M), setup.index('systemctl restart wex-session0.service')
+check(call and call.start() < restart, 'setup: and that before session 0 restarts')
+check(setup.index('if own_machine; then machine_root_dropins; fi') < restart, "setup: the machine root's drop-ins are there before session 0 restarts")
+for name, text in (('setup', setup.replace(dropin, '').replace(current, '')), ('the package', postinst)):
     lines = [line.strip() for line in text.splitlines() if not line.strip().startswith('#')]
     check(sum('systemctl daemon-reload' in line for line in lines) == 1, name + ': one reload of systemd')
     enables = [line for line in lines if re.search(r'systemctl (--global )?enable', line)]

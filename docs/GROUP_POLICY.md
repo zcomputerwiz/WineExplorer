@@ -747,9 +747,16 @@ step ends with a lab check on an unjoined machine and, where it touches the join
 - Per-user policy: decided and built (see "Next"): the session asks for a refresh through `gpupdate` after the shell is
   up. Left: whether to wait for it before the desktop on a first logon, and check `winbindd` source for what
   `apply group policies` covers. The profile hive loading (`e1s_load_profile`) decides where the user hive is writable.
-- Who may write the policy trees: decided 2026-11-16 (owner): a user may write their own `HKCU\Software\Policies`
-  keys, as on Windows, where user policy is not tamper-proof either (the policy engine rewrites them at each
-  refresh, and only `HKLM` policy needs administrators). Nothing to protect.
+- Who may write the policy trees: as on Windows (owner, 2026-11-16). That is the system and administrators; the user
+  only reads, in both `HKCU\Software\Policies` and `HKCU\Software\Microsoft\Windows\CurrentVersion\Policies`. The
+  text here said until 2026-12-27 that a Windows user may write the first; Windows does not let them. Session 0
+  refuses such writes accordingly (`policy_tree_paths` in `server/registry.c`). Measured on 2026-12-27 on a clean
+  Windows 10 Pro 22H2 (19045.6466, no domain, the lab's `Win10-B`) with two new accounts, a standard user and an
+  administrator without elevation, 30 seconds after their first logon at the console: both keys have a protected list
+  with full control for SYSTEM and Administrators and read access for the user, and a new key and a new value were
+  refused in both. The same at the next logon, with a local user policy applied that had a value in each tree. In the
+  hive that new users get (`C:\Users\Default\NTUSER.DAT`) the second key does not exist and the first gives Users read
+  access.
 - Local policy without a domain: wanted (owner, 2026-11-16): `gpedit.msc`-style local Group Policy, `secpol.msc`,
   `net accounts` and `NetUserModalsGet/Set` level 3 (a stub in Wine) on top of the lockout values, working on a
   machine that is not joined, through the same policy writer as domain policy (local objects first, overridden by
@@ -802,6 +809,10 @@ as applying; the rest of the "stored" ones (`NoChangeStartMenu`, `NoFolderOption
 `NoFileAssociate`, `NoNetHood`, `ClearRecentDocsOnExit`, `NoWinKeys`) are still only read by programs that call
 `SHRestricted`. Checked by hand under Xvfb with the build tree (menu with and without `NoRun`, `NoClose`, `NoLogoff`,
 `NoFind`); there is no automated check yet, since the shell needs a desktop. The procedure is below.
+
+`ForceClassicControlPanel` (`src/dlls/wexbrowse/control_categories.c`; `CONTROL_PANEL.md`, "Which of the two views opens") is
+three-valued: 1 is the classic view, 0 the categories, and only without a value the user chooses. The machine's value goes before the
+user's. Checked by `scripts/wexbuild-root/x11-control-categories.sh`.
 
 A value counts as a REG_DWORD or as the four bytes of a REG_BINARY (old ADM templates write the flags that way).
 

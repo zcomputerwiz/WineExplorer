@@ -55,7 +55,7 @@ dialog() { till 80 'drive dialog "'"$1"'"' || quit "no dialog \"$1\""; sleep 0.5
 gone() { till 80 '! drive dialog "'"$1"'"' || quit "the dialog \"$1\" does not close"; }
 
 # src/dlls/compmgmt/resource.h
-OPEN=1050 SAVEAS=1051 NEWVIEW=1052 CLEAR=1053 DELETE=1054 ALL=1057 FILTER=1058 NEWEST=1059 OLDEST=1060 FIND=1061 EVENT=1062 LOG=1063
+OPEN=1050 SAVEAS=1051 NEWVIEW=1052 CLEAR=1053 DELETE=1054 ALL=1057 FILTER=1058 NEWEST=1059 OLDEST=1060 FIND=1061 EVENT=1062 LOG=1063 EXIT=1005
 SOURCE=405 ID=407 DESCRIPTION=417 TYPE_NAME=422 PREVIOUS=423 NEXT=424 WORDS=427 DATA=428 MAXSIZE=436
 OK=1 CANCEL=2 YES=6 NO=7
 
@@ -64,10 +64,9 @@ lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_
 # a log that only the system reads, and nobody here is it
 EVK='HKLM\System\CurrentControlSet\Services\EventLog'
 lab_step reg-log ./wine reg add "$EVK\\WexDenied" /v CustomSD /t REG_SZ /d 'O:SYG:SYD:(A;;0xf0007;;;SY)' /f
-# the console: from system32 once wine.inf installs it (docs/EVENTLOG_DESIGN.md, "L3 as built"), until then from the sources
+# the consoles are wine.inf's to install: a copy made here hid that eventvwr.msc was missing there (B405)
 SYS="$WINEPREFIX/drive_c/windows/system32"
-[ -f "$SYS/eventvwr.msc" ] || cp "$SELF_DIR/../src/programs/mmc/eventvwr.msc" "$SYS/"
-[ -f "$SYS/compmgmt.msc" ] || cp "$SELF_DIR/../src/programs/mmc/compmgmt.msc" "$SYS/"
+for f in eventvwr.msc compmgmt.msc services.msc lusrmgr.msc; do [ -f "$SYS/$f" ] || quit "wine.inf did not install $f"; done
 C="$WINEPREFIX/drive_c"
 
 till 80 'probe count Application | grep -q "count=0"' || quit "the EventLog service does not answer: $(probe count Application)"
@@ -82,6 +81,7 @@ till 40 '[ "$(rows)" -ge 4 ]' ; sleep 1; shot logs
 is "the first three logs are Windows'" "$(drive names | head -3 | tr '\n' ' ')" "Application Security System "
 drive names | grep -qx Linux && pass "the Linux log is in the tree" || bad "no Linux log: $(drive names | tr '\n' ' ')"
 has "the list of the logs" "$(drive row 0)" "Application|Log|"
+drive names | grep -qx Parameters && bad "the service's own key is shown as a log" || pass "the service's own key is no log"
 
 drive tree 0; wait_rows "Application" 3; sleep 0.5; shot application
 has "the line above the list" "$(drive header)" "3 event(s)"
@@ -187,6 +187,19 @@ drive answer "Event Properties" $CANCEL; gone "Event Properties"
 till 240 'drive window "Computer Management"' || quit "no Computer Management"
 sleep 2; has "Event Viewer is a node of Computer Management" "$(drive names 0 | head -1)" "Event Viewer"
 drive tree 0 0 0; wait_rows "its Application log" 2; shot compmgmt
+./wine taskkill /f /im mmc.exe >/dev/null 2>&1; till 40 '! drive window "Computer Management"'
+
+# the other consoles with a single snap-in, by the names that people type
+(timeout 600 ./wine start services.msc >"$OUT/services.log" 2>&1 &)
+till 240 'drive window "Services"' && pass "services.msc opens its own console" || bad "no console for services.msc"
+sleep 1; is "with nothing below its root" "$(drive names)" ""; shot services
+# closed as a person does it: the window goes, and the program with it
+drive command $EXIT; till 40 '! drive window "Services"' && pass "Exit closes the console" || bad "Exit does not close the console"
+till 40 '! ./wine tasklist 2>/dev/null | grep -qi "^mmc.exe"' && pass "and no process stays behind" || bad "mmc.exe stays behind without a window"
+./wine taskkill /f /im mmc.exe >/dev/null 2>&1
+(timeout 600 ./wine start lusrmgr.msc >"$OUT/lusrmgr.log" 2>&1 &)
+till 240 'drive window "Local Users and Groups"' && pass "lusrmgr.msc opens its own console" || bad "no console for lusrmgr.msc"
+sleep 1; is "with Users and Groups below the root" "$(drive names | head -2 | tr '\n' ' ')" "Users Groups "; shot lusrmgr
 
 [ "$FAIL" = 0 ] && { echo "PASS eventvwr-check"; exit 0; }
 echo "FAIL eventvwr-check"; exit 1

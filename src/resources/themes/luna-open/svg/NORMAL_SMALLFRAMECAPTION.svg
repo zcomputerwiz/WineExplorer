@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="99" height="42" viewBox="0 0 99 42">
+  <!-- bmp-bpp: 32 -->
+  <!-- The title bar of a tool window: the colours of REACTOS_FRAMECAPTION.svg, square corners, no lines at the sides, so
+       that it does for a maximized one as well -->
+  <defs>
+    <linearGradient id="actGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3b72e8"/>
+      <stop offset="6%" stop-color="#2a66e4"/>
+      <stop offset="15%" stop-color="#1856dc"/>
+      <stop offset="35%" stop-color="#0a46d0"/>
+      <stop offset="65%" stop-color="#003ec4"/>
+      <stop offset="85%" stop-color="#0035b0"/>
+      <stop offset="100%" stop-color="#00248e"/>
+    </linearGradient>
+    <linearGradient id="inactGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#b8c8f2"/>
+      <stop offset="8%" stop-color="#a4b8ed"/>
+      <stop offset="25%" stop-color="#91a8e7"/>
+      <stop offset="60%" stop-color="#819cdf"/>
+      <stop offset="85%" stop-color="#7892d8"/>
+      <stop offset="100%" stop-color="#7188ce"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Active (top half), with the shine along the top edge -->
+  <rect x="0" y="0" width="99" height="21" fill="url(#actGrad)"/>
+  <rect x="0" y="1" width="99" height="1" fill="#7eb2ff" opacity="0.6"/>
+
+  <!-- Inactive (bottom half) -->
+  <rect x="0" y="21" width="99" height="21" fill="url(#inactGrad)"/>
+</svg>

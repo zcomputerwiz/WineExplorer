@@ -138,6 +138,10 @@ def start(a):
     # guest caches it anyway); the balloon's free page reporting hands the pages a guest frees back to the host.
     # VMTEST_HOST_CACHE=1 restores QEMU's default cache mode, for a disk on a file system without O_DIRECT.
     drive_cache = "" if os.environ.get("VMTEST_HOST_CACHE") == "1" else ",cache=none"
+    # VMTEST_DISK_THROTTLE=IOPS:MB makes the disk slow, for example 250:100 for a laptop's hard disk (requests and megabytes a second)
+    if throttle := os.environ.get("VMTEST_DISK_THROTTLE"):
+        iops, megabytes = (int(n) for n in throttle.split(":"))
+        drive_cache += f",throttling.iops-total={iops},throttling.bps-total={megabytes * 1000000}"
     # VMTEST_DISK_IF: the controller the disk is on (default virtio): ahci (the machine's own SATA controller, port 0), nvme
     # or usb (usb-storage on the xhci controller), for a test of a root on each (installer/tests/initrd-trim-matrix.sh)
     disk_if = os.environ.get("VMTEST_DISK_IF", "virtio")

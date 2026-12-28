@@ -86,7 +86,7 @@ fi
     fail "no $LAB/admin_password.txt (the lab domain's Administrator password)"
 if running "$SRC_DISK"; then fail "$SOURCE is running; stop it first"; fi
 if [ -e "$STATE/disk.qcow2" ]; then
-    qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -qx "backing file: $SRC_DISK" ||
+    qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -x "backing file: $SRC_DISK" >/dev/null ||
         fail "$STATE/disk.qcow2 exists and is not an overlay of $SOURCE; choose another TEST_VM"
     "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true
     for _ in $(seq 1 30); do running "$STATE/disk.qcow2" || break; sleep 1; done
@@ -100,7 +100,7 @@ fi
 rm -rf -- "$STATE"
 mkdir -p "$STATE"
 qemu-img create -q -f qcow2 -b "$SRC_DISK" -F qcow2 "$STATE/disk.qcow2" || fail "cannot create the overlay"
-head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"
+head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"   # pipefail: 88 bytes, written at once
 chmod 600 "$PWFILE"
 
 echo "=== $TEST: Group Policy from the lab domain on an overlay of $SOURCE"
@@ -135,7 +135,7 @@ desktop() {   # desktop TIMEOUT [USER]: USER's Explorer desktop (default the ins
     local user=${2:-wineuser} end=$((SECONDS + $1)) left out
     # short calls first: a long one sent while the machine starts would wait behind the getty (docs/TOOLING.md)
     while [ "$SECONDS" -lt "$end" ]; do
-        gsh 'echo serial=up' 20 2>/dev/null | grep -q '^serial=up' && break
+        gsh 'echo serial=up' 20 2>/dev/null | grep '^serial=up' >/dev/null && break
         if "${V[@]}" wait "$TEST" "My Documents" --timeout 5 >/dev/null 2>&1; then
             echo "note desktop: found by OCR (the serial console gave no prompt)"; return 0
         fi

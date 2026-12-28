@@ -33,7 +33,7 @@ state = {
         "TimeToFull": dbus.Int64(1800)},
     "/org/freedesktop/UPower/PowerProfiles": {"ActiveProfile": "balanced"},
 }
-inhibitors = {}   # the read end of each open inhibitor
+inhibitors = {}   # the read end of each open inhibitor: what and mode
 
 
 def log(line):
@@ -48,7 +48,11 @@ class Properties(dbus.service.Object):
 
     @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
     def GetAll(self, interface):
-        return state[self.path]
+        values = dict(state[self.path])
+        blocked = [what for what, mode in inhibitors.values() if mode == "block"]
+        if "BlockInhibited" in values and blocked:
+            values["BlockInhibited"] = ":".join([values["BlockInhibited"]] * bool(values["BlockInhibited"]) + blocked)
+        return values
 
     @dbus.service.method(PROPS, in_signature="ssv")
     def Set(self, interface, name, value):
@@ -78,9 +82,10 @@ class Manager(Properties):
 
     def wait(self):
         self.waited += 1
-        if inhibitors and self.waited < 50:
+        delayed = any(mode == "delay" for what, mode in inhibitors.values())
+        if delayed and self.waited < 50:
             return True
-        log("asleep " + ("after the inhibitors" if not inhibitors else "in spite of an inhibitor"))
+        log("asleep " + ("after the inhibitors" if not delayed else "in spite of an inhibitor"))
         GLib.timeout_add(1000, self.wake)
         return False
 
@@ -96,7 +101,7 @@ class Manager(Properties):
     @dbus.service.method(LOGIN, in_signature="ssss", out_signature="h")
     def Inhibit(self, what, who, why, mode):
         ours, theirs = os.pipe()
-        inhibitors[ours] = str(what)
+        inhibitors[ours] = (str(what), str(mode))
         GLib.io_add_watch(ours, GLib.IO_HUP, self.released)
         log(f"inhibit {what} {mode}")
         fd = dbus.types.UnixFd(theirs)
@@ -104,9 +109,9 @@ class Manager(Properties):
         return fd
 
     def released(self, fd, condition):
-        inhibitors.pop(fd, None)
+        what, mode = inhibitors.pop(fd, ("", "delay"))
         os.close(fd)
-        log("inhibitor released")
+        log("inhibitor released" if mode == "delay" else f"released {what} {mode}")
         return False
 
 

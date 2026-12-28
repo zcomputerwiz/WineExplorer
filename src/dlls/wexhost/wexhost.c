@@ -38,7 +38,7 @@
 
 static BOOL unix_ready;
 static HINSTANCE wexhost_instance;
-static HANDLE agent_thread;
+static HANDLE agent_thread, agent_stop_event;
 static WEX_AGENT_CALLBACK agent_callback;
 static void *agent_context;
 
@@ -65,6 +65,18 @@ DWORD WINAPI WexHardwareList( char *buffer, DWORD size, DWORD *needed )
     params.size = size;
     WEXHOST_CALL( hw_list, &params );
     if (needed) *needed = params.needed;
+    return params.err;
+}
+
+DWORD WINAPI WexReleaseGet( WEX_RELEASE *info )
+{
+    struct release_get_params params = {0};
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    memset( info, 0, sizeof(*info) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( release_get, &params );
+    if (!params.err) *info = params.info;
     return params.err;
 }
 
@@ -692,7 +704,7 @@ DWORD WINAPI WexRootPasswordSet( const char *password )
     return params.err;
 }
 
-DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password )
+DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password, BOOL begun )
 {
     struct user_create_params params = {0};
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
@@ -701,6 +713,7 @@ DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account
     strcpy( params.name, name );
     if (real_name) lstrcpynA( params.real_name, real_name, sizeof(params.real_name) );
     params.account_type = account_type;
+    params.begun = begun;
     if (password) strcpy( params.password, password );
     WEXHOST_CALL( user_create, &params );
     SecureZeroMemory( params.password, sizeof(params.password) );
@@ -739,6 +752,18 @@ DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count )
     params.max = max;
     WEXHOST_CALL( net_scan_wifi, &params );
     *count = params.count;
+    return params.err;
+}
+
+DWORD WINAPI WexNetWifiState( DWORD *state )
+{
+    struct net_wifi_state_params params = {0};
+
+    if (!state) return ERROR_INVALID_PARAMETER;
+    *state = WEX_WIFI_NONE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( net_wifi_state, &params );
+    *state = params.state;
     return params.err;
 }
 
@@ -844,7 +869,7 @@ DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *
     return params.err;
 }
 
-DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, DWORD flags, DWORD *reason,
                              char *message, DWORD message_size )
 {
     struct net_join_wifi_params params = {0};
@@ -857,7 +882,7 @@ DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphras
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     strcpy( params.ssid, ssid );
     if (passphrase) strcpy( params.passphrase, passphrase );
-    params.sae = sae;
+    params.flags = flags;
     run_pumped( owner, unix_net_join_wifi, &params );
     if (reason) *reason = params.reason;
     if (message && message_size) lstrcpynA( message, params.message, message_size );
@@ -927,29 +952,48 @@ DWORD WINAPI WexTimedateListTimezones( char *buffer, DWORD size, DWORD *needed )
     return params.err;
 }
 
+/* Registers with polkit, then hands its requests on. On a slow start polkit and logind can answer late or not at all, and
+ * after a crash of the shell polkit can still have the old one's registration: a try that fails is followed by others, after
+ * 1, 2, 4... seconds and then once a minute, or the session would have no password prompts until the next logon. The same
+ * when the registration is lost, because polkit or the bus was restarted. */
 static DWORD WINAPI agent_event_thread( void *arg )
 {
+    DWORD delay = 1000;
+
     for (;;)
     {
-        struct agent_next_event_params params;
+        struct agent_start_params start;
+        struct agent_stop_params stop;
 
-        WEXHOST_CALL( agent_next_event, &params );
-        if (params.event.type == WEX_EVENT_STOP) break;
-        if (agent_callback) agent_callback( &params.event, agent_context );
+        WEXHOST_CALL( agent_start, &start );
+        if (start.err == ERROR_MOD_NOT_FOUND || start.err == ERROR_NO_SUCH_LOGON_SESSION) return 0;
+        if (!start.err)
+        {
+            delay = 1000;
+            while (WaitForSingleObject( agent_stop_event, 0 ))   /* (WexAgentStop may have come while this registered) */
+            {
+                struct agent_next_event_params params;
+
+                WEXHOST_CALL( agent_next_event, &params );
+                if (params.event.type == WEX_EVENT_STOP) break;
+                if (agent_callback) agent_callback( &params.event, agent_context );
+            }
+            WEXHOST_CALL( agent_stop, &stop );
+        }
+        if (!WaitForSingleObject( agent_stop_event, delay )) return 0;
+        if (start.err) delay = min( delay * 2, 60000 );
     }
-    return 0;
 }
 
+/* Does not wait for polkit: the callback gets its requests from when the agent is registered */
 DWORD WINAPI WexAgentStart( WEX_AGENT_CALLBACK callback, void *context )
 {
-    struct agent_start_params params;
-
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     if (agent_thread) return ERROR_ALREADY_EXISTS;
     agent_callback = callback;
     agent_context = context;
-    WEXHOST_CALL( agent_start, &params );
-    if (params.err) return params.err;
+    if (agent_stop_event) ResetEvent( agent_stop_event );
+    else if (!(agent_stop_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return GetLastError();
     agent_thread = CreateThread( NULL, 0, agent_event_thread, NULL, 0, NULL );
     return agent_thread ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
 }
@@ -994,6 +1038,11 @@ static BOOL wm_logical;     /* the running backend reports logical coordinates (
 DWORD WINAPI WexCompositionSetEnabled( BOOL enabled )
 {
     struct composition_params params = { enabled };
+    DWORD size = sizeof(params.slow_ms);
+
+    /* 25 pictures a second; another value or 0 (never too slow) by hand */
+    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"CompositionSlowMs", RRF_RT_REG_DWORD, NULL,
+                      &params.slow_ms, &size )) params.slow_ms = 40;
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     WEXHOST_CALL( composition_set, &params );
     return params.err;
@@ -1033,6 +1082,14 @@ static void map_event( const WEX_WM_EVENT *original, HWND host, WEX_WM_EVENT *ma
 
     *mapped = *original;
     if (!wm_logical) return;
+    if (original->type == WEX_WM_STATE)
+    {
+        /* its rectangle is no window's: the place of the monitor the program named (BINT-125), an output's logical origin */
+        if (!(original->flags & WEX_WM_OUTPUT)) return;
+        if (WEXHOST_CALL( wm_output_origins, &origins ) || origins.err) mapped->flags &= ~WEX_WM_OUTPUT;
+        else SetRect( &mapped->rect, origins.physical_x, origins.physical_y, origins.physical_x, origins.physical_y );
+        return;
+    }
     /* B263: from the origin of the output the window is on (the one its top-left is on, picked once for the whole
      * rectangle), in the driver's own outputs. Everything below, the frame-local reconciliation included, then runs on
      * output-local coordinates; the output's Win32 origin is added at the end. Without the driver's outputs the
@@ -1841,6 +1898,7 @@ void WINAPI WexAgentStop( void )
     struct agent_stop_params params;
 
     if (!unix_ready || !agent_thread) return;
+    SetEvent( agent_stop_event );
     WEXHOST_CALL( agent_stop, &params );
     WaitForSingleObject( agent_thread, 5000 );
     CloseHandle( agent_thread );
@@ -2061,6 +2119,50 @@ DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending )
     WEXHOST_CALL( sleep_delay, &params );
     if (pending) *pending = params.pending;
     return params.err;
+}
+
+DWORD WINAPI WexIdleInhibit( BOOL hold )
+{
+    struct power_hold_params params = { hold };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_inhibit, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexIdleReset( void )
+{
+    struct power_hold_params params = {0};
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_reset, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexMonitorHold( BOOL hold )
+{
+    struct power_hold_params params = { hold };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( monitor_hold, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexExecutionStateGet( WEX_EXECUTION_STATE *state, HANDLE *event )
+{
+    struct execution_state_params params = { event != NULL };
+
+    if (event) *event = NULL;
+    if (!state) return ERROR_INVALID_PARAMETER;
+    memset( state, 0, sizeof(*state) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( execution_state_get, &params );
+    if (params.err) return params.err;
+    state->state = params.state;
+    state->display_count = params.display_count;
+    state->system_count = params.system_count;
+    if (event) *event = ULongToHandle( params.event );
+    return ERROR_SUCCESS;
 }
 
 /* ---- updates (unixlib.c) ---- */

@@ -191,5 +191,6 @@ print("PASS foot fills the frame's client area" if ok else "FAIL a gap or overla
 sys.exit(0 if ok else 1)
 PY
 fi
+watch_lines "$OUT/comp.log"
 WINEPREFIX=$WINEPREFIX ./server/wineserver -k; kill_mine_matching app-id=wex-; kill $CPID 2>/dev/null
 exit $RC

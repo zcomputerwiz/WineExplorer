@@ -55,6 +55,7 @@ typedef struct
     BOOL disabled;       /* grayed: not available on Wine */
     LPITEMIDLIST pidl;   /* a place to browse to, with its own icon (icon_id -1) */
     HBITMAP preview;     /* Details: the selected picture */
+    const struct cp_link *link;   /* a link of the Control Panel (control_categories.c) */
     RECT rc;
 } LINE;
 
@@ -243,6 +244,51 @@ static BOOL selected_column(HWND list, const WCHAR *header, WCHAR *out, int coun
     return FALSE;
 }
 
+/* the pane in words, a line for each thing it shows: what a program that reads windows aloud, or a test, asks for */
+static void set_pane_text(explorer_info *info)
+{
+    static WCHAR text[(MAX_LINES + ARRAY_SIZE(g_pane.groups)) * 280];
+    int g, i;
+
+    text[0] = 0;
+    for (g = 0; g < g_pane.group_count; g++)
+    {
+        const GROUP *group = &g_pane.groups[g];
+
+        lstrcatW(text, group->title);
+        lstrcatW(text, L"\n");
+        for (i = group->first; i < group->first + group->count; i++)
+        {
+            lstrcatW(text, g_pane.lines[i].text);
+            lstrcatW(text, g_pane.lines[i].disabled ? L" (not available)\n" : L"\n");
+        }
+    }
+    SetWindowTextW(info->taskpane, text);
+}
+
+/* Control Panel: the other view and See Also, instead of file tasks, places and details */
+static void add_control_panel_groups(explorer_info *info)
+{
+    const struct cp_link *links[8];
+    int also, count, i;
+
+    for (also = 0; also < 2; also++)
+    {
+        if (!(count = categories_pane_links(info, also, links, ARRAY_SIZE(links)))) continue;
+        add_group(also ? L"See Also" : L"Control Panel", !also);
+        for (i = 0; i < count; i++)
+        {
+            BOOL gray;
+            const WCHAR *text = categories_link_text(links[i], &gray);
+            LINE *l = add_line(text, 0, -1, 0);
+
+            l->link = links[i];
+            l->disabled = gray;
+        }
+    }
+    g_pane.hot_line = g_pane.hot_group = -1;
+}
+
 static BOOL is_my_computer(explorer_info *info)
 {
     LPITEMIDLIST drives;
@@ -285,8 +331,8 @@ static void rebuild(explorer_info *info)
         selected_column(list, L"Date Modified", date, ARRAY_SIZE(date));
         selected_column(list, L"Size", size, ARRAY_SIZE(size));
     }
-    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%.160ls|%.80ls|%.60ls|%.60ls|%.80ls|%.80ls",
-             info->pidl, selected, computer, network, name, type, date, size, status, device);
+    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%d|%.160ls|%.80ls|%.60ls|%.60ls|%.80ls|%.80ls",
+             info->pidl, categories_state(info), selected, computer, network, name, type, date, size, status, device);
     if (!wcscmp(signature, g_pane.signature)) return;
     lstrcpynW(g_pane.signature, signature, ARRAY_SIZE(g_pane.signature));
     if (g_pane.scroll_pidl != info->pidl) g_pane.scroll = 0;   /* another folder starts at the top */
@@ -303,6 +349,13 @@ static void rebuild(explorer_info *info)
         if (g_pane.groups[i].watermark) DeleteObject(g_pane.groups[i].watermark);
     }
     g_pane.line_count = g_pane.group_count = 0;
+
+    if (categories_state(info) >= 0)
+    {
+        add_control_panel_groups(info);
+        set_pane_text(info);
+        return;
+    }
 
     /* Picture Tasks, Music Tasks and Video Tasks above the folder's tasks, as Windows XP has them */
     media = view_folder_path(info, media_path) ? folder_media(media_path) : MEDIA_NONE;
@@ -494,6 +547,7 @@ static void rebuild(explorer_info *info)
         if (sfi.szTypeName[0]) { l = add_line(sfi.szTypeName, 0, -1, 0); l->plain = TRUE; }
     }
     g_pane.hot_line = g_pane.hot_group = -1;
+    set_pane_text(info);
 }
 
 /* ---- drawing and layout ---- */
@@ -587,6 +641,25 @@ static void scroll_to(HWND hwnd, int pos)
     InvalidateRect(hwnd, NULL, FALSE);
 }
 
+/* the arrow of a heading without a visual style, as on Windows XP: two angles, each seven pixels wide and four high */
+static void draw_classic_arrow(HDC hdc, int left, int top, BOOL down, COLORREF color)
+{
+    HBRUSH brush = CreateSolidBrush(color);
+    int angle, row;
+
+    for (angle = 0; angle < 2; angle++)
+        for (row = 0; row < 4; row++)
+        {
+            int y = top + angle * 4 + (down ? 3 - row : row);
+            RECT part = { left + 3 - row, y, left + 3 - row + min(row + 1, 2), y + 1 };
+
+            FillRect(hdc, &part, brush);
+            SetRect(&part, left + 4 + row - min(row + 1, 2), y, left + 4 + row, y + 1);
+            FillRect(hdc, &part, brush);
+        }
+    DeleteObject(brush);
+}
+
 static void paint(HWND hwnd, HDC hdc)
 {
     HTHEME theme = theme_open(hwnd, L"ExplorerBar");
@@ -596,7 +669,7 @@ static void paint(HWND hwnd, HDC hdc)
 
     GetClientRect(hwnd, &rc);
     if (theme) DrawThemeBackground(theme, hdc, 0, 0, &rc, NULL);
-    else FillRect(hdc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    else FillRect(hdc, &rc, GetSysColorBrush(COLOR_WINDOW));
 
     layout(hdc, rc.right, theme);
     SetViewportOrgEx(hdc, 0, -g_pane.scroll, NULL);
@@ -620,13 +693,28 @@ static void paint(HWND hwnd, HDC hdc)
             GetThemeColor(theme, head_part, 0, TMT_TEXTCOLOR, &head_color);
             GetThemeColor(theme, body_part, 0, TMT_TEXTCOLOR, &link_color);
         }
+        else
+        {
+            /* the style has no pictures for the pane, or there is none (Windows Classic, high contrast): as Windows XP does it, the
+             * special group in the color of a selection, the others in that of a button, all other text as in a window */
+            head_color = GetSysColor(grp->special ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT);
+            hot_color = GetSysColor(COLOR_HOTLIGHT);
+            link_color = text_color = GetSysColor(COLOR_WINDOWTEXT);
+        }
 
         if (!grp->collapsed && grp->count)
         {
             body.top = grp->head.bottom;
             body.bottom = g_pane.lines[grp->first + grp->count - 1].rc.bottom + 8;
             if (theme) DrawThemeBackground(theme, hdc, body_part, 0, &body, NULL);
-            else FillRect(hdc, &body, GetSysColorBrush(COLOR_WINDOW));
+            else
+            {
+                /* a line in the color of the heading, left, right and below */
+                RECT inside = { body.left + 1, body.top, body.right - 1, body.bottom - 1 };
+
+                FillRect(hdc, &body, GetSysColorBrush(grp->special ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
+                FillRect(hdc, &inside, GetSysColorBrush(COLOR_WINDOW));
+            }
             if (grp->watermark)
             {
                 /* the style's faint picture in the bottom right corner of the group */
@@ -644,7 +732,7 @@ static void paint(HWND hwnd, HDC hdc)
             }
         }
         if (theme) DrawThemeBackground(theme, hdc, head_part, 0, &grp->head, NULL);
-        else FillRect(hdc, &grp->head, GetSysColorBrush(COLOR_ACTIVECAPTION));
+        else FillRect(hdc, &grp->head, GetSysColorBrush(grp->special ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
         text = grp->head;
         text.left += 10; text.right -= 28;
         if (grp->style_icon)
@@ -686,6 +774,7 @@ static void paint(HWND hwnd, HDC hdc)
                 DrawThemeBackground(theme, hdc, arrow_part, state, &arrow, NULL);
             }
         }
+        else draw_classic_arrow(hdc, grp->head.right - 18, grp->head.top + 7, grp->collapsed, head_color);
 
         if (grp->collapsed) continue;
         for (i = grp->first; i < grp->first + grp->count; i++)
@@ -723,7 +812,7 @@ static void paint(HWND hwnd, HDC hdc)
             }
             SelectObject(hdc, l->detail_head ? bold : font);
             SetTextColor(hdc, l->disabled ? GetSysColor(COLOR_GRAYTEXT) :
-                         l->plain ? (l->detail_head ? RGB(0, 0, 0) : text_color) : (hot ? hot_color : link_color));
+                         l->plain ? text_color : (hot ? hot_color : link_color));
             {
                 RECT t = l->rc;
                 DrawTextW(hdc, l->text, -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);
@@ -766,6 +855,11 @@ static void activate(LINE *l)
 {
     explorer_info *info = g_pane.info;
 
+    if (l->link)
+    {
+        categories_open_link(info, l->link);
+        return;
+    }
     if (l->pidl)
     {
         IExplorerBrowser_BrowseToIDList(info->browser, l->pidl, SBSP_ABSOLUTE);

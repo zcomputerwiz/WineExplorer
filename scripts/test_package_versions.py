@@ -62,12 +62,13 @@ def setUpModule():
     BASH = find_bash()
 
 
-def run_print_versions(script, env=None, cwd=None):
+def run_print_versions(script, env=None, cwd=None, what="--print-versions"):
     full_env = os.environ.copy()
+    full_env.pop("SOURCE_DATE_EPOCH", None)
     if env is not None:
         full_env.update(env)
     return subprocess.run(
-        [BASH, str(script), "--print-versions"],
+        [BASH, str(script), what],
         capture_output=True, text=True, env=full_env, cwd=cwd, check=False,
     )
 
@@ -195,6 +196,97 @@ class TestPackageVersions(unittest.TestCase):
                 "wineexplorer-session": "1.0+wex20261223000000.abcdef012345-1",
             })
 
+    def test_packages_have_the_commits_time(self):
+        """OS-154: SOURCE_DATE_EPOCH is the commit's, so the same commit gives the same packages. The check that builds
+        them twice is installer/tests/test-packages-twice.sh."""
+        def source_date(script, **env):
+            result = run_print_versions(script, env=env, what="--print-source-date")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        commit_time = "1797927120"   # 2026-12-22T08:12:00Z
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            script = copy_package_script(repo)
+            (repo / "tracked.txt").write_text("one\n", encoding="utf-8")
+            git_run(repo, "init", "-q")
+            git_run(repo, "add", "installer/package-wine.sh", "tracked.txt")
+            git_run(repo, "commit", "-q", "-m", "initial")
+            clean = {"WEX_PACKAGE_VERSION_SUFFIX": ""}
+            self.assertEqual(source_date(script, **clean), commit_time)
+            self.assertEqual(source_date(script, TZ="Pacific/Auckland", **clean), commit_time)
+            # an exported commit: from its suffix
+            self.assertEqual(source_date(script, WEX_PACKAGE_VERSION_SUFFIX="wex20261222081200.2478c3d1ced0"), commit_time)
+            # the caller's own is taken
+            self.assertEqual(source_date(script, SOURCE_DATE_EPOCH="1000000000", **clean), "1000000000")
+            # with changes the packages differ, and need times that differ: an update looks at them
+            self.assertEqual(source_date(script, WEX_PACKAGE_VERSION_SUFFIX="wex20261222081200.2478c3d1ced0.dirty"), "none")
+            (repo / "tracked.txt").write_text("two\n", encoding="utf-8")
+            self.assertEqual(source_date(script, **clean), "none")
+        for name in ("package-wine.sh", "package-wexcomp.sh"):
+            lines = (ROOT / "installer" / name).read_text(encoding="utf-8").splitlines()
+            self.assertIn("umask 022", lines, name)
+            self.assertTrue(any("export" in line and "SOURCE_DATE_EPOCH" in line for line in lines), name)
+
+    def test_wine_is_built_with_its_commits_time(self):
+        """OS-154: the linkers write SOURCE_DATE_EPOCH into each DLL. Wine's build and the packages' "make install" get the same."""
+        helper = ROOT / "scripts" / "lib" / "wine-source-date.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            wine, build = Path(tmp) / "wine", Path(tmp) / "build" / "wow64"
+            wine.mkdir()
+            build.mkdir(parents=True)
+
+            def date():
+                result = subprocess.run([BASH, str(helper), str(build)], capture_output=True, text=True, check=False)
+                return result.returncode, result.stdout.strip()
+
+            self.assertEqual(date(), (1, ""))            # nothing configured
+            (build / "Makefile").write_text("CC = gcc\nsrcdir = ../../wine\n", encoding="utf-8")
+            self.assertEqual(date(), (1, ""))            # sources without git
+            (wine / "configure").write_text("one\n", encoding="utf-8")
+            git_run(wine, "init", "-q")
+            git_run(wine, "add", "configure")
+            git_run(wine, "commit", "-q", "-m", "initial")
+            self.assertEqual(date(), (0, "1797927120"))
+        for user in ("scripts/lab/wex-make.sh", "installer/package-wine.sh"):
+            self.assertIn("lib/wine-source-date.sh", (ROOT / user).read_text(encoding="utf-8"), user)
+
+    def test_wine_is_configured_without_the_folders_name(self):
+        """OS-154: the compilers write the same folder into Wine's files, whatever the folders of the build and the sources are."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "checkout"
+            for name in ("installer", "wine"):
+                (root / name).mkdir(parents=True)
+            script = root / "installer" / "configure-wine.sh"
+            script.write_bytes((ROOT / "installer" / "configure-wine.sh").read_bytes())
+            configure = root / "wine" / "configure"
+            configure.write_bytes(b'#!/bin/sh\npwd -P\necho "$0"\nfor arg; do echo "$arg"; done\n')
+            configure.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if key not in ("CFLAGS", "CXXFLAGS", "CROSSCFLAGS")}
+
+            def run(*args, **more):
+                return subprocess.run([BASH, str(script), *args], capture_output=True, text=True, check=False, env={**env, **more})
+
+            for folder, source, args in ((None, "../../wine", ()), ("out/of/here", "../../../wine", ("--disable-tests",))):
+                result = run(*([str(root / folder)] if folder else []), *args, CXXFLAGS="-O1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                build, *command = result.stdout.splitlines()
+                self.assertTrue(build.endswith("/checkout/" + (folder or "build/wow64")), build)
+                maps = (f"-ffile-prefix-map={build}=/usr/src/wineexplorer/build/wow64 "
+                        f"-ffile-prefix-map={source}=/usr/src/wineexplorer/wine")
+                # as arguments: "config.status --recheck" keeps those, and forgets CROSSCFLAGS from the environment
+                self.assertEqual(command, [f"{source}/configure", "--enable-archs=i386,x86_64", "--prefix=/usr/local",
+                                           f"CFLAGS=-g -O2 {maps}", f"CXXFLAGS=-O1 {maps}", f"CROSSCFLAGS=-g -O2 {maps}", *args])
+            self.assertNotEqual(run(str(root / "a folder")).returncode, 0)      # a space would end the flag
+            makefile = root / "build" / "wow64" / "Makefile"
+            build = run().stdout.splitlines()[0]
+            new = f"-g -O2 -ffile-prefix-map={build}=/usr/src/wineexplorer/build/wow64"
+            for flags, status in (((new, new, new), 0), ((new, "-g -O2", new), 1), ((new, new, "-g -O2"), 1)):
+                lines = zip(("CFLAGS", "i386_CFLAGS", "x86_64_CFLAGS"), flags)
+                makefile.write_text("".join(f"{name} = {value}\n" for name, value in lines), encoding="utf-8")
+                self.assertEqual(run().returncode, status, flags)      # make would keep what is compiled with other flags
+
     def test_git_worktree_dot_git_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp) / "main"
@@ -290,6 +382,35 @@ class TestPackageVersions(unittest.TestCase):
                 "wineexplorer": "11.19-wineexplorer1",
                 "wineexplorer-session": "1.0-1",
             })
+
+    def test_release_file(self):
+        suffix = "wex20261222081200.2478c3d1ced0"
+
+        def release(script, **env):
+            full_env = {**os.environ, "WEX_PACKAGE_VERSION_SUFFIX": suffix, "WEX_BUILD_NUMBER": "", **env}
+            return subprocess.run([BASH, str(script), "--print-release"], capture_output=True, text=True, env=full_env, check=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script = copy_package_script(tmp)
+            first = release(script, WEX_BUILD_NUMBER="1276")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout, 'NAME="WineExplorer"\nVERSION="1.0"\nSTAGE="Preview"\nBUILD="1276"\n'
+                                           f'PACKAGE_VERSION="1.0+{suffix}-1"\n')
+            self.assertEqual(first.stdout, release(script, WEX_BUILD_NUMBER="1276").stdout)
+            self.assertNotIn("BUILD=", release(script).stdout)
+            for bad in ("12a", "-1", "1 2", "1276\n", "123456789", "$(id)"):
+                with self.subTest(bad=bad):
+                    result = release(script, WEX_BUILD_NUMBER=bad)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Invalid WEX_BUILD_NUMBER", result.stderr)
+                    self.assertEqual(result.stdout, "")
+            sourced = subprocess.run([BASH, "-c", 'eval "$1"; echo "$NAME|$VERSION|$STAGE|$BUILD|$PACKAGE_VERSION"', "x", first.stdout],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(sourced.stdout, f"WineExplorer|1.0|Preview|1276|1.0+{suffix}-1\n")
+        pkg = PACKAGE_WINE.read_text(encoding="utf-8")
+        self.assertIn('print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"', pkg)
+        self.assertIn('WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"', BUILD_ISO.read_text(encoding="utf-8"))
+        self.assertIn('WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"', BUILD_TEST_ISO.read_text(encoding="utf-8"))
 
     def test_scripts_syntax_and_wiring(self):
         for path in (PACKAGE_WINE, BUILD_ISO, BUILD_TEST_ISO):

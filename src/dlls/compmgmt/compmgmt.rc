@@ -248,6 +248,10 @@ STRINGTABLE
     IDS_NO_DEVMGR "Device Manager could not be loaded."
     IDS_ABOUT_TEXT "Computer Management"
     IDS_NOT_AVAILABLE "Not available"
+    IDS_SVC_ROOT "Services (Local)"
+    IDS_SVC_ABOUT "&About Services"
+    IDS_LUG_ROOT "Local Users and Groups (Local)"
+    IDS_LUG_ABOUT "&About Local Users and Groups"
 
     IDS_NODE_BASE + 0 "Computer Management (Local)"
     IDS_NODE_BASE + 1 "System Tools"

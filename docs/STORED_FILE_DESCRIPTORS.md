@@ -184,7 +184,7 @@ Windows' `SetNamedSecurityInfo` adds the parent's inherited ACEs back after the 
 | rename or move within the file system | same inode, attribute kept; inherited ACEs from the old parent stay | none needed: Windows keeps the descriptor on a same-volume move too |
 | move across file systems | copy + delete: as `cp` | as `cp` |
 | `chmod`, `chown`, `chgrp` (Unix side) | binding no longer matches | fallback, logged; a chmod back to the same bits makes it valid again (as Samba's hash would) |
-| the readonly attribute (`attrib +r`: ntdll removes the write bits) | binding no longer matches | fallback, logged; `attrib -r` makes it valid again |
+| the readonly attribute (`attrib +r`: ntdll removes the write bits) | from step 3 the write bits are not compared: the descriptor stays, as on Windows, where the attribute leaves the DACL alone (steps 1 and 2: fallback until `attrib -r`) | none |
 | an editor that saves by writing a new file and renaming it | new inode, no attribute | fallback (missing) |
 | `setfattr` by the same user | MAC fails | fallback, logged |
 | hard link | same inode, same attribute | correct |
@@ -212,15 +212,217 @@ Measured in the lab VM (batch 1214 overlay, session 0): see "Results, steps 1 an
 1. Server: write and read `user.WINESD` for directories and files with the trust checks above; machine key in session 0
    only (user files fall back) — this covers SPP's and installers' machine-owned stores.
 2. Inheritance from a stored parent at creation.
-3. Per-user keys for user-owned files.
+3. Per-user keys for user-owned files, checked for confined tokens only (design below, 2026-12-26).
 4. Tests: the WO-B rows (exact DACL, 0x9004, children 0x13/0x10), a `chmod` from Unix (fallback), a forged attribute
    (fallback), at both widths, in session 0 and as a user.
+
+### Step 3: per-user keys, checked for confined tokens (design 2026-12-26; built the same day, Wine `claude/sandbox-sd-step3`, local only; results at the end)
+
+Why: a sandboxed program on Windows is checked against the descriptor that was set, not one made from the mode. A program grants
+its sandbox a folder with an ACE (a package SID, ALL APPLICATION PACKAGES, a restricting SID), and Low programs may write only
+where a Low label is. B369's file check, which judges confined tokens against the made descriptor, refuses the first and cannot
+do the second. The owner (2026-12-26): stored descriptors are "intended where needed".
+
+**What is checked against what: one place.** `confined_granted()` and `check_object_access()` for a disk file ask one function,
+`file_sd_for_check( token, ... )`:
+- a token that is not confined gets the descriptor made from the mode, exactly as today. A stored descriptor never refuses or
+  grants anything to an ordinary program; the decision of 2026-12-12 stands for them;
+- a confined token (restricting SIDs, a deny-only user, below Medium, a container) gets the valid stored descriptor; for an
+  entry with no attribute at all, what it would inherit from the nearest folder with a valid one (below); else, and always
+  for an attribute that is there but not valid, the one made from the mode.
+
+What is missing, broken, copied, forged, from another user or under another key counts as not there: the mode's descriptor,
+Medium, no extra grants. It can never make an ordinary program's check fail, because ordinary programs never read it.
+
+**Where the key lies.** `wexsd.key` in the user's prefix, next to `system.reg` (outside `drive_c`, so not among the files that
+programs see as theirs): 32 random bytes, 0600, made once by the user's server at the first store (`O_CREAT | O_EXCL`, so two
+servers of one prefix cannot race). Session 0 keeps its machine key as now. Root's server never has a key, whatever its
+prefix, and no other server whose prefix is the machine root makes or uses one: setup's first `wineboot -i` runs as root
+there before sysrun.conf exists, and its server once made `wexsd.key` as root's, which session 0 then refused, storing
+nothing (found by the 1276 suite in B292 and B300). Setup also checks the key after its Wine steps, on a first installation
+too, before session 0 first starts: root's private key is handed to session 0, anybody else's goes. The template prefix
+(`/etc/skel/.wine`) keeps no key: `personalize-prefix.sh --strip` removes `wexsd.key` and the DPAPI folder `wex` that its
+Wine steps leave, and every copy of a prefix (`wex_copy_prefix`: an account's first logon, the logon screen's prefix,
+OOBE's) leaves both out, so no two accounts share a key and a copy never fails at the template's unreadable one. Accounts
+that already have a copied key (lab machines with an early 1276 build) are not repaired; no such machine was shipped. A key is chosen by the file's owner: the machine
+account's files take the machine key in session 0 and trust by ownership in a user's server (below), the server's own
+user's files take the user key. Anything else falls back.
+- A key that is lost or made anew makes every stored descriptor of that user count as missing: all grants are gone,
+  sandboxed programs are judged by the mode, nothing fails for ordinary programs. A key file that is not a plain file of
+  the user with mode 0600 and 32 bytes is not used, and nothing is stored or trusted; the server says so once in its log.
+- The server refuses the key's inode to every confined token, whatever the mode says, also `DELETE` through its folder and
+  being replaced by a rename or a link onto its name (a token restricted to the user could otherwise put a key of its own
+  there). Wine's `Z:` drive reaches every path, so the location alone does not hide it.
+- The key belongs to one prefix. A file outside the prefix (a USB disk, a share) stored from one prefix is unknown to
+  another prefix of the same user: there it counts as missing.
+- **Native code of the same user can read the key** and forge or copy attributes. Until the kernel part of the containment
+  (step c: Landlock, seccomp), this protects against programs that go through the server, not against native code in a
+  sandbox. Ordinary programs of the same user gain nothing by forging, since a stored descriptor gives them nothing.
+
+**Format.** The header keeps its layout: binding (file system, inode, owner, group, permission bits) and HMAC-SHA256.
+- **The file system is named by `f_fsid` of `fstatfs()`, not `st_dev`.** `st_dev` is not stable: disks change order, and
+  btrfs and device-mapper give numbers at mount. For read-back that cost nothing; here every grant would be gone after such a
+  start, and Edge would break. Before it is built, check on ext4 and btrfs that `f_fsid` survives a remount and a restart;
+  if it does not on one, that file system uses `st_dev` and the result says so. An `f_fsid` of 0 means `st_dev`. ext4 and
+  btrfs make it from the file system's UUID; XFS and FAT, as far as known, from the device number, so there it is no better
+  than `st_dev` (named in the results).
+- Version 2 means: the device field holds `f_fsid`, and the descriptor may carry a SACL with mandatory-label ACEs only (other
+  SACL parts are not stored).
+- A server of the previous version ignores a version-2 attribute and uses the mode, so going back never reads a
+  half-understood label. It is not without effect: session 0's read-back is what the licensing service's store check and MSI
+  look at, and after going back they see the mode's descriptor, as before step 1.
+- Version 2 is written always (agreed with the reviewer, 2026-12-26): version 1 would tie those files to `st_dev`. The rule
+  of `docs/UPDATES_DESIGN.md` section 8 (on the updates branch), "a new format may be written only if the stable release
+  before can read it", counts from the first stable release, and there is none yet. If step 3 comes after it, one release
+  earlier must read version 2 (the `f_fsid` binding; a label it does not understand means "not valid"), and only the next one
+  writes it; then the reader goes in early.
+- A user's server that trusts machine files by ownership also reads version 1 (with `st_dev`): Edge's folders on images made
+  until then carry it.
+- Version-1 attributes (session 0) stay valid where they are, and are rewritten as version 2 at their next store. There is
+  no in-place upgrade of real installations yet (no real users).
+
+**Labels.** `SetSecurity` with `LABEL_SECURITY_INFORMATION` stores the label as part of the SACL, under Windows' rules measured
+for B369 (`lowprobe`, Windows 11): only at or below the caller's own level (`ERROR_INVALID_LABEL` above it), with `WRITE_OWNER`.
+A Low program therefore can never set or remove a label on a file it may not change. For a token below Medium, a file or folder
+with no label counts as Medium with no write up: reading as the DACL says, but no writing, deleting, attribute or descriptor
+change, adding to a folder, or hard link (measured: Windows refuses all of these, and `MAXIMUM_ALLOWED` gives the reading
+rights only).
+
+Accepted: a `chmod` from Linux breaks the binding, so a label with "no read up" is lost with it and the file is open to Low
+programs for reading as the mode allows.
+
+**Order with d1.** An ACE for a package SID or a capability decides nothing until the container side of the check exists
+(step d1): a container token is today judged by its user and groups only. Step 3 comes first and stores and checks such ACEs
+for restricted and Low tokens; d1 then adds the package and capability SIDs to the same check.
+
+**Inheritance at creation** follows step 2's rule, now also in users' servers: one `getxattr` probe of the parent at each create
+(usually `ENODATA`), and the full read and a store only when the parent has a valid attribute. The label's OI/CI/NP inheritance
+goes with the DACL's (measured on Windows: a Medium program's file in a Low folder reads back an inherited Low label; a folder
+made there gets Low with OI CI).
+- **In a user's server the mode is made as today**, not from the inherited ACEs as step 2 does in session 0: only the
+  attribute is stored, bound to that mode. Otherwise a folder whose DACL names SYSTEM, Administrators and a package but not the
+  user would give an ordinary program's new file a mode that locks the user out. What changes for ordinary programs is the
+  read-back only; a test sets a DACL as an ordinary program, reads it back and compares, and opens the file again.
+- **Moves and links.** As on Windows the result is kept on the entry. When the server renames an entry without an attribute
+  into a folder that has a valid one or would hand one down (the same walk as `stored_sd_inherited`, `stored_sd_above`, so the
+  two cannot differ), or makes a hard link of it there, it first stores what the entry had (the mode's descriptor, Medium); for
+  a link this matters once the old name is deleted and `st_nlink` is 1 again, so a document the user moves into `LocalLow`, or
+  into a folder below it that has no attribute of its own (made before step 3, or by a Linux program), does not become
+  writable for Low programs through the folder. A `mv` from Linux cannot be seen: such a
+  file has no attribute and is judged by the folder; that is a known limit.
+- The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in
+  the results.
+
+**Files that got no descriptor of their own** (made by Linux programs, saved by an editor's rename): only in a confined
+token's check, an entry with **no attribute** below a folder with a valid one is judged by what it would inherit from the
+nearest such folder. An attribute that is there but not valid (after `attrib +r` or a `chmod`, a copy, a forgery) gives the
+mode's descriptor and nothing more: otherwise a file a folder's grant was taken away from (protected, the user only) would
+become writable for the sandbox again once its binding broke. The same for a file with `st_nlink > 1`: it lives in more than
+one folder, and none of them decides. The walk goes up from the server's opened folder (`..` of an `O_PATH` descriptor), only through
+folders of the same owner that nobody else may write, and stops at the mount point. It is never done for ordinary programs.
+
+**Known folders.** The server gives (one request from wineboot at each logon: these folders of this profile; the server
+does the whole walk itself, since only it holds the key and so there is no gap between check and change) `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
+`AC` and `AC\Temp` the descriptor measured on Windows (their DACL and the Low OI CI label) when they have no valid one, at every
+logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package. Each path is
+opened component by component without following links or reparse points (`openat` with `O_NOFOLLOW | O_DIRECTORY` from the
+profile folder; an entry with `user.WINEREPARSE` or a `?` name is refused), each component must be owned by the user, and the
+descriptor is set on that open descriptor (`fsetxattr`), never again by name. wineboot's process is unconfined, and `AC\Temp` lies
+inside `AC`, which the package may write: it could replace `Temp` by a link or a junction to Documents, and at the next logon
+Documents would get the label. Tests: `LocalLow` as a link to another folder, and `AC\Temp` as a junction to Documents;
+neither target gets a label or an ACE.
+
+**Reading back changes for ordinary programs.** From step 3 on, an ordinary program reads back the DACL that was set on
+a user's file, where today it gets the one made from the mode. That is a visible change (Windows' behaviour). The module
+tests that read descriptors (advapi32:security, shell32, msi) are run as an ordinary user, not only as root.
+
+**At an update from today's version.** User files carry no attribute today (stores happen only in session 0), so there is
+nothing to convert. A user's server starts to store at the first creation with a descriptor or `SetSecurity` after the update.
+
+**Backup and copying a profile.** `cp -a`, `rsync -X` and a restore make new inodes, so the binding no longer matches and every
+descriptor falls back to the mode, as in session 0 today. A profile copied to another machine takes its key along but not its
+inodes, with the same result. Sandboxed programs then lose the grants they had set and must set them again.
+
+**Machine files in a user's server: trust by ownership, no key.** Edge's installer grants its sandboxes the program
+folders (`Edge\Application`, `EdgeWebView\Application`, `EdgeCore`: ALL APPLICATION PACKAGES and two capabilities, read and
+execute, inherited; about 30 DLLs a further capability; measured by the Office session on an installed 1274 and on the
+host). Those descriptors are session 0's, under the machine key, which a user's server cannot verify. Without them, Edge's
+network service and its LPAC processes are refused their own program folder. A user's server therefore takes a machine
+file's descriptor without the MAC when the user cannot have written it:
+- Linux lets a process set a `user.` attribute only with write permission on the inode (or as its owner, or with
+  `CAP_FOWNER`). The machine root has a default ACL (`setup-machine-root.sh`: `g:<system group>:rwx`, mode 2775), so files
+  below it get an access ACL whose group bits are the mask. The test therefore reads the ACL: the inode belongs to root,
+  `admins_user` or session 0's account on a volume of this system (the owners and the volume rule of `sysrun.c`'s paths:
+  `sysrun_owner_says_system`; measured, see the results); the user's server runs as another Unix user that is not root, and **the user's account** is not a member
+  of the system group (the group database and the account's supplementary groups, not the server's own group ids: the setgid
+  launcher starts the user's server with the system group as its effective or saved group, and `wex-session0-switch.sh`
+  finds the servers by that); the entries
+  are owner, owning group, named groups and mask, where any entry that may write is the owner's or names the system group;
+  no named user; others without write. Members of the system group are elevated programs and session 0, so an ordinary
+  user's program cannot have written the attribute. Put the other way, as the test reads it: the owner is not this user,
+  and neither the mode nor the ACL gives this user's uid or any of the account's groups write (group write is accepted only
+  for the system group, of which the account is not a member). Narrower than that answer in one place: a group-writable
+  file of a group the user is not in is refused too.
+- The binding does not help against a forgery: without the MAC the forger chooses what it says. A user who owns or may
+  write a file today can write an attribute that names wexsys and a later mode; once something gives the file to the machine
+  account or takes the write away, it is believed. So everything that does that removes `user.WINESD` (or session 0 writes
+  it anew):
+  - `setup-machine-root.sh`'s permission pass and its Group Policy stores, wherever they change the owner, the group, the
+    mode or the access ACL (an ACL that alone let somebody else write counts as a mode does);
+  - session 0's `SetSecurity` that changes the owner or takes write away (it rewrites the attribute);
+  - `scripts/wex-components.py`: the fonts pass removes it where it changes group or mode. Its other owner changes act on
+    entries root has just made itself, where nobody else could have written an attribute: directories it creates (`mkdir`
+    0700, then owner and mode), files written under an `O_EXCL` temporary name (0600), a staged tree in a staging area only
+    root can enter (0700), and the copies handed to session 0's account in a `mkdtemp` directory (the other shipped scripts
+    with `chown` work on user prefixes or the greeter, not the machine root);
+  - an installer's files: session 0 creates them itself, so they carry its own attribute or none. None when neither the
+    program nor a folder above gives a descriptor: measured on batch 1275's image (b1275g) after WebView2 and Edge, 126 of
+    3649 entries below `Program Files (x86)\Microsoft` have none. All 126 are wexsys's and were made through Wine by the
+    installers in session 0: the folders `Edge`, `EdgeUpdate`, `EdgeWebView` and `Temp` themselves, and everything
+    below `EdgeUpdate` (122 entries: the updater's files, downloads and installer copies; folders 2775, files 664 or 775).
+    `Microsoft` and `Program Files (x86)` have no descriptor either, so there is nothing to inherit. `Edge\Application`,
+    `EdgeWebView\Application` and `EdgeCore` get one from the installer, and all 3522 entries below `Edge`, `EdgeWebView` and `EdgeCore` have one. A
+    user's server judges the 126 by the mode, as before step 3; Windows would give them the inherited DACL of
+    `Program Files`.
+- A copy is a new inode owned by whoever copied it, which fails the ownership test.
+- The folder needs no such condition for the file's own descriptor: replacing the file makes an inode of the user, which
+  fails the ownership test, and a hard link of it (where `fs.protected_hardlinks` allows one at all) carries that inode's
+  own, correct descriptor. For inheritance, a folder's descriptor is trusted by the same test. An entry the user made in a
+  machine folder it may write (ProgramData) is judged by what it would inherit from it, as on Windows.
+- Not covered: machine files that the user may write (group-writable ProgramData stores). They fall back to the mode. If
+  a sandbox needs one, the user's server can ask session 0 to verify the attribute (one request per file, cached by
+  inode and binding). That waits for a case.
+- The same limit as the machine key: any session-0 service runs as wexsys and could set the attribute itself.
+- **Accepted hole: a machine file that was group-writable for a time.** While it was, a user of the group could plant an
+  attribute whose binding already names the later mode (0644); a `chmod` from outside session 0 (dpkg, a setup script)
+  then makes it valid. Session 0's own `SetSecurity` rewrites or removes the attribute, so only such outside changes
+  remain, and what can be won is reading for the user's own sandboxes. To close it where it is cheap,
+  `setup-machine-root` removes `user.WINESD` where it takes a group's write bit away.
+
+**More rights in the descriptor than in the mode.** A folder or file whose stored DACL gives a confined token more than
+the Unix mode gives the user is still limited by the mode: the descriptor check passes, the Unix open fails, and the
+program sees `STATUS_ACCESS_DENIED` (error 5), as for any open the mode refuses.
+
+User data has the same need: on the host, Edge grants `Default\Network` a capability, modify (0x1301bf), not inherited.
+That is a user file, verified with the user key.
+
+**Session 0 and a user's file.** Session 0 holds no user key. It never verifies or writes a user's attribute: queries get the
+mode's descriptor, and a mode change by session 0 makes the user's attribute invalid by its binding.
+
+**File systems without extended attributes.** Nothing is stored: everything there is judged by the mode, and counts as Medium
+without a label, so a Low program can write nothing there.
+
+**Until this is built** (B369 ships before it): a Low program may write what its user may, and a program that grants its
+sandbox a folder with an ACE is refused there. Both are named in B369's row as known limits.
 
 ### Owner's answers (2026-12-12)
 
 - Enforcement from the stored DACL (the child-create 5 above): no. Enforcement stays by mode.
 - Per-user keys: later, as step 3. Until then user-owned files fall back to `mode_to_sd`.
 - Caching verified results: not in step 1; one `fgetxattr` and MAC check per query.
+- 2026-12-25, on checking stored descriptors for sandboxed programs: "it isn't enforced at the moment but it is intended
+  where needed - this sounds like a good reason to do it?" That became step 3: checked for confined tokens only.
+  Enforcement for ordinary programs stays "no".
 
 ## Results, steps 1 and 2 (2026-12-12)
 
@@ -388,3 +590,86 @@ Accepted limits (Session 0 review, 2026-12-16):
 Test: suite section `s0_stored_sd` (`scripts/probe-stored-sd.c` mode `locked`; its rows are the same on Windows 11 at both
 widths). The kill was run in the lab with strace's `inject=fchmod:signal=SIGKILL`, at a create's and at a read-back's last
 `fchmod`.
+
+
+## Results, step 3 (2026-12-26)
+
+Wine branch `claude/sandbox-sd-step3` (from `claude/sandbox-files` d41523f8), six commits: dc00d02c (version 2, users'
+servers store), b28e75bc (the one place: `stored_sd_inherited`), 51f98497 (trust by ownership), f3d6d509 (labels, Low is
+confined), ac1f1de1 (moves and links, the key), a4d82943 (known folders). Lab: wexcopilot, a prefix of root, both widths.
+
+**Unchanged for ordinary programs.** advapi32:security keeps its 4 old failures (the `CreateFile error 0` rows at 4433, 4442,
+4452, 4485), ntdll:file 8, kernel32:file 7, userenv 0. 23 `todo_wine` rows of advapi32:security now pass (a DACL set by an
+ordinary program reads back as set) and lost their `todo_wine`.
+
+**Confined tokens.** `test_stored_sd_confined` (a folder granting Everyone modify, a restricted token) passes in Wine and on
+Windows 11 (19 of 19 at both widths). `test_low_integrity_files` (the parked commit's rows, measured on Windows 11) passes with
+the labels in the stored descriptor. Its new rows (a file moved and a file hard-linked into a Low folder stay Medium) and
+`test_stored_sd_key` (a token restricted to the user may not read, delete or replace the key) fail without the server change and
+pass with it. Without the change the key was deleted and replaced in the test prefix.
+
+**Files without an attribute** (`scripts/lab/stored-sd/walk.sh` with `walkprobe.c`, a token restricted to Everyone, a folder granting Everyone
+modify, inherited): a file Linux made in the folder, and one two levels down, may be written (the folder's grant); a file with
+a forged attribute, a file with a second link, and a file outside the folder may not (the mode's descriptor, mode 644).
+
+**Known folders** (`scripts/lab/stored-sd/known-folders.sh`). After `wineboot -u`, LocalLow, Temp\Low and INetCache\Low carry the stored descriptor, Temp and Documents
+none. Then LocalLow replaced by a link to another folder, a package's `AC\Temp` as a junction (`mklink /J`) and another's as a
+link to Documents, and another logon: the link's target and Documents have no attribute (Documents' attributes unchanged), both
+`AC` folders are labelled, neither `Temp` entry is followed. `test_low_known_folders` (LocalLow Low OI CI, Documents without a
+label) and the AC label after `CreateAppContainerProfile` pass at both widths. The folders keep their DACL (their valid stored
+one, else the mode's) and get only the label: no DACL of them was measured.
+
+**Differences from the design text.**
+- Trust by ownership accepts session 0's account as the owner only. The machine root's permission pass gives standard files
+  root or `admins_user` as owner, so what the installed Edge shows decides whether those owners count too: the getfacl/stat of
+  `Edge\Application`, `id` and `/proc/PID/status` of a user's server on an installed 1274 are still owed (Edge check slot).
+- A descriptor whose label is all it has (a folder that passes on a label and no DACL ACE) takes its DACL from the mode wherever
+  it is stored or judged; a descriptor without a DACL is never judged as it is.
+- Found in passing: Wine's `GetFileSecurityW` asks for no right for `LABEL_SECURITY_INFORMATION` (Windows needs `READ_CONTROL`),
+  so it fails on files; the tests read labels with `GetKernelObjectSecurity`. Not changed here.
+
+**Rework after the measurement (2026-12-26, 2aff2f09).**
+- Measured on an installed 1274 (overlay of `b1274a-base-uefi`): the machine root `/var/lib/wineexplorer/machine` is
+  `root:wexsys` 2775 with the default ACL; `drive_c`, `Program Files`, `windows` and their files are `admins_user`'s
+  (`wexadmins`, uid 996) with group `wexsys`, 2775 and 664, access ACL `group:wexsys:rwx`; the builtin modules are links
+  to root's files in `/usr/local/lib/wine`. The user's server runs as the user with the system group and `admins_user` as
+  its saved ids (`Uid: 1001 1001 996 1001`, `Gid: 1001 1001 985 1001`); the account `wineuser` is in `sudo` and `users`, not
+  in `wexsys`. So the first rule (owner wexsys only) would have trusted none of them: the owner rule is now root,
+  `admins_user` or session 0's account, the one in `sysrun.c` (`sysrun_is_trusted_owner`), on a volume of this system
+  (`is_owner_known`). The ACL rule held as written.
+- Read-only: the write bits are no longer part of the binding (ntdll sets the attribute with `fchmod` in the client, which
+  the server does not see). Any other mode change, also a Linux program's, still ends the descriptor, and the file is then
+  judged by the mode, never by what the folder would give. Row added to `test_stored_sd_confined`.
+- One implementation each: `sd_get_label()` reads labels and `label_policy_denied()` says what a label refuses, for every
+  object and for files (token.c); `sd_check_new_object` and the file check share `token_may_label`; the walk up the folders
+  (`stored_sd_inherited`) and the reading of the attribute (`read_stored_sd`) were single already.
+- Tests unchanged at both widths: advapi32:security the 4 old failures and the lab-only 4412, ntdll:file 8, kernel32:file 7.
+
+`scripts/test_b3_machine_root.sh`: 24 rows pass, `b3_stored_descriptor_removed` among them.
+
+**Review of step 3 (2026-12-26).**
+- C1: a move or hard link into a folder that has no attribute but inherits from one above (a folder in `LocalLow` made before
+  step 3) stored nothing, and the document was then judged by `LocalLow`. `stored_sd_before_move` now asks the walk itself
+  (`stored_sd_above`), the one `stored_sd_inherited` uses. Test rows in `test_low_integrity_files`: a folder made below the Low
+  one before it got its label; a file moved there and one hard-linked there (the old name deleted) stay unwritable for Low.
+- S1: `stored_sd_inherited` takes only the first folder from the text of `/proc/self/fd`, believes it when its entry of that
+  name is this inode, and goes up from there by `..` (no rename under the walk can swap a folder).
+- S2: one question of the group database, `account_in_group()` (accounts.c), used by the account map, the administrator check
+  (`user_is_administrator`) and trust by ownership; its list grows as needed.
+- S3: `setup-machine-root.sh` also removes the attribute where the access ACL changed (permission pass and Group Policy
+  stores).
+- Lab (wexcopilot, root's prefix, both widths): the two new rows fail on the server before the change ("moved below write",
+  "linked below write") and pass with it; advapi32:security otherwise the same 4 old failures and the lab-only 4412,
+  ntdll:file 8, kernel32:file 7, the known folders as before. `test_b3_machine_root.sh`: 25 rows pass, the new
+  `b3_stored_descriptor_removed_on_acl_change` among them (owner, group and mode stay; only the named user's ACL entry goes).
+- C2: the access ACL was read with `fgetxattr`, which fails with `EBADF` on the O_PATH descriptor a confined open pins: trust
+  by ownership refused every machine file at an open (Edge\Application included), and the walk took the error for "no ACL".
+  `get_access_acl()` is now the one reader (`path_fd_name`, else `fgetxattr`, as `get_attr`), with three answers: there, none
+  (`ENODATA`, `ENOTSUP`), not known; not known is not trusted and ends the walk. Root's lab prefix cannot show it (a root
+  server never trusts by ownership): owed on the installed 1275, as an ordinary user under the launcher, before the Edge start:
+  a file of session 0's account, 664, group wexsys, access ACL `group:wexsys:rwx`, with a stored descriptor that grants a
+  restricted token reading, opened for reading by a restricted token (accepted); the same with a named user in the ACL (not
+  trusted).
+
+**Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed system; the create cost (the
+bench waits for the timing lock).

@@ -45,7 +45,7 @@ sysrole_status() {
         id "$u" >/dev/null || die "user missing: $u"
         [[ -d "$M/drive_c/users/$u/AppData/Local/Temp" ]] || die "profile missing: $u"
     done
-    df -Pk / | awk 'NR==2 { if ($4 < 8388608) exit 1 }' || die "less than 8 GB free"
+    df -Pk / | awk 'NR==2 { if ($4 < 8388608) exit 1 }' || die "less than 8 GB free"   # pipefail: ends early only to fail
     bash /tmp/gsr/guest-sysrole-ids.sh
 }
 sysrole_reset() {
@@ -73,7 +73,7 @@ elev() { (( $# )) || die 'usage: guest elev PROGRAM [ARGS...]'; bash /tmp/gsr/gu
 install_app() {
     local file=$1 label=${2:-install}; shift 2
     [[ -f /tmp/gsr-out/$file ]] || die "installer was not staged: $file"
-    df -Pk / | awk 'NR==2 { if ($4 < 8388608) exit 1 }' || die "less than 8 GB free; refusing installer"
+    df -Pk / | awk 'NR==2 { if ($4 < 8388608) exit 1 }' || die "less than 8 GB free; refusing installer"   # pipefail: ends early only to fail
     rm -f "$M/drive_c/windows/Installer/"*.msi
     case ${file##*.} in
         [mM][sS][iI]) bash /tmp/gsr/guest-elev-run.sh msiexec.exe /i "Z:\\tmp\\gsr-out\\$file" /qn /norestart /l*v "Z:\\tmp\\gsr-out\\$label-elev.log";;

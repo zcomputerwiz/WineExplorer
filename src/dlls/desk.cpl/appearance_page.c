@@ -44,6 +44,7 @@ static WCHAR classic_selected[MAX_PATH];
 static BOOL dirty;
 
 static const WCHAR metrics_key[]=L"Control Panel\\Desktop\\WindowMetrics";
+static const WCHAR personalize_key[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 
 /* Pending Advanced Appearance edits, written when OK or Apply is clicked */
 static const struct { const WCHAR *name; int index; } adv_color_names[] = {
@@ -94,7 +95,7 @@ static ADV_VALUES adv_new, adv_old;   /* only what differs from adv_old was edit
 /* Effects: pending as well, applied with the page */
 typedef struct
 {
-    BOOL transition, fade, smooth, cleartype, large_icons, shadows, drag_full, hide_cues;
+    BOOL transition, fade, smooth, cleartype, large_icons, shadows, drag_full, hide_cues, desktop, dark;
 } EFFECTS;
 
 static BOOL effects_dirty;
@@ -126,6 +127,7 @@ static void write_icon_size(int value)
 static void read_effects(EFFECTS *e)
 {
     UINT type = FE_FONTSMOOTHINGSTANDARD;
+    DWORD light = 1, size = sizeof(light);
     BOOL cues = TRUE;
 
     memset(e, 0, sizeof(*e));
@@ -141,6 +143,9 @@ static void read_effects(EFFECTS *e)
     /* TRUE when the underlines are always shown; the check box says the opposite */
     SystemParametersInfoW(SPI_GETKEYBOARDCUES, 0, &cues, 0);
     e->hide_cues = !cues;
+    theme_get_desktop_effects(&e->desktop);
+    RegGetValueW(HKEY_CURRENT_USER, personalize_key, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    e->dark = !light;
 }
 
 /* Every SPIF_SENDCHANGE goes to all windows and waits up to two seconds for one that does not answer: only what was
@@ -179,6 +184,16 @@ static void apply_effects(void)
     if (e->shadows != live.shadows) SystemParametersInfoW(SPI_SETDROPSHADOW, 0, (void *)(ULONG_PTR)e->shadows, flags);
     if (e->drag_full != live.drag_full) SystemParametersInfoW(SPI_SETDRAGFULLWINDOWS, e->drag_full, NULL, flags);
     if (e->hide_cues != live.hide_cues) SystemParametersInfoW(SPI_SETKEYBOARDCUES, 0, (void *)(ULONG_PTR)!e->hide_cues, flags);
+    if (e->desktop != live.desktop) theme_set_desktop_effects(e->desktop);
+    if (e->dark != live.dark)
+    {
+        DWORD light = !e->dark;
+
+        /* as Windows' Settings: programs read it again when they hear "ImmersiveColorSet"; a message with a string can only
+         * be sent, not left for them (SendNotifyMessage) */
+        RegSetKeyValueW(HKEY_CURRENT_USER, personalize_key, L"AppsUseLightTheme", REG_DWORD, &light, sizeof(light));
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 1000, NULL);
+    }
 }
 
 /* Effects dialog */
@@ -192,6 +207,7 @@ static INT_PTR CALLBACK effects_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         HWND htrans = GetDlgItem(hwnd, IDC_EFF_TRANSITION_COMBO);
         HWND hsmooth = GetDlgItem(hwnd, IDC_EFF_FONTSMOOTH_COMBO);
         WCHAR buf[64];
+        BOOL allowed;
         EFFECTS e;
 
         if (effects_dirty) e = effects_new;
@@ -217,6 +233,9 @@ static INT_PTR CALLBACK effects_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         CheckDlgButton(hwnd, IDC_EFF_MENUSHADOWS, e.shadows ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hwnd, IDC_EFF_DRAGFULL, e.drag_full ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hwnd, IDC_EFF_HIDECUES, e.hide_cues ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hwnd, IDC_EFF_DESKTOP, e.desktop ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(hwnd, IDC_EFF_DESKTOP), theme_get_desktop_effects(&allowed));   /* gray with a theme that has none */
+        CheckDlgButton(hwnd, IDC_EFF_DARK, e.dark ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
 
@@ -245,6 +264,8 @@ static INT_PTR CALLBACK effects_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             e->shadows = IsDlgButtonChecked(hwnd, IDC_EFF_MENUSHADOWS) == BST_CHECKED;
             e->drag_full = IsDlgButtonChecked(hwnd, IDC_EFF_DRAGFULL) == BST_CHECKED;
             e->hide_cues = IsDlgButtonChecked(hwnd, IDC_EFF_HIDECUES) == BST_CHECKED;
+            e->desktop = IsDlgButtonChecked(hwnd, IDC_EFF_DESKTOP) == BST_CHECKED;
+            e->dark = IsDlgButtonChecked(hwnd, IDC_EFF_DARK) == BST_CHECKED;
             read_effects(&live);
             effects_dirty = memcmp(e, &live, sizeof(live)) != 0;
             EndDialog(hwnd, IDOK);

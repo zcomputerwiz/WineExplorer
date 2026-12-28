@@ -15,32 +15,31 @@
 #    not writable by group/others (stat -c), refusing a repeated key and a line without its end (a file that was cut off).
 # 3. /var/lib/wineexplorer/machine.
 wex_machine_root() {
+    wex_machine_root_named || printf '%s\n' /var/lib/wineexplorer/machine
+}
+
+# The same without 3.: nothing and status 1 when nobody names one, or sysrun.conf cannot be relied on. For a caller that changes things
+# by the answer.
+wex_machine_root_named() {
     if [ -n "${WEX_MACHINE_ROOT:-}" ]; then
         printf '%s\n' "$WEX_MACHINE_ROOT"
         return 0
     fi
 
     local conf="${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}"
-    local default_root="/var/lib/wineexplorer/machine"
 
     if [ -f "$conf" ] && [ ! -L "$conf" ]; then
         local st_info uid mode
-        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || { printf '%s\n' "$default_root"; return 0; }
+        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || return 1
         uid=${st_info% *}
         mode=${st_info#* }
 
         # Root-owned check: in production (/etc/wineexplorer/sysrun.conf), uid must be 0.
         # When WEX_SYSRUN_CONF is set, allow non-root owner for testing unless stat returns 0.
-        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then return 1; fi
 
         # Not writable by group or others: mode & 022 must be 0
-        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then return 1; fi
 
         # Exactly one machine_root= line, refusing repeated keys (read gives no line without its end)
         local line count=0 val=
@@ -58,8 +57,7 @@ wex_machine_root() {
         fi
     fi
 
-    printf '%s\n' "$default_root"
-    return 0
+    return 1
 }
 
 # wex_sysrun_value KEY [FILE [READER]]: prints KEY's value in sysrun.conf (or FILE), read by the reader that the server's rules are in
@@ -155,6 +153,23 @@ wex_reg_dword() {
 # No step makes menu entries for Linux (winemenubuilder). Written out where this library is not at hand: the logon screen (wex-greeter.sh,
 # quiet) and session 0's services (wex-session0-services.service, which says why it leaves mscoree on and appwiz.cpl off instead). A
 # desktop session leaves both on, for the user's programs. scripts/test_wex_common.sh knows these places.
+# wex_copy_prefix SOURCE TARGET: a prefix's copy (the template's, for an account, the logon screen or OOBE) into TARGET,
+# a new or empty folder, which takes SOURCE's mode. An account's own secrets stay out: the key of its stored descriptors
+# (wexsd.key, docs/STORED_FILE_DESCRIPTORS.md) and its DPAPI keys (wex). A key that two accounts share is no key, and the
+# template's can be root's 0600, which the account cannot read: its copy must not fail at a file it has no business with.
+# Every copy of a prefix goes through here.
+wex_copy_prefix() {
+    local src=$1 dst=$2 entry
+    [ -d "$src" ] || return 1
+    mkdir -p -- "$dst" || return 1
+    for entry in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry##*/}" in wexsd.key|wex) continue ;; esac
+        cp -a -- "$entry" "$dst/" || return 1
+    done
+    chmod --reference="$src" -- "$dst"
+}
+
 wex_wine_overrides() {
     local dir mono= gecko= off
     case "${1:-}" in
@@ -180,8 +195,8 @@ wex_wine_overrides() {
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
 wex_low_resolution() {
     local output
-    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / { print $1; exit }')
-    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" { print $1; exit }')
+    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / && !n++ { print $1 }')
+    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && !n++ { print $1 }')
     [ -n "$output" ] || return 0
     xrandr --output "$output" --mode 640x480 2>/dev/null || echo "$output offers no 640x480 mode"
 }
@@ -194,9 +209,30 @@ wex_machine_links() {
         "drive_c/users/Public" "system.reg" "userdef.reg"
 }
 
+# wex_prefix_aside PREFIX: a prefix that is not to be used goes into a new folder beside it (PREFIX.backup-DATE.XXXXXX/prefix), whose name
+# is printed. Nothing is removed: it can hold a user's files.
+wex_prefix_aside() {
+    local backup
+    backup=$(mktemp -d "$1.backup-$(date +%Y%m%d-%H%M%S).XXXXXX") || return 1
+    mv -T -- "$1" "$backup/prefix" || return 1
+    printf '%s\n' "$backup"
+}
+
+# wex_drop_empty_programs DRIVE_C: empty program files, which a power cut left while Wine wrote them, go: Wine would take one for somebody's
+# own and keep it (B361).
+wex_drop_empty_programs() {
+    local dir
+    for dir in system32 syswow64; do
+        [ ! -d "$1/windows/$dir" ] || find "$1/windows/$dir" -xdev -type f -size 0 -regextype posix-extended \
+            -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
+    done
+}
+
 # Returns 0 if prefix needs wineboot -u update, 1 otherwise.
 # Checks WEX_NTDLL (or default /usr/local/lib/wine/x86_64-unix/ntdll.so) and
-# MACHINE_ROOT/.update-timestamp against PREFIX/.update-timestamp.
+# MACHINE_ROOT/.update-timestamp against PREFIX/.update-timestamp: when they were written, not what they say. An update to an
+# older commit counts too: wineboot writes the machine root's stamp whenever wine.inf's time is another one, older or newer.
+# (ntdll.so has its commit's time (OS-154): without a machine root an older one would not be seen. Every installed machine has one.)
 wex_prefix_needs_update() {
     local prefix="${1:-}"
     local machine_root="${2:-}"
@@ -219,6 +255,12 @@ wex_prefix_needs_update() {
     fi
 
     return 1
+}
+
+# wex_prefix_updated PREFIX: after a wineboot -u that worked. wineboot writes the stamp only when wine.inf's time is another one than the
+# stamp's: an account that did not log on between an update and the way back would be updated again at every logon.
+wex_prefix_updated() {
+    [ ! -f "$1/.update-timestamp" ] || touch -c "$1/.update-timestamp"
 }
 
 # B361: files of the system are never written in place. A power cut in the middle of an update left sysrun.conf and two programs
@@ -320,6 +362,14 @@ wex_sysrun_conf_cut_off() {
             if (!ended && !(!at && line[NR] ~ /^#/) && !next_key(line[NR], 1)) exit 1
             exit at == last
         }'
+}
+
+# wex_end_wineserver SERVER [SECONDS]: ends the Wine of WINEPREFIX and waits until its server has saved the registry and is gone. Not with
+# "wineserver -k": that kills a server that is still there after 10.5 seconds, saved or not, and on a slow disk a save has taken 30.
+# Status 1: it is still there after SECONDS (5 minutes).
+wex_end_wineserver() {
+    "$1" -k2 2>/dev/null || true   # SIGINT; there may be no server
+    timeout -k 2 "${2:-300}" "$1" -w
 }
 
 # wex_sysrun_conf_decide READER FILE: what setup does with the old sysrun.conf. "rebuild": it was cut off, also at the end of a line, where

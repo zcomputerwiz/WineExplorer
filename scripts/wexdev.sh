@@ -214,12 +214,12 @@ sysrole()
             if [[ -f $ROOT/search-acls ]]; then
                 while IFS=$'\t' read -r uid mask dir; do
                     [[ -d $dir ]] || continue
-                    if getfacl -cpn "$dir" | grep -q "^user:$uid:"; then setfacl -n -x "u:$uid" "$dir"; fi
+                    if getfacl -cpn "$dir" | grep "^user:$uid:" >/dev/null; then setfacl -n -x "u:$uid" "$dir"; fi
                 done < "$ROOT/search-acls"
                 while IFS=$'\t' read -r uid mask dir; do
                     [[ -d $dir && $mask == 0 ]] || continue
                     # Remove only a mask introduced by this fixture, after both users.
-                    if ! getfacl -cpn "$dir" | grep -Eq '^(user|group):[^:]'; then
+                    if ! getfacl -cpn "$dir" | grep -E '^(user|group):[^:]' >/dev/null; then
                         setfacl -x m "$dir"
                     fi
                 done < "$ROOT/search-acls"
@@ -490,8 +490,8 @@ arch_exe()
     if [[ $arch == 32 ]]; then exe=${exe//x86_64-windows/i386-windows};
     else exe=${exe//i386-windows/x86_64-windows}; fi
     [[ -f $exe ]] || fail "missing executable for $arch: $exe"
-    if [[ $arch == 32 ]]; then file -L "$exe" | grep -q 'PE32 executable' || fail "not a 32-bit PE: $exe";
-    else file -L "$exe" | grep -q 'PE32+ executable' || fail "not a 64-bit PE: $exe"; fi
+    if [[ $arch == 32 ]]; then file -L "$exe" | grep 'PE32 executable' >/dev/null || fail "not a 32-bit PE: $exe";
+    else file -L "$exe" | grep 'PE32+ executable' >/dev/null || fail "not a 64-bit PE: $exe"; fi
     EXE=$exe
 }
 run()

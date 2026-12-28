@@ -30,6 +30,7 @@
 #define IDD_OOBE_FINISH         107
 #define IDD_OOBE_TERMS          108
 #define IDD_OOBE_REVIEW         109
+#define IDD_OOBE_WIFI           110
 
 #define IDC_STATIC              -1
 
@@ -37,6 +38,17 @@
 #define IDC_RADIO_UPDATES_OFF   1011
 
 #define IDC_NET_STATUS          1020
+#define IDC_WIFI_LIST           1021
+#define IDC_WIFI_CONNECT        1022
+#define IDC_WIFI_OTHER          1023
+#define IDC_WIFI_REFRESH        1024
+#define IDC_WIFI_NOTE           1025
+
+#define IDC_WIFI_INFO           1090
+#define IDC_WIFI_NAME           1091
+#define IDC_WIFI_SECURITY       1092
+#define IDC_WIFI_KEY            1093
+#define IDC_WIFI_SHOW           1094
 
 #define IDC_COMP_LIST           1050
 #define IDC_COMP_DESC           1051
@@ -67,5 +79,7 @@
 #define IDC_PASS_EDIT2          1042
 
 #define IDC_FINISH_SUMMARY      1070
+#define IDC_FINISH_NOTE         1071
+#define IDC_FINISH_WAYLAND      1072
 
 #endif /* WEX_OOBE_RESOURCE_H */

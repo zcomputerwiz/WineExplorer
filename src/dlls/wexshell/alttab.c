@@ -35,6 +35,7 @@
 #include <dwmapi.h>
 #include "shellres.h"
 #include "taskband.h"
+#include "wexsafemode.h"
 #include "module.h"
 
 
@@ -76,7 +77,7 @@ static BOOL previews_enabled(void)
     DWORD enabled = 0, size = sizeof(enabled);
     BOOL composition = FALSE;
 
-    if (WexCompositionGetEnabled( &composition ) || !composition) return FALSE;
+    if (wex_safe_mode() || WexCompositionGetEnabled( &composition ) || !composition) return FALSE;
     RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"AltTabThumbnails", RRF_RT_REG_DWORD,
                   NULL, &enabled, &size );
     return enabled != 0;

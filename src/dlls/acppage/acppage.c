@@ -26,6 +26,8 @@
 #define GPLK_USER    1
 #define GPLK_MACHINE 2
 
+BOOL CDECL __wine_elevation_enforced(void);  /* ntdll */
+
 /* bit flags for the check-box layers */
 #define LAYER_256COLOR      0x1
 #define LAYER_640X480       0x2
@@ -398,6 +400,17 @@ static void init_dialog(HWND hwnd, struct acppage *obj)
     CheckDlgButton(hwnd, IDC_CHKRUNIN640480RES, (obj->enabled_layers & LAYER_640X480) ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd, IDC_CHKDISABLEVISUALTHEMES, (obj->enabled_layers & LAYER_DISABLETHEMES) ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd, IDC_CHKRUNASADMIN, (obj->enabled_layers & LAYER_RUNASADMIN) ? BST_CHECKED : BST_UNCHECKED);
+
+    /* these layers belong to the program that runs: for a command file that is cmd.exe, for a package msiexec.exe */
+    if (wcsicmp(PathFindExtensionW(obj->path), L".exe"))
+    {
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKRUNIN640480RES), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKDISABLEVISUALTHEMES), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKRUNASADMIN), FALSE);
+    }
+    /* without elevation nothing asks for an administrator */
+    if (!__wine_elevation_enforced())
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKRUNASADMIN), FALSE);
 }
 
 static void append_layer(WCHAR *buf, int *pos, const WCHAR *layer)

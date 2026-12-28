@@ -67,15 +67,15 @@ wait_server() {
     [ "$rc" -eq 124 ] || return 0   # it ended (or there is none to wait for)
     echo "=== the Wine server of $WINEPREFIX did not end within $1 s; ending it: $(date) ==="
     logger -t wex-greeter "the Wine server of $WINEPREFIX did not end within $1 s; ended it" 2>/dev/null || true
-    "$server" -k
-    timeout 10 "$server" -w || true
+    # as long again to save the registry (wineserver -k kills it after 10 s)
+    wex_end_wineserver "$server" "$1" || { "$server" -k; timeout 10 "$server" -w || true; }
 }
 
 # update the prefix after a Wine (re)install before showing anything (as the session script does). A made prefix
 # always has user.reg; under the system role its HKLM comes from the machine root and it has no system.reg.
 if [ ! -e "$WINEPREFIX/user.reg" ] || wex_prefix_needs_update "$WINEPREFIX"; then
     # built-in DLLs as links to the packaged files (docs/PREFIX_SPLIT.md), not 1.7 GB of copies
-    "${LIMIT[@]}" env -u DISPLAY WINELINKFAKEDLLS=1 "$WINE" wineboot.exe -u
+    "${LIMIT[@]}" env -u DISPLAY WINELINKFAKEDLLS=1 "$WINE" wineboot.exe -u && wex_prefix_updated "$WINEPREFIX"
     wait_server "$SERVER_WAIT"
 fi
 

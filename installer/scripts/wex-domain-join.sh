@@ -43,6 +43,8 @@ fi
 
 ETC=${WEX_JOIN_ETC:-/etc}
 HERE=$(dirname -- "$(readlink -f -- "$0")")
+HOMES=${WEX_JOIN_HOMES:-/home}
+HOME_HANDOVER=${WEX_HOME_HANDOVER:-/usr/local/sbin/wex-home-handover}
 STATE_TOOL=${WEX_DOMAIN_STATE:-/usr/local/bin/wex-domain-state.sh}
 [ -e "$STATE_TOOL" ] || STATE_TOOL=$HERE/wex-domain-state.sh
 # pam-auth-update such that a power cut in the middle does not keep winbind out for good (docs/UPDATE_POWER_CUT.md)
@@ -279,7 +281,7 @@ trap drop_ticket EXIT
 
 cmd_join()
 {
-    local domain=${1:-} user= udom= workgroup= ou= stdin=0 realm kind netbios guessed found joinout oupath ouparts i part osver
+    local domain=${1:-} user= udom= workgroup= ou= stdin=0 realm kind netbios guessed found joinout oupath ouparts i part osver homes
     local mkhome
     [ -n "$domain" ] || usage
     take_lock
@@ -367,7 +369,14 @@ cmd_join()
     mkdir -p "$(dirname -- "$ADDED")" && printf 'winbind%s\n' "${mkhome:+ $mkhome}" > "$ADDED" ||
         note "warning: $ADDED was not written: a leave will keep mkhomedir"
     sh "$PAM_UPDATE" enable winbind mkhomedir >/dev/null 2>&1 || note "warning: pam-auth-update did not enable winbind and mkhomedir"
-    install -d -m 0755 "/home/$workgroup"
+    # Closed: Setup found it in a system before this one (OS-146), whose root could have left programs that run as root and open device files
+    # in there. They lose that before anybody gets in.
+    homes=$HOMES/$workgroup
+    if [ ! -d "$homes" ] || [ "$(stat -c %a "$homes")" != 700 ] || "$HOME_HANDOVER" --clean "$workgroup" >/dev/null; then
+        install -d -m 0755 "$homes"
+    else
+        note "warning: $homes stays closed, and domain users have no home folder: 'wex-home-handover --clean $workgroup' failed; when it succeeds, 'chmod 755 $homes'"
+    fi
     write_winbind_conf || note "warning: $WINBIND_CONF was not written: a core dump of winbind could hold passwords"
     systemctl enable --now winbind >/dev/null 2>&1 || note "warning: winbind did not start"
     systemctl restart winbind >/dev/null 2>&1
