@@ -13907,3 +13907,9 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## windows.devices.enumeration: the handlers of a watcher that goes away are released after the lock (BXAML-180, Wine branch `claude/release-after-the-lock`, 2026-12-28)
+
+- `event_handlers.c` (`typed_event_handlers_clear`): the entries leave the list under `handlers_cs` and are released without it. The lock is one for all watchers of the program, so a
+  handler that waited for another thread when its last reference went stopped both.
+- Test: `tests/devices.c` (`test_watcher_released_handlers`, new). The same branch changes `coremessaging` and `windows.storage.applicationdata`, which are ours in these places.
