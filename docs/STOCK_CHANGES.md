@@ -14393,3 +14393,10 @@ takes a path from its caller could be talked into writing where the caller may n
   rounds at most (three new starts), each from the rights asked for, then refuses. Probe: `tests/sandbox/sdc-probe.c` (rows R19, R89-R99).
 - **Not a sandbox.** Without the kernel's walls (sandbox step c) this closes the way through Wine's own calls only: a confined program that makes
   Linux system calls itself is still a process of the same user and reaches these files directly.
+
+## msi: an upgrade removes the old products (B421, Wine branch `claude/msi-remove-existing-wine`, 2026-12-27)
+
+- `dlls/msi/action.c` (`remove_existing_product`, new; `ITERATE_RemoveExistingProducts`): the removal of an old product gets `UPGRADINGPRODUCTCODE`, the code of the new
+  one, as on Windows (documented), and each product of the property gets a command of its own. The exit code is logged when it is not 0; the installation goes on as before.
+- `dlls/msi/upgrade.c` (`ITERATE_FindRelatedProducts`): the length is set again before each `RegEnumValueW`; the second product of an upgrade code gave `ERROR_MORE_DATA`.
+- Test: `dlls/msi/tests/action.c` (`test_upgrade_products`).
