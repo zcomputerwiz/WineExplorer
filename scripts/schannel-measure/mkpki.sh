@@ -16,3 +16,8 @@ PY
 openssl x509 -inform DER -in d.der -out damaged.pem
 for r in revoked daterev usagerev; do openssl ca -batch -config ca.cnf -revoke $r.pem 2>/dev/null; done; openssl ca -batch -config ca.cnf -gencrl -out list.pem 2>/dev/null; openssl crl -in list.pem -outform DER -out list.crl
 for n in good revoked date daterev nolist silent silent2 gone closed usage usagedate usagerev damaged; do openssl pkcs12 -export -legacy -in $n.pem -inkey $n.key -out $n.pfx -passout pass:x -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1; done; ls *.pfx | wc -l
+# a second issuer, whose list nobody can read
+openssl req -x509 -newkey rsa:2048 -nodes -keyout root2.key -out root2.pem -subj "/CN=wex measuring issuer 2" -days 60 -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null; openssl x509 -in root2.pem -outform DER -out root2.cer
+sed -i 's/=root\.pem/=root2.pem/;s/=root\.key/=root2.key/' ca.cnf
+i gone2 serverAuth http://127.0.0.1:9780/gone2.crl $A $Z; i closed2 serverAuth http://127.0.0.1:9782/a2.crl $A $Z; i silent3 serverAuth http://127.0.0.1:9781/c.crl $A $Z
+for n in gone2 closed2 silent3; do openssl verify -CAfile root2.pem $n.pem; openssl pkcs12 -export -legacy -in $n.pem -inkey $n.key -out $n.pfx -passout pass:x -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1; done

@@ -6,9 +6,9 @@ run.cmd (from an administrator's command prompt, up to 10 minutes) does everythi
   3. takes the issuer out again and says whether it is gone.
 When it is stopped before its end, run remove.cmd (as administrator).
 
-The programs talk only to themselves, on 127.0.0.1 (ports 9700-9712, 9750-9762, 9780, 9781). They put the keys
+The programs talk only to themselves, on 127.0.0.1 (ports 9700-9715, 9750-9765, 9780, 9781). They put the keys
 of the test servers into the key store of the user and delete them at the end. The certificates are good for less
-than 60 days, and the private key of the issuer was thrown away.
+than 60 days, and the private keys of the issuers were thrown away.
 
 Results: results\tr64.txt and results\tr32.txt (please send both, and results\version.txt).
 
@@ -28,4 +28,9 @@ Servers:
 Flags of the credentials: 100/200/400 check the end/chain/chain without root, 800 ignore a missing list,
 1000 ignore a list that cannot be reached. LDAP: with SSL and with StartTLS, with and without a callback for the
 certificate of the server.
+lists.cmd (the same way, 5 minutes) asks one more question: what if no list of the issuer can be had at all? In
+run.cmd the servers "silent", "gone" and "closed" share their issuer with "good", whose list was read before, and
+Windows takes that one for them too. Here they are "gone2", "closed2" and "silent3", and their issuer is root2.cer.
+Results: results\lists64.txt and results\lists32.txt.
+
 Source: tr.c, mkpki.sh (makes the certificates with OpenSSL).

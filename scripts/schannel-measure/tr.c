@@ -20,8 +20,8 @@
 #define SB (ASC_REQ_SEQUENCE_DETECT | ASC_REQ_REPLAY_DETECT | ASC_REQ_CONFIDENTIALITY | ASC_REQ_EXTENDED_ERROR | ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_STREAM)
 #define MAN 0x00080000
 #define SERVER_CERTIFICATE 0x81
-enum { GOOD, REVOKED, EXPIRED, DATEREV, NOLIST, SILENT, GONE, CLOSED, USAGE, USAGEDATE, DAMAGED, SILENT2, USAGEREV, COUNT };
-static const char *names[COUNT] = {"good", "revoked", "date", "daterev", "nolist", "silent", "gone", "closed", "usage", "usagedate", "damaged", "silent2", "usagerev"};
+enum { GOOD, REVOKED, EXPIRED, DATEREV, NOLIST, SILENT, GONE, CLOSED, USAGE, USAGEDATE, DAMAGED, SILENT2, USAGEREV, GONE2, CLOSED2, SILENT3, COUNT };
+static const char *names[COUNT] = {"good", "revoked", "date", "daterev", "nolist", "silent", "gone", "closed", "usage", "usagedate", "damaged", "silent2", "usagerev", "gone2", "closed2", "silent3"};
 static CredHandle server_cred[COUNT]; static const CERT_CONTEXT *certs[COUNT]; static HCERTSTORE stores[COUNT]; static char crl[20000]; static int crl_len, called, answer;
 static int load(const char *name, const char *ext, char *buf, int size) { char p[60]; FILE *f; int n; sprintf(p, "%s.%s", name, ext); if (!(f = fopen(p, "rb"))) { printf("no file %s\n", p); return 0; } n = (int)fread(buf, 1, size, f); fclose(f); return n; }
 static SOCKET open_port(int port) { struct sockaddr_in a = {0}; SOCKET s = socket(AF_INET, SOCK_STREAM, 0); a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); if (bind(s, (void *)&a, sizeof(a)) || listen(s, 50)) printf("port %d: error %d\n", port, WSAGetLastError()); return s; }
@@ -74,22 +74,29 @@ static void ldap(int n, const char *host, int mode, int start_tls, int connect_f
 }
 int main(int argc, char **argv)
 {
-    static const DWORD rev[] = {0, 0x100, 0x200, 0x400, 0x200 | 0x800, 0x200 | 0x1000, 0x200 | 0x1800, 0x400 | 0x1800}; WSADATA w; int i, j, m, quick = argc > 1 && !strcmp(argv[1], "quick"), memory = argc > 1 && !strcmp(argv[1], "memory"); static char buf[20000]; WSAStartup(0x202, &w); crl_len = load("list", "crl", crl, sizeof(crl));
+    static const DWORD rev[] = {0, 0x100, 0x200, 0x400, 0x200 | 0x800, 0x200 | 0x1000, 0x200 | 0x1800, 0x400 | 0x1800}; WSADATA w; int i, j, m, quick = argc > 1 && !strcmp(argv[1], "quick"), memory = argc > 1 && !strcmp(argv[1], "memory"), lists = argc > 1 && !strcmp(argv[1], "lists"), from = lists ? GONE2 : 0, to = lists ? COUNT : GONE2; static char buf[20000]; WSAStartup(0x202, &w); crl_len = load("list", "crl", crl, sizeof(crl));
     CreateThread(0, 0, http, (void *)open_port(9780), 0, 0); CreateThread(0, 0, silent, (void *)open_port(9781), 0, 0);
-    for (i = 0; i < COUNT; i++)
+    for (i = from; i < to; i++)
     {
         CRYPT_DATA_BLOB b = {load(names[i], "pfx", buf, sizeof(buf)), (BYTE *)buf}; SCHANNEL_CRED o = {0}; TimeStamp ts; SECURITY_STATUS st; struct conn *c; if (!(stores[i] = PFXImportCertStore(&b, L"x", 0x200))) { printf("%s: import %lx\n", names[i], GetLastError()); continue; }
         certs[i] = CertFindCertificateInStore(stores[i], X509_ASN_ENCODING, 0, CERT_FIND_HAS_PRIVATE_KEY, NULL, NULL); if (!certs[i]) certs[i] = CertEnumCertificatesInStore(stores[i], NULL); o.dwVersion = SCHANNEL_CRED_VERSION; o.cCreds = 1; o.paCred = &certs[i]; o.grbitEnabledProtocols = SP_PROT_TLS1_2_SERVER;
         if ((st = AcquireCredentialsHandleW(NULL, (WCHAR *)UNISP_NAME_W, SECPKG_CRED_INBOUND, NULL, &o, NULL, NULL, &server_cred[i], &ts))) printf("%s: server credentials %lx\n", names[i], st);
         for (j = 0; j < 2; j++) { c = malloc(sizeof(*c)); c->n = i; c->start_tls = j; c->s = open_port((j ? 9750 : 9700) + i); CreateThread(0, 0, tls, c, 0, 0); }
     }
+    if (lists) /* these have an issuer of their own (root2.cer), and no list of it was ever read */
+    {
+        printf("-- no list of this issuer can be had\n"); for (j = 0; j < 2; j++) for (i = from; i < to; i++) { one(i, L"localhost", 0x200, 0); one(i, L"wrong.example", 0x200, 0); }
+        for (i = from; i < SILENT3; i++) for (j = 0; j < 8; j++) one(i, L"localhost", rev[j], 0);
+        one(SILENT3, L"localhost", 0x200 | 0x1000, 0); goto done;
+    }
     printf("-- order and reasons, name right and wrong, without and with the check for revoked ones\n");
-    for (i = 0; i < COUNT; i++) if (i != SILENT && i != SILENT2) for (j = 0; j < 2; j++) { one(i, L"localhost", j ? 0x200 : 0, 0); one(i, L"wrong.example", j ? 0x200 : 0, 0); }
+    for (i = 0; i < to; i++) if (i != SILENT && i != SILENT2) for (j = 0; j < 2; j++) { one(i, L"localhost", j ? 0x200 : 0, 0); one(i, L"wrong.example", j ? 0x200 : 0, 0); }
     printf("-- revocation flags\n"); for (i = 0; i < COUNT; i++) if (i == GOOD || i == REVOKED || i == NOLIST || i == SILENT || i == GONE || i == CLOSED) for (j = 0; j < 8; j++) if (!quick || i != SILENT || j == 0 || j == 2 || j == 6) one(i, L"localhost", rev[j], 0);
     one(SILENT2, L"wrong.example", 0x200, 0); one(SILENT2, L"localhost", 0x200, MAN);
     if (memory) { static const int wait[] = {0, 0, 10, 10, 10, 10, 10, 60}; printf("-- how long is a silent list server remembered\n"); for (i = 0; i < 8; i++) { Sleep(wait[i] * 1000); printf("after %d s more: ", wait[i]); one(SILENT, L"localhost", 0x200, 0); } }
     printf("-- LDAP\n"); for (m = 2; m >= 0; m--) for (j = 0; j < 2; j++) { ldap(GOOD, "localhost", m, j, 0); ldap(GOOD, "127.0.0.1", m, j, 0); ldap(EXPIRED, "localhost", m, j, 0); ldap(REVOKED, "localhost", m, j, 0); } ldap(GOOD, "localhost", 2, 1, 1); ldap(GOOD, "localhost", 0, 1, 1);
-    for (i = 0; i < COUNT; i++) /* the keys were put into the key store of the user by the import */
+done:
+    for (i = from; i < to; i++) /* the keys were put into the key store of the user by the import */
     {
         CRYPT_KEY_PROV_INFO *pi = (void *)buf; DWORD n = sizeof(buf); NCRYPT_PROV_HANDLE p; NCRYPT_KEY_HANDLE k; HCRYPTPROV h; if (!certs[i] || !CertGetCertificateContextProperty(certs[i], CERT_KEY_PROV_INFO_PROP_ID, pi, &n)) continue; FreeCredentialsHandle(&server_cred[i]);
         if (pi->dwProvType) { if (!CryptAcquireContextW(&h, pi->pwszContainerName, pi->pwszProvName, pi->dwProvType, CRYPT_DELETEKEYSET)) printf("key %s not deleted: %lx\n", names[i], GetLastError()); } else if (NCryptOpenStorageProvider(&p, pi->pwszProvName, 0) || NCryptOpenKey(p, &k, pi->pwszContainerName, 0, 0) || NCryptDeleteKey(k, 0)) printf("key %s not deleted\n", names[i]);
