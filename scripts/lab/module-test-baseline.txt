@@ -276,3 +276,13 @@ ws2_32:afd                       0    0
 ws2_32:protocol                  0    0
 xmllite:reader                   0    0
 xmllite:writer                   0    0
+#
+# Batch 1277: changed modules that had no row (measured with 1277 on wexgpo3). schedsvc's two skip nearly everything outside session 0 (the suite has
+#   c7_sched for it); windows.media.devices:devices 2: the default microphone and loudspeaker, and the harness gives no sound device
+propsys:propsys                         0    0
+schedsvc:atsvcapi                       0    0
+schedsvc:rpcapi                         0    0
+vccorlib140:vccorlib                    0    0
+windows.devices.sensors:sensors         0    0
+windows.media.devices:devices           2    2
+windows.networking.proximity:proximity  0    0
