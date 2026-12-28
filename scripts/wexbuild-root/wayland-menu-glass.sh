@@ -46,7 +46,10 @@ python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero
     { echo "FAIL the Aero style does not build"; exit 1; }
 sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
 timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\AeroOpen.theme' >/dev/null 2>&1; sleep 4
-(timeout 60 ./wine "$OUT/menu-glass.exe" 30 >/dev/null 2>&1 &); sleep 5
-grim -o HEADLESS-1 "$OUT/menu.png"
-python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/menu.png" && { echo "PASS wayland menu-glass"; exit 0; }
+(timeout 60 ./wine "$OUT/menu-glass.exe" 7 >/dev/null 2>&1; timeout 60 ./wine "$OUT/menu-glass.exe" 30 late >/dev/null 2>&1) & sleep 5
+grim -o HEADLESS-1 "$OUT/menu.png"; sleep 12
+grim -o HEADLESS-1 "$OUT/late.png"
+python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/menu.png"; bad=$?
+echo "the menu bar and the scroll bars taken away and given back:"
+python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/late.png" && [ $bad = 0 ] && { echo "PASS wayland menu-glass"; exit 0; }
 echo "FAIL wayland menu-glass (picture in $OUT)"; exit 1
