@@ -146,6 +146,7 @@ qmgr:enum_jobs                   0    0
 qmgr:file                        0    0
 qmgr:http                        0    0
 qmgr:job                         0    0
+qmgr:local                       0    0
 qmgr:qmgr                        0    0
 riched20:txtsrv                  0    0
 rpcrt4:cstub                     0    0   core
