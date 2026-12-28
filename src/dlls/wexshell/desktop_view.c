@@ -3105,7 +3105,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         else
         {
             WCHAR param[MAX_PATH + 8];
-            swprintf(param, ARRAY_SIZE(param), L"/e,%s", item->target_path);
+            swprintf(param, ARRAY_SIZE(param), L"/e,\"%s\"", item->target_path);
             ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
         }
         break;

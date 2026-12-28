@@ -126,8 +126,8 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/copy-skip.sh` (`W=BUILD`, half a minute): what each answer to "replace it?" does with one file, several and a folder, 64 and 32 bit (BINT-177). Last
   line `PASS copy-skip`.
 * `scripts/wexbuild-root/desk-pages.sh` (`W=BUILD`, a minute): which page `control desk.cpl` opens for a number or a name (BINT-190). Last line `PASS desk-pages`.
-* `scripts/wexbuild-root/folder-focus.sh` (`W=BUILD`, `WAYLAND=1` for the Wayland session, three minutes): which part of a folder window has the keyboard after questions, other
-  programs, minimizing, going to another folder and with search results (BINT-178). Last line `PASS folder-focus`.
+* `scripts/wexbuild-root/folder-focus.sh` (`W=BUILD`, `WAYLAND=1` for the Wayland session, five minutes): which part of a folder window has the keyboard after questions, other
+  programs, minimizing, going to another folder and with search results (BINT-178); what Back selects, and windows with the folder tree (BINT-192). Last line `PASS folder-focus`.
 * `scripts/wexbuild-root/undo-files.sh` (`W=BUILD`, about four minutes): Undo of a copy and of a move, 64 and 32 bit: folders over folders, files added since, Cancel in the
   middle, two drives, 3000 files (BINT-184). `scripts/undo-files-probe.c` says how a case is written. Last line `PASS undo-files`.
 * `scripts/wexbuild-root/x11-start-looks.sh` (`W=BUILD`, `BITS=32` for a 32-bit probe, about two minutes): what a user sees first in the X11 session: every program of the Start menu has a picture, Media Player and WordPad start by their names and by a click, the shortcuts of All Programs lead somewhere, and the names on the desktop can be read in high contrast and on a light desktop colour (BINT-141, BINT-142, `start-looks-probe.c`). Pictures in `OUT`.

@@ -812,7 +812,6 @@ void browser_create_bars(explorer_info *info, const WCHAR *address_label)
     RegisterClassW(&wc);
 
     info->show_toolbar = info->show_address = info->show_status = TRUE;
-    info->show_folders = FALSE;
 
     info->rebar = CreateWindowExW(WS_EX_TOOLWINDOW, REBARCLASSNAMEW, NULL,
                                   WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | RBS_VARHEIGHT | RBS_BANDBORDERS |
@@ -1161,7 +1160,7 @@ void browser_command(explorer_info *info, UINT id)
     case IDM_GO_BACK:
         /* from Search Results, Back returns to the folder */
         if (search_ui_results_visible(info->search)) browser_exit_search(info);
-        else IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEBACK);
+        else browser_go_back(info);
         break;
     case FORWARD_BUTTON:
     case IDM_GO_FORWARD:

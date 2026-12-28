@@ -63,7 +63,7 @@ const WCHAR *shellfolder_clsid(int csidl)
 
 void shellfolder_open(int csidl, BOOL explore)
 {
-    WCHAR target[MAX_PATH], param[MAX_PATH + 4];
+    WCHAR target[MAX_PATH], param[MAX_PATH + 8];
     IShellFolder *desktop;
     LPITEMIDLIST pidl;
     STRRET str;
@@ -87,7 +87,7 @@ void shellfolder_open(int csidl, BOOL explore)
     if (named && explore)
     {
         /* Wine's ShellExecuteEx drops the "explore" verb of a virtual folder: ask explorer for the Folders pane */
-        swprintf(param, ARRAY_SIZE(param), L"/e,%s", target);
+        swprintf(param, ARRAY_SIZE(param), L"/e,\"%s\"", target);
         ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
     }
     else if (named && wcsncmp(target, L"::", 2))

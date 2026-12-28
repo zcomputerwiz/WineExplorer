@@ -50,6 +50,7 @@ typedef struct
     HWND last_focus;            /* the control that had the keyboard when another window became active */
     ULONG folder_notify;
     struct search_ui *search;   /* Search Companion and Search Results, when searching */
+    LPITEMIDLIST left;           /* the folder that Back leaves: it is selected in the folder behind it */
     BOOL search_started;         /* the window opened as Search Results: its first navigation keeps the results */
     UINT brand_frame;
     int network_sort;            /* Network Connections: the column it is sorted by, counted from 1; 0: none, or downwards */
@@ -88,6 +89,7 @@ void browser_layout(explorer_info *info, int width, int height);
 void browser_command(explorer_info *info, UINT id);
 void browser_update_ui(explorer_info *info);
 void browser_queue_update(explorer_info *info);
+void browser_go_back(explorer_info *info);
 void browser_check_focus(explorer_info *info);         /* when no control has the keyboard, the files get it */
 void browser_focus_files(explorer_info *info);
 void browser_search(explorer_info *info, BOOL show);   /* the Search button: Search Companion on or off */

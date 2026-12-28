@@ -13936,4 +13936,13 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - The question for one folder, or for a name with `*`, has "Yes to All" and "Cancel" as for several files, because each file in it can be asked about.
 - Test: `scripts/wexbuild-root/copy-skip.sh`.
 
+## shell32: the folder tree of ExplorerBrowser follows the current folder (BINT-192, Wine branch `claude/folder-explore`, 2026-12-28)
+
+- `dlls/shell32/ebrowser.c`: the tree was only asked to scroll to the current folder, which did nothing while the folders above it were closed, and nothing was ever selected. Now
+  `navpane_show_current()` opens them one after another and selects the current folder, after each navigation and when the tree is shown. The selection that it makes does not navigate.
+  A hidden tree is left alone until it is shown.
+- `SetOptions` lays out the panes when `EBO_SHOWFRAMES` changes. Before, the tree came or went with the next change of size only.
+- Wine's `shell32:ebrowser` tests give the same result as before, 64 and 32 bit.
+- Test: `scripts/wexbuild-root/folder-focus.sh`.
+
 

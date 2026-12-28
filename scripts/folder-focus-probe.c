@@ -5,6 +5,9 @@
  *                       "(in a menu)" when a menu takes the keys
  *   place CLASS         the middle of the first visible control of that class in the folder window
  *   place CLASS OUTER   the same in the first visible control of the class OUTER
+ *   selected            how many files are selected in the folder window
+ *   text                the text of the control that has the keyboard
+ *   title               the title of the window in front
  *   show SW             ShowWindow() for the folder window
  *   press ID            a command for the folder window
  *
@@ -12,6 +15,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <windows.h>
+#include <commctrl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -46,6 +50,27 @@ int wmain( int argc, WCHAR **argv )
             if (!wcscmp( focus, L"SysListView32" )) GetClassNameW( GetParent( info.hwndFocus ), parent, ARRAYSIZE(parent) );
         }
         printf( "%ls %ls%s%ls%s\n", name, focus, *parent ? " in " : "", parent, info.flags & GUI_INMENUMODE ? " (in a menu)" : "" );
+        return 0;
+    }
+    if (argc == 2 && !wcscmp( argv[1], L"title" ))
+    {
+        GetWindowTextW( GetForegroundWindow(), name, ARRAYSIZE(name) );
+        printf( "%ls\n", name );
+        return 0;
+    }
+    if (argc == 2 && !wcscmp( argv[1], L"text" ))
+    {
+        if (!GetGUIThreadInfo( 0, &info ) || !SendMessageW( info.hwndFocus, WM_GETTEXT, ARRAYSIZE(name), (LPARAM)name )) return 1;
+        printf( "%ls\n", name );
+        return 0;
+    }
+    if (argc == 2 && !wcscmp( argv[1], L"selected" ) && folder)
+    {
+        EnumChildWindows( folder, find_control, (LPARAM)L"SHELLDLL_DefView" );
+        folder = found;
+        found = 0;
+        EnumChildWindows( folder, find_control, (LPARAM)L"SysListView32" );
+        printf( "%d\n", (int)SendMessageW( found, LVM_GETSELECTEDCOUNT, 0, 0 ) );
         return 0;
     }
     if (argc < 3 || !folder) return 1;

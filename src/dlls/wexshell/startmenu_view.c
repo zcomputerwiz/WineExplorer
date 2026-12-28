@@ -3888,20 +3888,12 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             break;
         }
         case IDM_STARTBTN_EXPLORE:
-        {
-            WCHAR prog_dir[MAX_PATH];
-            if (SHGetFolderPathW(NULL, CSIDL_STARTMENU, NULL, 0, prog_dir) == S_OK)
-                ShellExecuteW(NULL, L"explore", prog_dir, NULL, NULL, SW_SHOWNORMAL);
+            shellfolder_open(CSIDL_STARTMENU, TRUE);
             break;
-        }
         case IDM_STARTBTN_OPEN_ALL:
         case IDM_STARTBTN_EXPLORE_ALL:
-        {
-            WCHAR dir[MAX_PATH];
-            if (SHGetFolderPathW(NULL, CSIDL_COMMON_STARTMENU, NULL, 0, dir) == S_OK)
-                ShellExecuteW(NULL, cmd == IDM_STARTBTN_OPEN_ALL ? L"open" : L"explore", dir, NULL, NULL, SW_SHOWNORMAL);
+            shellfolder_open(CSIDL_COMMON_STARTMENU, cmd == IDM_STARTBTN_EXPLORE_ALL);
             break;
-        }
         case IDM_STARTBTN_SEARCH:
             run_start_command(STARTMENU_CMD_SEARCH, hwnd);
             break;

@@ -486,10 +486,7 @@ static const TREE_ITEM classic_items[] =
 
 static void open_start_folder(BOOL all_users)
 {
-    WCHAR dir[MAX_PATH];
-
-    if (SHGetFolderPathW(NULL, all_users ? CSIDL_COMMON_STARTMENU : CSIDL_STARTMENU, NULL, 0, dir) == S_OK)
-        ShellExecuteW(NULL, L"explore", dir, NULL, NULL, SW_SHOWNORMAL);
+    shellfolder_open(all_users ? CSIDL_COMMON_STARTMENU : CSIDL_STARTMENU, TRUE);
 }
 
 static INT_PTR CALLBACK classic_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)

@@ -214,6 +214,45 @@ void browser_check_focus(explorer_info *info)
     if (GetActiveWindow() == info->main_window && !can_have_focus(info, GetFocus())) browser_focus_files(info);
 }
 
+static BOOL CALLBACK find_tree(HWND hwnd, LPARAM lparam)
+{
+    WCHAR name[32];
+
+    if (!GetClassNameW(hwnd, name, ARRAY_SIZE(name)) || wcscmp(name, WC_TREEVIEWW)) return TRUE;
+    *(HWND *)lparam = hwnd;
+    return FALSE;
+}
+
+/* The folder tree beside the files, NULL before it was shown for the first time */
+static HWND folder_tree(explorer_info *info)
+{
+    HWND tree = NULL;
+
+    if (info->view_window) EnumChildWindows(GetParent(info->view_window), find_tree, (LPARAM)&tree);
+    return tree;
+}
+
+/* Back to the folder before; the one that is left is selected there when it is in it, as on XP */
+void browser_go_back(explorer_info *info)
+{
+    ILFree(info->left);
+    info->left = ILClone(info->pidl);
+    IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEBACK);
+    ILFree(info->left);
+    info->left = NULL;
+}
+
+static void select_left_folder(explorer_info *info)
+{
+    IShellView *view;
+
+    if (!info->left || !ILIsParent(info->pidl, info->left, TRUE)) return;
+    if (FAILED(IExplorerBrowser_GetCurrentView(info->browser, &IID_IShellView, (void **)&view))) return;
+    /* the view has read its folder by now; one that is gone or has another name is not found and nothing is selected */
+    IShellView_SelectItem(view, ILFindLastID(info->left), SVSI_SELECT | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_DESELECTOTHERS);
+    IShellView_Release(view);
+}
+
 static void watch_view(explorer_info *info, IShellView *view)
 {
     HWND hwnd;
@@ -557,9 +596,11 @@ void browser_search(explorer_info *info, BOOL show)
 /* Leave the search: the folder comes back with its title */
 void browser_exit_search(explorer_info *info)
 {
-    if (!info->search) return;
-    search_ui_destroy(info->search);
-    info->search = NULL;
+    SEARCH_UI *ui = info->search;
+
+    if (!ui) return;
+    info->search = NULL;   /* first: the keyboard goes elsewhere while the windows go, and that asks for the search */
+    search_ui_destroy(ui);
     show_folder_title(info);
     relayout_window(info);
     browser_check_focus(info);
@@ -613,6 +654,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
+    select_left_folder(This->info);
     browser_check_focus(This->info);
     return S_OK;
 }
@@ -898,7 +940,8 @@ static void make_explorer_window(parameters_struct *params)
 
     SetRect(&rect, 0, 0, default_width, default_height);
     IExplorerBrowser_Initialize(info->browser,info->main_window,&rect,&fs);
-    IExplorerBrowser_SetOptions(info->browser,EBO_NONE);
+    info->show_folders = params->explorer_mode && !search_window;
+    IExplorerBrowser_SetOptions(info->browser,info->show_folders ? EBO_SHOWFRAMES : EBO_NONE);
     SetWindowLongPtrW(info->main_window,EXPLORER_INFO_INDEX,(LONG_PTR)info);
 
     browser_create_bars(info, pathbox_label);
@@ -918,6 +961,9 @@ static void make_explorer_window(parameters_struct *params)
         show_search_title(info);
         relayout_window(info);
     }
+
+    /* a window that is opened with the folder tree gives it the keyboard, as on XP */
+    if (info->show_folders) info->last_focus = folder_tree(info);
 
     ShowWindow(info->main_window,SW_SHOWDEFAULT);
     UpdateWindow(info->main_window);
@@ -1124,8 +1170,11 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (info->folder_notify) SHChangeNotifyDeregister(info->folder_notify);
         if (info->view_window) RemoveWindowSubclass(info->view_window, view_notify_proc, 1);
         info->view_window = NULL;
-        search_ui_destroy(info->search);
-        info->search = NULL;
+        {
+            SEARCH_UI *ui = info->search;
+            info->search = NULL;
+            search_ui_destroy(ui);
+        }
         if(info->sw)
         {
             IShellWindows_Revoke(info->sw, info->sw_cookie);
@@ -1169,7 +1218,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         switch(GET_APPCOMMAND_LPARAM(lParam))
         {
             case APPCOMMAND_BROWSER_BACKWARD:
-                IExplorerBrowser_BrowseToObject(browser,NULL,SBSP_NAVIGATEBACK);
+                browser_go_back(info);
                 break;
             case APPCOMMAND_BROWSER_FORWARD:
                 IExplorerBrowser_BrowseToObject(browser,NULL,SBSP_NAVIGATEFORWARD);

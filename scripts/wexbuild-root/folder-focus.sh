@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # folder-focus.sh: a folder window that becomes active again gives the keyboard back to the part that had it (BINT-178): after a
-# question of its own, after another program, after it was minimized; the files, the address, the folder tree and the search. No VM.
-# W: the Wine build under test. OUT, WINEPREFIX. WAYLAND=1: in the Wayland session (COMP, WEXCOMP_SRC). The last line is PASS or FAIL. Three minutes.
+# question of its own, after another program, after it was minimized; the files, the address, the folder tree and the search.
+# Also what Back selects, and windows that are opened with the folder tree (BINT-192). No VM.
+# W: the Wine build under test. OUT, WINEPREFIX. WAYLAND=1: in the Wayland session (COMP, WEXCOMP_SRC). The last line is PASS or FAIL. Five minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/folderfocus-out}; export WINEPREFIX=${WINEPREFIX:-/root/folderfocus-pfx}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd); TOOLS=${TOOLS:-$OUT/tools}
@@ -125,5 +126,34 @@ has "Enter opens the folder that was found: its files" "$LIST"
 case $(probe focus) in "$LIST") bad "a new window with the Search Companion: the folder behind it has the keyboard";; CabinetWClass*) ok "a new window with the Search Companion: $(probe focus)";; *) bad "no new window with the Search Companion: $(probe focus)";; esac
 probe press 100; sleep 3
 has "Back from there: the files" "$LIST"
+# Back selects the folder that is left, Up selects nothing (measured on XP)
+is() { local got; got=$(probe "$2"); [ "$got" = "$3" ] && ok "$1: $got" || bad "$1: '$got', not '$3'"; }
+fresh() { local i; for i in 1 2 3 4 5 6; do [ "$(probe place SHELLDLL_DefView)" ] || break; probe press 204; sleep 2; done
+    printf 'explorer.exe %s\r\n' "$1" >"$WINEPREFIX/drive_c/open.bat"      # the command line as it stands, quotes too
+    (timeout 600 ./wine cmd /c 'C:\open.bat' >>"$OUT/folder.log" 2>&1 7>&- &); sleep 6; }
+fresh 'C:\files'; key Home; key Return; sleep 3
+is "Enter into a folder" title box; is "nothing is selected there" selected 0
+probe press 100; sleep 3
+is "Back" title files; has "Back: the files" "$LIST"; is "one folder is selected" selected 1
+key F2; sleep 1; is "the folder that was left" text box; key Escape; sleep 1
+key Return; sleep 3; is "Enter opens it again" title box
+probe press 102; sleep 3; is "Up" title files; is "nothing is selected after Up" selected 0
+key Home; key Return; sleep 3; mv "$WINEPREFIX/drive_c/files/box" "$WINEPREFIX/drive_c/files/other"; probe press 100; sleep 3
+has "Back when the folder has another name: the files" "$LIST"; is "nothing is selected" selected 0
+mv "$WINEPREFIX/drive_c/files/other" "$WINEPREFIX/drive_c/files/box"
+# a window that is opened with the folder tree
+mkdir -p "$WINEPREFIX/drive_c/files/one, two"
+fresh '/e,"C:\files\box"'; is "with the folder tree" title box; has "with the folder tree: the tree" "CabinetWClass SysTreeView32"
+key Down; sleep 3; is "Down goes to the next folder" title "one, two"; has "Down: still the tree" "CabinetWClass SysTreeView32"
+probe press 100; sleep 3; is "Back in a window with the tree" title box; has "Back: still the tree" "CabinetWClass SysTreeView32"
+key Down; sleep 3; is "the tree has followed Back: Down goes to the next folder again" title "one, two"
+notepad; no_notepad; has "Notepad has ended: the tree" "CabinetWClass SysTreeView32"
+fresh '/e,"C:\files\one, two"'; is "a comma in the name" title "one, two"
+fresh '/e,C:\files\box'; is "without quotes" title box; has "without quotes: the tree" "CabinetWClass SysTreeView32"
+# without the task pane (Folder Options, Windows classic folders) the files do not change their place when the tree comes
+./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' /v WebView /t REG_DWORD /d 0 /f >/dev/null 2>&1
+fresh 'C:\files\box'; [ "$(probe place SysTreeView32)" ] && bad "a classic folder window has a tree at once"
+probe press 104; sleep 3; [ "$(probe place SysTreeView32)" ] && ok "Folders in a classic folder window: the tree" || bad "Folders in a classic folder window: no tree"
+click $(probe place SysTreeView32); has "a click into it" "CabinetWClass SysTreeView32"
 [ $RC = 0 ] && echo "PASS folder-focus" || echo "FAIL folder-focus"
 exit $RC
