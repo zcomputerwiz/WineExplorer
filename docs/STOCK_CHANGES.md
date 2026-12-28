@@ -12639,7 +12639,7 @@ servers do not understand each other, so session 0's server, every user's server
   side where the program extended the frame itself keeps its margin. -1 stays "sheet of glass".
 * `uxtheme/window.c`, `draw_glass_nc_frame`: the scroll bars' area starts with the face colour, not with nothing: the corners of the
   thumb and the edge of the size box were black.
-* X11 only; the Wayland session did not have the fault.
+* X11 only. The Wayland session had the same fault, seen only on 2026-12-27 (BINT-157).
 
 ## dwmapi: effects set before the broker is there (BINT-72, Wine branch `claude/dwm-early-effects`, 2026-12-22)
 
@@ -14291,3 +14291,13 @@ takes a path from its caller could be talked into writing where the caller may n
   change; the server's raised access does not come back. The services on the list have no protection from it; they must check their callers.
 - Suite: `s0_svcgroup` (new: the group, the saved group, root's /proc entries), `c3_std` (the session's LocalSystem service cannot write the machine root and
   keeps the saved group only), `c7_sched`; `installer/tests/session0-guest.sh` for two users on an installed machine.
+
+## winewayland.drv, winex11.drv: the menu bar and the scroll bars of a glass frame, asked in one place (BINT-157, Wine branch `claude/opaque-parts`, 2026-12-27)
+
+- `include/wine/wex_opaque_bars.h`, new: `wex_get_opaque_bars()` says how far the menu bar and the scroll bars reach over the client area. It is what
+  `add_opaque_bars` in `winex11.drv/window.c` measured (BINT-70), which calls it now and publishes the same margins as before.
+- `winewayland.drv/window.c`: `WAYLAND_WindowPosChanged` keeps the four sizes in the window's data, and `wayland_window_get_dwm_opaque_region` adds the bars to the
+  opaque region of a glass frame. They are not measured while a picture is handed over, because win32u may hold its lock for windows then.
+- `misses_work_area` asks for the primary monitor when a window is on none, as `update_maximized_pos` in win32u does. No result changes: such a window
+  covers no monitor's work area.
+- Test: `scripts/wexbuild-root/wayland-menu-glass.sh`, `x11-menu-glass.sh`.

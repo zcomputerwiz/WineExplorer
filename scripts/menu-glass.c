@@ -17,10 +17,22 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* menu-glass.exe SECONDS: the window is 400x260 at 400,200, the green one reaches 100 px further on each side.
+/* menu-glass.exe SECONDS [late]: the window is 400x260 at 400,200, the green one reaches 100 px further on each side. With "late"
+ * the menu bar and the scroll bars are taken away after the window has been shown, and given back two seconds later.
  * Build: x86_64-w64-mingw32-gcc -municode -o menu-glass.exe menu-glass.c -lgdi32 -luser32 */
 
 #include <windows.h>
+
+static void pump( DWORD end )
+{
+    MSG msg;
+
+    while ((LONG)(end - GetTickCount()) > 0)
+    {
+        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        Sleep( 20 );
+    }
+}
 
 int wmain( int argc, WCHAR **argv )
 {
@@ -28,7 +40,6 @@ int wmain( int argc, WCHAR **argv )
     HMENU menu = CreateMenu();
     WNDCLASSW wc = { 0 };
     HWND hwnd;
-    MSG msg;
 
     wc.lpfnWndProc = DefWindowProcW;
     wc.lpszClassName = L"MenuGlassBack";
@@ -44,10 +55,15 @@ int wmain( int argc, WCHAR **argv )
                             400, 200, 400, 260, NULL, menu, NULL, NULL );
     SetScrollRange( hwnd, SB_VERT, 0, 100, TRUE );
     SetScrollRange( hwnd, SB_HORZ, 0, 100, TRUE );
-    while ((LONG)(end - GetTickCount()) > 0)
+    if (argc > 2)
     {
-        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
-        Sleep( 20 );
+        pump( GetTickCount() + 2000 );
+        SetMenu( hwnd, NULL );
+        ShowScrollBar( hwnd, SB_BOTH, FALSE );
+        pump( GetTickCount() + 2000 );
+        SetMenu( hwnd, menu );
+        ShowScrollBar( hwnd, SB_BOTH, TRUE );
     }
+    pump( end );
     return 0;
 }
