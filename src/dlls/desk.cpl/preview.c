@@ -252,7 +252,7 @@ static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title,
 {
     RECT cap=rc, client=rc, part, text;
     int border=S(s->window ? 3 : 4), caption=S(26+s->data.font_size*3), state=active ? CS_ACTIVE : CS_INACTIVE;
-    HFONT font, old; LOGFONTW lf={0};
+    HFONT font, old; LOGFONTW lf={0}; COLORREF title_text;
     fill_color(dc,&rc,dialog ? s->data.cr_btn_face : s->data.cr_window);
     cap.bottom=rc.top+caption;
     if (s->window)
@@ -272,7 +272,10 @@ static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title,
     lstrcpyW(lf.lfFaceName,s->window ? L"Trebuchet MS" : L"Tahoma");
     if(s->window) GetThemeSysFont(s->window,TMT_CAPTIONFONT,&lf);
     font=CreateFontIndirectW(&lf); old=SelectObject(dc,font);
-    SetBkMode(dc,TRANSPARENT); SetTextColor(dc,active ? s->data.cr_active_text : s->data.cr_inactive_text);
+    /* the title part's own colour, where the style has one, as on a real title bar */
+    if (!s->window || FAILED(GetThemeColor(s->window,WP_CAPTION,state,TMT_TEXTCOLOR,&title_text)))
+        title_text=active ? s->data.cr_active_text : s->data.cr_inactive_text;
+    SetBkMode(dc,TRANSPARENT); SetTextColor(dc,title_text);
     text=cap; text.left+=S(7); text.right-=S(dialog ? 25 : 69);
     DrawTextW(dc,title,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     SelectObject(dc,old); DeleteObject(font);
