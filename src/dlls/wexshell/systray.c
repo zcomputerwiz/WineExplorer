@@ -568,7 +568,7 @@ static RECT get_tray_chevron_rect(void)
 {
     RECT notify = get_tray_notify_rect(), rect;
     SIZE size = get_tray_chevron_size();
-    int first = shell_scale( theme_taskbar_first_row() );
+    int first = TASKBAR_SIZE( first_row );
     int height = min( size.cy, first );
     int top = tray_top + (first - height) / 2;
 
@@ -586,7 +586,7 @@ static POINT get_icon_pos( struct icon *icon )
         RECT rcClock = get_tray_clock_rect();
         int icons_width = nb_displayed * icon_cx;
         pos.x = rcClock.left - shell_scale( 4 ) - icons_width + (icon->display * icon_cx);
-        pos.y = tray_top + (shell_scale( theme_taskbar_first_row() ) - icon_cy) / 2;   /* the icons stay in the first row */
+        pos.y = tray_top + (TASKBAR_SIZE( first_row ) - icon_cy) / 2;   /* the icons stay in the first row */
     }
     else
     {
@@ -671,8 +671,8 @@ static int tray_rows;   /* rows of task buttons; an unlocked taskbar is made tal
 
 static int max_rows(void)
 {
-    int first = shell_scale( theme_taskbar_first_row() );
-    int pitch = max( 1, shell_scale( theme_taskbar_row_pitch() ) );
+    int first = TASKBAR_SIZE( first_row );
+    int pitch = max( 1, TASKBAR_SIZE( row_pitch ) );
     return max( 1, (GetSystemMetrics( SM_CYSCREEN ) / 2 - first) / pitch + 1 );
 }
 
@@ -686,8 +686,8 @@ static void update_tray_top(void)
         tray_rows = rows;
     }
     tray_rows = max( 1, min( tray_rows, max_rows() ));
-    tray_top = (theme_is_visual_styles_active() && !taskbar_settings_get()->lock_taskbar) ? shell_scale( 4 ) : 0;
-    tray_height = shell_scale( theme_taskbar_first_row() ) + (tray_rows - 1) * shell_scale( theme_taskbar_row_pitch() );
+    tray_top = taskbar_settings_get()->lock_taskbar ? 0 : TASKBAR_SIZE( sizing_border );
+    tray_height = TASKBAR_SIZE( first_row ) + (tray_rows - 1) * TASKBAR_SIZE( row_pitch );
 }
 
 static BOOL sizing_rows;
@@ -700,10 +700,9 @@ static BOOL on_sizing_edge( int y )
 
 static void place_start_button(void)
 {
-    int first = shell_scale( theme_taskbar_first_row() );
     /* the Start button stays in the first row */
-    if (theme_is_visual_styles_active()) startbutton_resize( 0, tray_top, start_button_width, first );
-    else startbutton_resize( 1, tray_top + shell_scale( 3 ), start_button_width, first - shell_scale( 5 ) );
+    startbutton_resize( theme_taskbar_sizes()->start_left, tray_top + TASKBAR_SIZE( start_top ), start_button_width,
+                        TASKBAR_SIZE( first_row ) - TASKBAR_SIZE( start_less ) );
 }
 
 /* Always on top, auto-hide and the work area follow the taskbar settings */
@@ -1093,7 +1092,7 @@ static void update_tray_layout(void)
         int taskband_x, taskband_w;
         struct icon *icon;
 
-        toolbars_layout( tray_window, start_button_width + shell_scale( theme_is_visual_styles_active() ? 4 : 7 ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
+        toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
         tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
         taskband_resize( taskband_x, tray_top, taskband_w, tray_height );
 
@@ -2398,7 +2397,7 @@ static void do_show_systray(void)
         place_start_button();
 
         toolbars_create( tray_window );
-        toolbars_layout( tray_window, start_button_width + shell_scale( theme_is_visual_styles_active() ? 4 : 7 ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
+        toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
 
         tray_clock_create( tray_window, rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
         tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
@@ -2429,7 +2428,7 @@ static void update_taskbar_layout(void)
     start_button_width = startbutton_get_desired_width();
     place_start_button();
 
-    toolbars_layout( tray_window, start_button_width + shell_scale( theme_is_visual_styles_active() ? 4 : 7 ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
+    toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
     tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
     taskband_resize( taskband_x, tray_top, taskband_w, tray_height );
     position_taskbar();
@@ -2788,8 +2787,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
             POINT pt;
             int rows;
 
-            int first = shell_scale( theme_taskbar_first_row() );
-            int pitch = max( 1, shell_scale( theme_taskbar_row_pitch() ) );
+            int first = TASKBAR_SIZE( first_row );
+            int pitch = max( 1, TASKBAR_SIZE( row_pitch ) );
             GetCursorPos( &pt );
             rows = (GetSystemMetrics( SM_CYSCREEN ) - pt.y - tray_top - first + pitch / 2) / pitch + 1;
             rows = max( 1, min( rows, max_rows() ));

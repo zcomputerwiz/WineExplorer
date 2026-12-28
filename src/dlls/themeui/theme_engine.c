@@ -832,16 +832,39 @@ BOOL theme_is_visual_styles_active(void)
     return ret;
 }
 
-/* Taskbar rows as measured on Windows XP: the first row is 30 pixels with a visual style and 28 for Windows Classic,
- * every further row adds 30 (Classic 26) */
-int theme_taskbar_first_row(void)
+/* As measured on Windows XP: Windows Classic, high contrast and styles for controls only */
+static const THEME_TASKBAR_SIZES classic_sizes =
 {
-    return theme_is_visual_styles_active() ? 30 : 28;
+    .first_row = 28, .row_pitch = 26, .sizing_border = 0,
+    .start_left = 1, .start_top = 3, .start_less = 5, .start_gap = 7,
+    .plate_top = 3, .plate_height = 22,
+    .button_width = 160, .button_min_width = 40, .button_gap = 2, .button_icon = 16, .button_margin = 4,
+    .active_bold = TRUE, .active_shift = TRUE,
+    .gripper = 12, .band_gap = 0, .band_end = 2, .band_margin = 3,
+};
+
+/* Luna, and every style that draws the taskbar. The pictures of the buttons have their own margins and cover the whole row. */
+static const THEME_TASKBAR_SIZES styled_sizes =
+{
+    .first_row = 30, .row_pitch = 30, .sizing_border = 4,
+    .start_left = 0, .start_top = 0, .start_less = 0, .start_gap = 4,
+    .plate_top = 0, .plate_height = 30,
+    .button_width = 160, .button_min_width = 40, .button_gap = 2, .button_icon = 16, .button_margin = 4,
+    .active_bold = TRUE, .active_shift = TRUE,
+    .gripper = 9, .band_gap = 2, .band_end = 0, .band_margin = 3,
+};
+
+static const THEME_TASKBAR_SIZES *taskbar_sizes;
+
+static void update_taskbar_sizes(void)
+{
+    taskbar_sizes = theme_is_visual_styles_active() ? &styled_sizes : &classic_sizes;
 }
 
-int theme_taskbar_row_pitch(void)
+const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void)
 {
-    return theme_is_visual_styles_active() ? 30 : 26;
+    if (!taskbar_sizes) update_taskbar_sizes();
+    return taskbar_sizes;
 }
 
 HTHEME theme_open(HWND hwnd, const WCHAR *classes)
@@ -890,6 +913,7 @@ void theme_reload(void)
         theme_load_file(path, &current_theme);
     if (!IsThemeActive()) current_theme.has_visual_styles = FALSE;
     if (!theme_is_visual_styles_active()) current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
+    update_taskbar_sizes();
 }
 
 void theme_init(HWND hwnd_main)

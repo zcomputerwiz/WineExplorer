@@ -9,10 +9,12 @@
 #define WEX_SHELL_DPI_H
 #include <windows.h>
 #include <uxtheme.h>
+#include "wextheme.h"
 
 UINT shell_dpi(void);                   /* the system's DPI, or that of the taskbar's monitor after shell_dpi_set() */
 void shell_dpi_set(UINT dpi);           /* the taskbar follows its monitor (Wayland with waylanddpi) */
 int shell_scale(int pixels);
+#define TASKBAR_SIZE(name) shell_scale(theme_taskbar_sizes()->name)   /* a size of the present style, see wextheme.h */
 int shell_metric(int index);            /* GetSystemMetrics for shell_dpi() */
 BOOL shell_nonclient_metrics(NONCLIENTMETRICSW *metrics);
 /* A part of a visual style that is as large as its picture (a button, an arrow, a gripper), for shell_dpi().  Windows styles of
