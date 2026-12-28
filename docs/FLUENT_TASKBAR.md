@@ -243,6 +243,7 @@ Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-
 
 - **The other styles** are the same to the pixel (`x11-shell-pictures.sh`, one and three rows, twelve programs, the classic menu; 144 DPI with one row), with one exception: Aero's clock stood in a faintly lighter box, because the notification
   area's own tint was missing under it. It is painted into a buffer now, and its ground is that of the area around it.
+  That is a side effect of the buffer and was not planned; how Windows 7 looks there was not compared. The box was a fault of ours, not a part of the style: nothing in the style draws it.
 
 In the Wayland session the bar was looked at once, at 100 %, with one program and the mouse away from it; its other states are not tested there. Not tested either: toolbars dragged at their left end.
 
