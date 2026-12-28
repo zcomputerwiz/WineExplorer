@@ -115,7 +115,9 @@ for t in Fluent:32 Classic:24; do theme ${t%:*}; look "maximized ${t%:*}" ${t#*:
 ctl gl restore >/dev/null; sleep 2; look "restored" 24 $ALL
 for t in Fluent:32 Classic:24; do
     do_it relative min; ctl relative state | grep -q min || bad "it is not minimized"
-    theme ${t%:*}; ctl relative restore >/dev/null; sleep 3; look "minimized during the change to ${t%:*}" ${t#*:} $ALL
+    [ -z "${PID[remade-xterm]}" ] || ctl remade-xterm min >/dev/null
+    theme ${t%:*}; ctl relative restore >/dev/null; [ -z "${PID[remade-xterm]}" ] || ctl remade-xterm restore >/dev/null; sleep 3; look "minimized during the change to ${t%:*}" ${t#*:} $ALL
+    grep -qx "size 1 1" "$OUT/relative.txt" && bad "$n: the minimized program was told that it is 1x1" || ok "$n: the minimized program was not told that it is 1x1"
 done
 # in frames that were made again: a program that ends or hides takes its frame along, and one can start with the effects on
 theme Fluent
