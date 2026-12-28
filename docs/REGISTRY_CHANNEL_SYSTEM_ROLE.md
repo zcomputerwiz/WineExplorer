@@ -54,7 +54,7 @@ the outside, the user's desktop up:
 | Vector | Result | Evidence |
 |---|---|---|
 | ptrace / `/proc/<pid>/mem` of the user's wineserver | checked, closed | saved gid 986 (the system group): not dumpable, read refused |
-| ptrace / mem of services.exe, winedevice.exe (both), plugplay.exe | checked, closed | real, effective and saved gid 986: read refused (explorer.exe, gid 1001: readable, as expected) |
+| ptrace / mem of services.exe, winedevice.exe (both), plugplay.exe | checked, closed | real, effective and saved gid 986: read refused (explorer.exe, gid 1001: readable, as expected). Since B416 (2026-12-27) a session's own SYSTEM services but Schedule and wexelevate keep the system group as saved group only: real and effective gid the user's, saved gid the system group, which still refuses the user's programs |
 | Environment (`WINE*`, `LD_*`) passed to the system role | checked, closed | services.exe has only `WINEPREFIX=/var/lib/wineexplorer/machine`, `WINESERVERSOCKET`, `WINELOADERNOEXEC`; the user's `WINEDEBUG`, `WINEDLLOVERRIDES` do not reach it |
 | The system role's prefix, `drive_c`, `system32` | checked, closed | `/var/lib/wineexplorer/machine`, root:wexsys, not writable by the user |
 | dosdevices and drive links | checked, closed | root:wexsys directory, root-owned links |
@@ -65,7 +65,9 @@ the outside, the user's desktop up:
 
 **The protection is the gid change** (B41's credentials: the launcher gives the session's server and its system role
 the system group as saved group, which makes them non-dumpable and lets the server open the machine root). Any future
-change that drops or shares that gid, or runs a system-role process without it, reopens the direct path.
+change that drops or shares that gid, or runs a system-role process without it, reopens the direct path. A session's own SYSTEM
+services keep it as their saved group only (B416): they have the user's access to files, and the saved gid alone keeps the
+kernel from letting the user attach to them, at their exec as well (`sysrun_prepare_child`, `sysrun_lower_to_saved`).
 
 So a standard user cannot steer the system role today. What remains is an amplifier: any code-execution bug in a
 system-role process that takes the user's input (the session's service manager, plugplay, a driver in winedevice, a
