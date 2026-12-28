@@ -48,6 +48,61 @@ static HWND g_tray_clock_hwnd = NULL;
 static HWND g_clock_tip = NULL;
 static HWND g_calendar_popup_hwnd = NULL;
 
+static BOOL g_clock_hot, g_clock_pressed, g_clock_tracking;     /* for a style with plates */
+static int g_clock_width;
+
+#define CLOCK_MARGIN shell_scale(6)     /* between the text and the edge of the clock with the date */
+
+static BOOL clock_font(LOGFONTW *lf)
+{
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+
+    if (!shell_nonclient_metrics(&ncm)) return FALSE;
+    *lf = ncm.lfStatusFont;
+    return TRUE;
+}
+
+/* Wide enough for every time and date: the figures of the font are all as wide, so one with two of each will do. */
+void tray_clock_measure(void)
+{
+    const THEME_TASKBAR_SIZES *sizes = theme_taskbar_sizes();
+    SYSTEMTIME day = { 2026, 12, 3, 30, 22, 58, 58 };
+    WCHAR text[2][64];
+    HFONT font, old;
+    LOGFONTW lf;
+    HDC hdc;
+    int i;
+
+    g_clock_width = shell_scale(sizes->clock_width);
+    if (!sizes->clock_date || !clock_font(&lf) || !(hdc = GetDC(NULL))) return;
+    font = CreateFontIndirectW(&lf);
+    old = SelectObject(hdc, font);
+    if (!GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &day, NULL, text[0], ARRAY_SIZE(text[0]))) text[0][0] = 0;
+    if (!GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, NULL, text[1], ARRAY_SIZE(text[1]))) text[1][0] = 0;
+    for (i = 0; i < 2; i++)
+    {
+        SIZE size;
+        if (GetTextExtentPoint32W(hdc, text[i], lstrlenW(text[i]), &size)) g_clock_width = max(g_clock_width, size.cx + 2 * CLOCK_MARGIN);
+    }
+    SelectObject(hdc, old);
+    DeleteObject(font);
+    ReleaseDC(NULL, hdc);
+}
+
+int tray_clock_width(void)
+{
+    if (!g_clock_width) tray_clock_measure();
+    return g_clock_width;
+}
+
+static void clock_plate(HWND hwnd, BOOL hot, BOOL pressed)
+{
+    if (g_clock_hot == hot && g_clock_pressed == pressed) return;
+    g_clock_hot = hot;
+    g_clock_pressed = pressed;
+    if (theme_taskbar_sizes()->clock_date) InvalidateRect(hwnd, NULL, FALSE);
+}
+
 static void arm_clock_timer(HWND hwnd)
 {
     SYSTEMTIME now;
@@ -63,30 +118,33 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC real = BeginPaint(hwnd, &ps), hdc;
+        HPAINTBUFFER buffer = BeginBufferedPaint(real, &ps.rcPaint, BPBF_COMPATIBLEBITMAP, NULL, &hdc);
+        BOOL with_date = theme_taskbar_sizes()->clock_date;
         RECT rc;
         WCHAR time_str[64];
         HFONT font, old_font;
         LOGFONTW lf;
 
+        if (!buffer) hdc = real;
         GetClientRect(hwnd, &rc);
 
         /* the notification area of the taskbar under the clock */
         DrawThemeParentBackground(hwnd, hdc, NULL);
+        if (with_date) shell_draw_plate(hdc, L"TrayNotify::Toolbar", &rc, g_clock_hot, g_clock_pressed);
 
         /* Format local short time (e.g. 5:45 PM) */
         GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, NULL, NULL, time_str, sizeof(time_str)/sizeof(WCHAR));
 
         {
-            NONCLIENTMETRICSW ncm = { sizeof(ncm) };
             COLORREF color = GetSysColor(COLOR_BTNTEXT);
             HTHEME clock = theme_open(hwnd, L"TrayNotify::Clock");
 
-            shell_nonclient_metrics(&ncm);
-            lf = ncm.lfStatusFont;
+            clock_font(&lf);
             if (clock)
             {
                 GetThemeColor(clock, 0, 0, TMT_TEXTCOLOR, &color);
+                if (with_date && g_clock_pressed) GetThemeColor(clock, CLP_TIME, CLS_PRESSED, TMT_TEXTCOLOR, &color);
                 CloseThemeData(clock);
             }
             font = CreateFontIndirectW(&lf);
@@ -104,7 +162,12 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             lstrcpynW(lines[0], time_str, ARRAY_SIZE(lines[0]));
             GetTextMetricsW(hdc, &tm);
             line_h = tm.tmHeight;
-            if (rc.bottom - rc.top >= 3 * line_h)
+            if (with_date && rc.bottom - rc.top <= TASKBAR_SIZE(first_row))
+            {
+                GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, lines[1], ARRAY_SIZE(lines[1]));
+                count = 2;
+            }
+            else if (rc.bottom - rc.top >= 3 * line_h)
             {
                 GetDateFormatW(LOCALE_USER_DEFAULT, 0, NULL, L"dddd", lines[1], ARRAY_SIZE(lines[1]));
                 GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, lines[2], ARRAY_SIZE(lines[2]));
@@ -113,17 +176,37 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             y = rc.top + (rc.bottom - rc.top - count * line_h) / 2;
             for (i = 0; i < count; i++, y += line_h)
             {
-                RECT line = { rc.left, y, rc.right, y + line_h };
-                DrawTextW(hdc, lines[i], -1, &line, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                RECT line = { rc.left, y, rc.right - (with_date ? CLOCK_MARGIN : 0), y + line_h };
+                DrawTextW(hdc, lines[i], -1, &line, (with_date ? DT_RIGHT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE);
             }
         }
 
         SelectObject(hdc, old_font);
         DeleteObject(font);
 
+        if (buffer) EndBufferedPaint(buffer, TRUE);
         EndPaint(hwnd, &ps);
         return 0;
     }
+
+    case WM_MOUSEMOVE:
+        if (!g_clock_tracking)
+        {
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            g_clock_tracking = TrackMouseEvent(&tme);
+        }
+        clock_plate(hwnd, TRUE, g_clock_pressed && (wparam & MK_LBUTTON));
+        return 0;
+
+    case WM_MOUSELEAVE:
+        g_clock_tracking = FALSE;
+        clock_plate(hwnd, FALSE, FALSE);
+        return 0;
+
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+        clock_plate(hwnd, g_clock_hot, msg == WM_LBUTTONDOWN);
+        return 0;
 
     case WM_CREATE:
     {

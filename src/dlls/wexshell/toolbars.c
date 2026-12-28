@@ -53,8 +53,10 @@ static int gripper_w(void)
     return TASKBAR_SIZE(gripper);
 }
 #define GRIPPER_W       gripper_w()
-#define BUTTON_W        shell_scale(23)    /* 16 pixel icon with 3 pixels either side, like a Luna toolbar button */
-#define CHEVRON_W       shell_scale(13)
+#define BUTTON_W        TASKBAR_SIZE(toolbar_button)
+#define ICON_W          TASKBAR_SIZE(toolbar_icon)
+#define ICON_LEFT       TASKBAR_SIZE(toolbar_margin)
+#define CHEVRON_W       TASKBAR_SIZE(toolbar_chevron)
 #define MAX_ITEMS       64
 #define IDC_ADDRESS     1
 #define IDC_GO          2
@@ -81,6 +83,7 @@ typedef struct _TB_ITEM
 struct toolbar_listing
 {
     WCHAR path[MAX_PATH];
+    BOOL large;             /* the style shows more than 16 pixels of the pictures */
     TB_ITEM items[MAX_ITEMS];
     int count;
     BOOL complete;
@@ -245,7 +248,7 @@ static void read_toolbar_listing(void *arg)
             continue;
         if (swprintf(path, MAX_PATH, L"%s\\%s", listing->path, fd.cFileName) < 0) continue;
         desktop_picture_wait_for_target(path);
-        SHGetFileInfoW(path, fd.dwFileAttributes, &info, sizeof(info), SHGFI_ICON | SHGFI_SMALLICON | SHGFI_DISPLAYNAME);
+        SHGetFileInfoW(path, fd.dwFileAttributes, &info, sizeof(info), SHGFI_ICON | (listing->large ? SHGFI_LARGEICON : SHGFI_SMALLICON) | SHGFI_DISPLAYNAME);
         item = &listing->items[listing->count++];
         lstrcpyW(item->path, path);
         lstrcpyW(item->name, info.szDisplayName[0] ? info.szDisplayName : fd.cFileName);
@@ -280,6 +283,7 @@ static void start_toolbar_listing(struct toolbar_folder_slot *slot)
     if (slot->job || !slot->reload) return;
     if (!(listing = calloc(1, sizeof(*listing)))) return;
     lstrcpyW(listing->path, slot->path);
+    listing->large = theme_taskbar_sizes()->toolbar_icon > 16;
     slot->job = path_job_start(slot->path, listing, read_toolbar_listing, free_toolbar_listing);
     if (!slot->job)
     {
@@ -340,13 +344,13 @@ static void rebuild_items(TOOLBAR *tb)
     switch (tb->kind)
     {
     case TOOLBAR_QUICKLAUNCH:
-        add_item(tb, L"", L"Show Desktop", shellres_module_icon(L"explorer", 103, shell_scale(16)));
+        add_item(tb, L"", L"Show Desktop", shellres_module_icon(L"explorer", 103, ICON_W));
         append_toolbar_listing(tb, tb->folders[0].visible);
         if (tb->count == 1)
         {
             /* a fresh profile: "Launch Internet Explorer Browser", like the default Quick Launch of Windows */
-            HICON icon = shellres_app_icon(L"iexplore.exe", shell_scale(16));
-            add_item(tb, L"iexplore.exe", L"Launch Internet Explorer Browser", icon ? icon : shellres_icon(3, shell_scale(16)));
+            HICON icon = shellres_app_icon(L"iexplore.exe", ICON_W);
+            add_item(tb, L"iexplore.exe", L"Launch Internet Explorer Browser", icon ? icon : shellres_icon(3, ICON_W));
         }
         break;
     case TOOLBAR_LINKS:
@@ -366,7 +370,7 @@ static void rebuild_items(TOOLBAR *tb)
         {
             if (!shellfolder_name(csidls[i], name, ARRAY_SIZE(name))) continue;
             int before = tb->count;
-            add_item(tb, L"", name, shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, shell_scale(16)));
+            add_item(tb, L"", name, shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, ICON_W));
             if (tb->count > before) tb->items[before].csidl = csidls[i];
         }
     }
@@ -450,12 +454,20 @@ static BOOL tb_locked(void)
     return s && s->lock_taskbar;
 }
 
+/* where the text of a button starts */
+static int text_left(void)
+{
+    const THEME_TASKBAR_SIZES *sizes = theme_taskbar_sizes();
+
+    return shell_scale(sizes->toolbar_margin + sizes->toolbar_icon + 4);
+}
+
 static int item_width(HDC hdc, const TB_ITEM *item, BOOL show_text)
 {
     SIZE size;
     if (!show_text) return BUTTON_W;
     GetTextExtentPoint32W(hdc, item->name, lstrlenW(item->name), &size);
-    return min(shell_scale(3 + 16 + 4) + size.cx + shell_scale(6), shell_scale(140));
+    return min(text_left() + size.cx + shell_scale(6), shell_scale(140));
 }
 
 /* Toolbars other than Quick Launch show their name in front of the buttons, in the style's band text */
@@ -571,7 +583,8 @@ static int hit_test(const TOOLBAR *tb, int x, int y)
 
 static void draw_show_desktop(HDC hdc, const RECT *rc)
 {
-    RECT sky = { rc->left, rc->top, rc->left + shell_scale(14), rc->top + shell_scale(10) }, desk;
+    int icon = theme_taskbar_sizes()->toolbar_icon;
+    RECT sky = { rc->left, rc->top, rc->left + shell_scale(14 * icon / 16), rc->top + shell_scale(10 * icon / 16) }, desk;
 
     FillRect(hdc, &sky, GetSysColorBrush(COLOR_BACKGROUND));
     FrameRect(hdc, &sky, GetSysColorBrush(COLOR_BTNSHADOW));
@@ -647,21 +660,34 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
 
         if (state > 1)
         {
-            if (buttons) DrawThemeBackground(buttons, hdc, TP_BUTTON, state, &item, NULL);
+            RECT plate = item;
+
+            shell_plate_rect(&plate);
+            if (buttons) DrawThemeBackground(buttons, hdc, TP_BUTTON, state, &plate, NULL);
             else DrawEdge(hdc, &item, state == 3 ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
         }
+        if (theme_taskbar_sizes()->plate_side) off = 0;   /* a plate does not move what is on it */
         if (tb->items[i].icon)
-            shellres_draw_icon(hdc, item.left + shell_scale(3) + off, item.top + (item.bottom - item.top - shell_scale(16)) / 2 + off, tb->items[i].icon, shell_scale(16));
+            shellres_draw_icon(hdc, item.left + ICON_LEFT + off, item.top + (item.bottom - item.top - ICON_W) / 2 + off, tb->items[i].icon, ICON_W);
         else
         {
-            RECT glyph = { item.left + shell_scale(4) + off, item.top + shell_scale(4) + off, item.left + shell_scale(18) + off, item.top + shell_scale(16) + off };
+            RECT glyph = { item.left + shell_scale(theme_taskbar_sizes()->toolbar_margin + 1) + off, item.top + shell_scale(4) + off, 0, 0 };
+
+            if (theme_taskbar_sizes()->toolbar_icon > 16) glyph.top = item.top + (item.bottom - item.top - shell_scale(15)) / 2;
             draw_show_desktop(hdc, &glyph);
         }
         if (tb->show_text)
         {
+            COLORREF color = GetSysColor(COLOR_BTNTEXT);
+
             text = item;
-            text.left += shell_scale(3 + 16 + 4) + off; text.right -= shell_scale(3); text.top += off;
-            SetTextColor(hdc, buttons ? RGB(255, 255, 255) : GetSysColor(COLOR_BTNTEXT));
+            text.left += text_left() + off; text.right -= shell_scale(3); text.top += off;
+            if (buttons)
+            {
+                color = RGB(255, 255, 255);
+                if (theme_taskbar_sizes()->plate_side) GetThemeColor(buttons, TP_BUTTON, state, TMT_TEXTCOLOR, &color);
+            }
+            SetTextColor(hdc, color);
             DrawTextW(hdc, tb->items[i].name, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
     }
@@ -669,6 +695,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
     {
         RECT chev = chevron_rect(tb);
         int state = tb->chevron_down ? 3 : (tb->chevron_hot ? 2 : 1);
+        shell_draw_plate(hdc, L"TaskBar::Toolbar", &chev, tb->chevron_hot, tb->chevron_down);
         if (rebar)
             shell_draw_theme_part(rebar, hdc, RP_CHEVRON, state, &chev);
         else
@@ -1099,7 +1126,7 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         /* Windows Classic: the top edge of an unlocked taskbar belongs to the taskbar, which changes its height from there */
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         ScreenToClient(hwnd, &pt);
-        if (pt.y < 3 && !tb_locked() && !theme_is_visual_styles_active()) return HTTRANSPARENT;
+        if (pt.y < 3 && !tb_locked() && !TASKBAR_SIZE(sizing_border)) return HTTRANSPARENT;
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 

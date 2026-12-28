@@ -725,7 +725,7 @@ void theme_set_start_menu_style(int style)
     current_theme.start_menu_style = style;
 }
 
-/* Whether the shell is drawn with the visual style. A style for controls only (Fluent) has no parts for the taskbar;
+/* Whether the shell is drawn with the visual style. A style for controls only has no parts for the taskbar;
  * the shell looks as with Windows Classic then. Asking is needed: "Start::Button" of such a style is a push button. */
 BOOL theme_is_visual_styles_active(void)
 {
@@ -747,6 +747,8 @@ static const THEME_TASKBAR_SIZES classic_sizes =
     .button_width = 160, .button_min_width = 40, .button_gap = 2, .button_icon = 16, .button_margin = 4,
     .active_bold = TRUE, .active_shift = TRUE,
     .gripper = 12, .band_gap = 0, .band_end = 2, .band_margin = 3,
+    .toolbar_button = 23, .toolbar_icon = 16, .toolbar_margin = 3, .toolbar_chevron = 13,
+    .tray_margin = 2, .tray_gap = 4, .clock_width = 64,
 };
 
 /* Luna, and every style that draws the taskbar. The pictures of the buttons have their own margins and cover the whole row. */
@@ -758,13 +760,59 @@ static const THEME_TASKBAR_SIZES styled_sizes =
     .button_width = 160, .button_min_width = 40, .button_gap = 2, .button_icon = 16, .button_margin = 4,
     .active_bold = TRUE, .active_shift = TRUE,
     .gripper = 9, .band_gap = 2, .band_end = 0, .band_margin = 3,
+    .toolbar_button = 23, .toolbar_icon = 16, .toolbar_margin = 3, .toolbar_chevron = 13,
+    .tray_margin = 2, .tray_gap = 4, .clock_width = 64,
+};
+
+/* A style that names the height of the bar (Fluent), as measured on Windows 11 (docs/FLUENT_TASKBAR.md). A button reacts to the
+ * mouse down to the edge of the screen, its plate is smaller. The height itself comes from the style. */
+static THEME_TASKBAR_SIZES modern_sizes =
+{
+    .sizing_border = 0,
+    .start_left = 0, .start_top = 0, .start_less = 0, .start_gap = 0, .start_width = 55, .start_lead = 10, .start_icon = 24,
+    .plate_top = 0, .plate_side = 2, .plate_edge = 4,
+    .button_width = 180, .button_min_width = 44, .button_gap = 0, .button_icon = 24, .button_margin = 8,
+    .active_bold = FALSE, .active_shift = FALSE,
+    .mark_height = 3, .mark_active = 16, .mark_idle = 6, .mark_attention = 32,
+    .gripper = 9, .band_gap = 4, .band_end = 0, .band_margin = 0,
+    .toolbar_button = 44, .toolbar_icon = 24, .toolbar_margin = 10, .toolbar_chevron = 24,
+    .tray_icon = 32, .tray_margin = 0, .tray_gap = 0, .clock_width = 70, .clock_date = TRUE,
 };
 
 static const THEME_TASKBAR_SIZES *taskbar_sizes;
 
+/* the height of the bar in pixels at 96 DPI, 0 when the style does not name it */
+static int style_bar_height(void)
+{
+    HTHEME theme = theme_open(NULL, L"TaskBar");
+    int height = 0;
+
+    if (!theme) return 0;
+    if (FAILED(GetThemeMetric(theme, NULL, TBP_BACKGROUNDBOTTOM, 0, TMT_HEIGHT, &height)) || height < 32 || height > 96) height = 0;
+    CloseThemeData(theme);
+    return height;
+}
+
+static BOOL style_has_start_panel(void)
+{
+    HTHEME theme = theme_open(NULL, L"StartPanel");
+
+    if (theme) CloseThemeData(theme);
+    return theme != NULL;
+}
+
 static void update_taskbar_sizes(void)
 {
-    taskbar_sizes = theme_is_visual_styles_active() ? &styled_sizes : &classic_sizes;
+    int height = style_bar_height();
+
+    if (height)
+    {
+        modern_sizes.first_row = modern_sizes.plate_height = height;
+        modern_sizes.row_pitch = height - modern_sizes.plate_edge;      /* the plates of two rows are one edge apart */
+        modern_sizes.mark_top = height - 2 * modern_sizes.plate_edge;
+        taskbar_sizes = &modern_sizes;
+    }
+    else taskbar_sizes = theme_is_visual_styles_active() ? &styled_sizes : &classic_sizes;
 }
 
 const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void)
@@ -866,8 +914,10 @@ void theme_reload(void)
     if (path[0] && PathFileExistsW(path))
         theme_load_file(path, &current_theme);
     if (!IsThemeActive()) current_theme.has_visual_styles = FALSE;
-    if (!theme_is_visual_styles_active()) current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
     update_taskbar_sizes();
+    /* the panel is for a style that draws it; Aero has always had it without */
+    if (!theme_is_visual_styles_active() || (taskbar_sizes == &modern_sizes && !style_has_start_panel()))
+        current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
 }
 
 void theme_init(HWND hwnd_main)

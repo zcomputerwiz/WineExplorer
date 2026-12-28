@@ -21,4 +21,7 @@ BOOL shell_nonclient_metrics(NONCLIENTMETRICSW *metrics);
  * the time have pictures for 96 DPI only, which uxtheme does not stretch; a style that brings larger ones keeps them. */
 BOOL shell_theme_part_size(HTHEME theme, HDC hdc, int part, int state, SIZE *size);
 void shell_draw_theme_part(HTHEME theme, HDC hdc, int part, int state, const RECT *rect);
+void shell_plate_rect(RECT *rect);      /* from the place of a button to what is painted of it, by the present style */
+/* the plate of a toolbar's button, for a style that has them (tray_icon in wextheme.h); nothing otherwise */
+void shell_draw_plate(HDC hdc, const WCHAR *classes, const RECT *place, BOOL hot, BOOL pressed);
 #endif

@@ -35,9 +35,40 @@ int shell_metric(int index)
 
 BOOL shell_nonclient_metrics(NONCLIENTMETRICSW *metrics)
 {
+    BOOL ret;
+    HTHEME theme;
+    LOGFONTW font;
+
     metrics->cbSize = sizeof(*metrics);
-    return monitor_dpi ? SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0, monitor_dpi)
-                       : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0);
+    ret = monitor_dpi ? SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0, monitor_dpi)
+                      : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0);
+    /* these stay those of the style the program was started with (BINT-173); the modern bar asks the style itself */
+    if (ret && theme_taskbar_sizes()->tray_icon && (theme = theme_open(NULL, L"TaskBar")))
+    {
+        if (SUCCEEDED(GetThemeSysFont(theme, TMT_MSGBOXFONT, &font)))
+        {
+            font.lfHeight = MulDiv(font.lfHeight, shell_dpi(), GetDpiForSystem());
+            metrics->lfMessageFont = metrics->lfStatusFont = font;
+        }
+        CloseThemeData(theme);
+    }
+    return ret;
+}
+
+void shell_plate_rect(RECT *rect)
+{
+    InflateRect(rect, -TASKBAR_SIZE(plate_side), -TASKBAR_SIZE(plate_edge));
+}
+
+void shell_draw_plate(HDC hdc, const WCHAR *classes, const RECT *place, BOOL hot, BOOL pressed)
+{
+    RECT plate = *place;
+    HTHEME theme;
+
+    if ((!hot && !pressed) || !theme_taskbar_sizes()->tray_icon || !(theme = theme_open(NULL, classes))) return;
+    shell_plate_rect(&plate);
+    DrawThemeBackground(theme, hdc, TP_BUTTON, pressed ? TS_PRESSED : TS_HOT, &plate, NULL);
+    CloseThemeData(theme);
 }
 
 /* the style chooses its picture by the DPI: that one has the right size already */

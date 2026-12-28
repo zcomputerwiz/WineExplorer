@@ -35,6 +35,7 @@ typedef struct _TASK_ITEM
     DWORD       process_id;
     BOOL        active;
     BOOL        flashing;
+    DWORD       flash_since;    /* the modern bar: when it started */
     BOOL        minimized;
     BOOL        seen;
     BOOL        icon_dirty; /* refresh after the publishing process finishes its X11 update */
@@ -86,6 +87,7 @@ void taskband_activate_window(HWND hwnd);
 void taskband_update_window(HWND hwnd);
 void taskband_flash_window(HWND hwnd);
 void taskband_sync_windows(void);
+void taskband_refresh_icons(void);  /* after a theme change: the styles show different sizes */
 HICON taskband_copy_window_icon(HWND hwnd, BOOL large);   /* never NULL while memory lasts; the caller destroys it */
 BOOL taskband_is_task_window(HWND hwnd);   /* the windows with a taskbar button (also Alt+Tab's list) */
 

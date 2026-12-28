@@ -31,6 +31,7 @@
 #include <shlobj.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <vssym32.h>
 #include <shlwapi.h>
 
 #include "wextheme.h"
@@ -55,6 +56,11 @@ extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 #define IDM_TASK_MINIMIZE 4
 #define IDM_TASK_MAXIMIZE 5
 #define IDM_TASK_CLOSE    6
+
+/* The modern bar: the button that wants attention goes back and forth between its colour and the bar's, and keeps the colour in
+ * the end. The other styles change with every flash of the program. */
+#define FLASH_STEP  800
+#define FLASH_STEPS 6
 
 static TASKBAND g_taskband;
 
@@ -259,6 +265,20 @@ static HICON copy_window_icon(HWND hwnd, BOOL large, BOOL *pending)
     return icon;
 }
 
+/* the picture for the button of a program: the large one where the style shows more than 16 pixels */
+static BOOL large_pictures(void)
+{
+    return theme_taskbar_sizes()->button_icon > 16;
+}
+
+void taskband_refresh_icons(void)
+{
+    TASK_ITEM *item;
+
+    for (item = g_taskband.tasks; item; item = item->next) item->icon_dirty = TRUE;
+    if (g_taskband.hwnd) SetTimer(g_taskband.hwnd, 2, 100, NULL);
+}
+
 HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
 {
     return copy_window_icon(hwnd, large, NULL);
@@ -319,9 +339,9 @@ static void collect_process_art(HWND hwnd)
             continue;
         }
         if (item->group_name_pending && art->name[0]) lstrcpyW(item->group_name, art->name);
-        if (item->process_icon_pending && art->small_icon)
+        if (item->process_icon_pending && (large_pictures() ? art->large_icon : art->small_icon))
         {
-            HICON icon = CopyIcon(art->small_icon);
+            HICON icon = CopyIcon(large_pictures() ? art->large_icon : art->small_icon);
             if (icon)
             {
                 if (item->icon) DestroyIcon(item->icon);
@@ -413,8 +433,9 @@ void taskband_relayout(void)
         return;
     }
 
-    /* the buttons fill the first row at their full width and only use further rows (narrower) when they do not fit */
-    if (count > per_row)
+    /* the buttons fill the first row at their full width and only use further rows (narrower) when they do not fit; with the
+     * modern bar they keep the full width as long as the rows have room for it, the others may get wider here (BINT-174) */
+    if (count > per_row && (!theme_taskbar_sizes()->mark_height || count > rows * per_row))
     {
         per_row = (count + rows - 1) / rows;
         button_width = max(MIN_TASK_BUTTON_WIDTH, available_width / per_row);
@@ -456,7 +477,7 @@ void taskband_add_window(HWND hwnd)
     GetWindowThreadProcessId(hwnd, &item->process_id);
     fill_group_info(item);
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
-    item->icon = copy_window_icon(hwnd, FALSE, &item->process_icon_pending);
+    item->icon = copy_window_icon(hwnd, large_pictures(), &item->process_icon_pending);
     item->minimized = IsIconic(hwnd);
     item->active = (hwnd == GetAncestor(GetForegroundWindow(), GA_ROOTOWNER));
     item->seen = TRUE;
@@ -609,7 +630,7 @@ void taskband_update_window(HWND hwnd)
 
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
     if (item->icon) DestroyIcon(item->icon);
-    item->icon = copy_window_icon(hwnd, FALSE, &item->process_icon_pending);
+    item->icon = copy_window_icon(hwnd, large_pictures(), &item->process_icon_pending);
     /* HSHELL_REDRAW can arrive before the other process's X11 property update.
      * Refresh once after the notification has settled, rather than caching the
      * previous folder's pixels until another shell event happens. */
@@ -627,6 +648,12 @@ void taskband_flash_window(HWND hwnd)
     TASK_ITEM *item = find_task_by_hwnd(hwnd);
     if (item && !item->active)
     {
+        if (theme_taskbar_sizes()->mark_height)
+        {
+            if (item->flashing) return;   /* it has its own time, whatever the program's is */
+            item->flash_since = GetTickCount();
+            SetTimer(g_taskband.hwnd, 4, FLASH_STEP, NULL);
+        }
         item->flashing = !item->flashing;
         if (g_taskband.hwnd)
             InvalidateRect(g_taskband.hwnd, button_rect(item), FALSE);
@@ -659,6 +686,48 @@ static BOOL is_high_contrast(void)
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0) && (info.dwFlags & HCF_HIGHCONTRASTON);
 }
 
+/* The mark of the modern bar under a program: a short line with round, smooth ends, in the middle at x. */
+static void draw_mark(HDC hdc, int x, int y, int width, int height, COLORREF color)
+{
+    BITMAPINFO info = { { sizeof(info.bmiHeader), width, -height, 1, 32, BI_RGB } };
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bitmap, old;
+    DWORD *bits;
+    int px, py, sx, sy;
+
+    if (!(bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0))) { DeleteDC(mem); return; }
+    old = SelectObject(mem, bitmap);
+    for (py = 0; py < height; py++)
+        for (px = 0; px < width; px++)
+        {
+            /* 4 x 4 points in each pixel, in eighths of one; the ends are half circles */
+            int radius = 4 * height, covered = 0, alpha;
+
+            for (sy = 0; sy < 4; sy++)
+                for (sx = 0; sx < 4; sx++)
+                {
+                    int dx = 8 * px + 2 * sx + 1, dy = 8 * py + 2 * sy + 1 - radius;
+
+                    dx = max(radius - dx, max(dx - (8 * width - radius), 0));
+                    if (dx * dx + dy * dy <= radius * radius) covered++;
+                }
+            alpha = covered * 255 / 16;
+            *bits++ = alpha << 24 | (GetRValue(color) * alpha / 255) << 16 | (GetGValue(color) * alpha / 255) << 8 | GetBValue(color) * alpha / 255;
+        }
+    GdiAlphaBlend(hdc, x - width / 2, y, width, height, mem, 0, 0, width, height, blend);
+    SelectObject(mem, old);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+}
+
+static BOOL flash_lit(const TASK_ITEM *item)
+{
+    DWORD step = (GetTickCount() - item->flash_since) / FLASH_STEP;
+
+    return !theme_taskbar_sizes()->mark_height || step >= FLASH_STEPS || !(step & 1);
+}
+
 static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT font_bold)
 {
     RECT rc = item->rect;
@@ -667,7 +736,9 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     int icon_y, icon_x;
     RECT text_rc;
     COLORREF text_color = GetSysColor(COLOR_BTNTEXT);
-    BOOL group = item->group == item && item->group_count > 1, active = item->active, flashing = item->flashing;
+    BOOL group = item->group == item && item->group_count > 1, active = item->active, flashing = item->flashing, lit = flash_lit(item);
+    int state, mark = theme_taskbar_sizes()->mark_height ? TASKBAR_SIZE(mark_idle) : 0;
+    COLORREF mark_color = GetSysColor(COLOR_BTNSHADOW);
     WCHAR text[300];
     TASK_ITEM *member;
     HTHEME theme;
@@ -675,17 +746,41 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     /* a group button is pressed while one of its windows is active */
     if (group)
         for (member = g_taskband.tasks; member; member = member->next)
-            if (member->group == item) { active |= member->active; flashing |= member->flashing && !member->active; }
+            if (member->group == item)
+            {
+                active |= member->active;
+                if (!member->flashing || member->active) continue;
+                lit = flash_lit(member) || (flashing && lit);
+                flashing = TRUE;
+            }
+    shell_plate_rect(&rc);
+
+    /* button images: 1 normal, 2 hot, 3 pressed, 5 checked (the active window), 6 hot and checked */
+    state = item->pressed ? 3 : (active ? (item->hot ? 6 : 5) : (item->hot ? 2 : 1));
+    if (mark && flashing && (theme = theme_open(NULL, L"TaskBand")))
+    {
+        mark = TASKBAR_SIZE(mark_attention);
+        GetThemeColor(theme, TDP_FLASHBUTTON, 0, TMT_GLYPHTEXTCOLOR, &mark_color);
+        CloseThemeData(theme);
+    }
+    else if (mark && active)
+    {
+        mark = TASKBAR_SIZE(mark_active);
+        mark_color = GetSysColor(COLOR_HIGHLIGHT);
+    }
+    /* in the dark half of the flashing the button looks as any other */
+    if (mark && item->hot) lit = TRUE;
 
     /* 1. Draw Button Edge & Background */
-    theme = theme_open(NULL, flashing ? L"TaskBand" : L"TaskBand::Toolbar");
+    theme = theme_open(NULL, flashing && lit ? L"TaskBand" : L"TaskBand::Toolbar");
     if (theme)
     {
         /* TaskBand::Toolbar button states: 1 normal, 5 checked (the active window); TaskBand flash button when flashing */
-        /* button images: 1 normal, 2 hot, 3 pressed, 5 checked (the active window), 6 hot and checked */
-        int state = item->pressed ? 3 : (active ? (item->hot ? 6 : 5) : (item->hot ? 2 : 1));
-        DrawThemeBackground(theme, hdc, flashing ? 2 : 1, state, &rc, NULL);
-        GetThemeColor(theme, flashing ? 2 : 1, state, TMT_TEXTCOLOR, &text_color);
+        int part = flashing && lit ? TDP_FLASHBUTTON : TP_BUTTON;
+
+        DrawThemeBackground(theme, hdc, part, state, &rc, NULL);
+        GetThemeColor(theme, part, state, TMT_TEXTCOLOR, &text_color);
+        if (!flashing && !active) GetThemeColor(theme, part, state, TMT_GLYPHTEXTCOLOR, &mark_color);
         CloseThemeData(theme);
     }
     else
@@ -734,6 +829,8 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     {
         shellres_draw_icon(hdc, icon_x, icon_y, item->icon, icon_size);
     }
+
+    if (mark) draw_mark(hdc, icon_x + icon_size / 2, item->rect.top + TASKBAR_SIZE(mark_top), mark, TASKBAR_SIZE(mark_height), mark_color);
 
     /* 3. Draw Window Title Text (with most styles bold for active, normal for inactive) */
     text_rc.left = icon_x + icon_size + margin;
@@ -980,6 +1077,11 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         lf.lfHeight = -shell_scale(11);
         lf.lfWeight = FW_NORMAL;
         lstrcpyW(lf.lfFaceName, L"Tahoma");
+        if (theme_taskbar_sizes()->mark_height)   /* the modern bar has the font of the style's messages */
+        {
+            NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+            if (shell_nonclient_metrics(&ncm)) lf = ncm.lfMessageFont;
+        }
         font_normal = CreateFontIndirectW(&lf);
 
         lf.lfWeight = FW_BOLD;
@@ -1100,6 +1202,20 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     }
 
     case WM_TIMER:
+        if (wparam == 4)
+        {
+            TASK_ITEM *item;
+            BOOL more = FALSE;
+
+            for (item = g_taskband.tasks; item; item = item->next)
+            {
+                if (!item->flashing) continue;
+                if (GetTickCount() - item->flash_since < FLASH_STEP * FLASH_STEPS) more = TRUE;
+                InvalidateRect(hwnd, button_rect(item), FALSE);
+            }
+            if (!more) KillTimer(hwnd, 4);
+            return 0;
+        }
         if (wparam == 3)
         {
             collect_process_art(hwnd);
@@ -1114,7 +1230,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
                 if (!item->icon_dirty) continue;
                 item->icon_dirty = FALSE;
                 if (item->icon) DestroyIcon(item->icon);
-                item->icon = copy_window_icon(item->target_hwnd, FALSE, &item->process_icon_pending);
+                item->icon = copy_window_icon(item->target_hwnd, large_pictures(), &item->process_icon_pending);
                 if (item->process_icon_pending) start_process_art_poll(hwnd);
                 InvalidateRect(hwnd, button_rect(item), FALSE);
             }
@@ -1134,6 +1250,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
         KillTimer(hwnd, 3);
+        KillTimer(hwnd, 4);
         for (i = 0; i < ARRAY_SIZE(process_art_cache); ++i) clear_process_art(&process_art_cache[i]);
         return 0;
     }
@@ -1143,7 +1260,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         /* Windows Classic: the top edge of an unlocked taskbar belongs to the taskbar, which changes its height from there */
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         ScreenToClient(hwnd, &pt);
-        if (pt.y < 3 && !taskbar_settings_get()->lock_taskbar && !theme_is_visual_styles_active()) return HTTRANSPARENT;
+        if (pt.y < 3 && !taskbar_settings_get()->lock_taskbar && !TASKBAR_SIZE(sizing_border)) return HTTRANSPARENT;
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 

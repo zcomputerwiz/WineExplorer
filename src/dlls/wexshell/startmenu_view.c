@@ -70,6 +70,7 @@ static HWND g_startmenu_wnd = NULL;
 static HWND g_banner_wnd = NULL;
 static BOOL g_startmenu_open = FALSE;
 static BOOL g_button_pressed = FALSE;
+static void update_startbutton_tip(void);
 static BOOL g_button_hovered = FALSE;
 static HICON g_winlogo_icon = NULL;
 static DWORD g_last_close_tick = 0;
@@ -2001,6 +2002,7 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
 
     g_startmenu_open = TRUE;
     g_button_pressed = TRUE;
+    update_startbutton_tip();
     InvalidateRect(g_startbutton_hwnd, NULL, FALSE);
     UpdateWindow(g_startbutton_hwnd);
 
@@ -2020,6 +2022,7 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
         ShowWindow(g_banner_wnd, SW_HIDE);
     g_startmenu_open = FALSE;
     g_button_pressed = FALSE;
+    update_startbutton_tip();
     g_last_close_tick = GetTickCount();
     InvalidateRect(g_startbutton_hwnd, NULL, FALSE);
     UpdateWindow(g_startbutton_hwnd);
@@ -3959,6 +3962,7 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
 
         g_startmenu_open = TRUE;
         g_button_pressed = TRUE;
+        update_startbutton_tip();
         InvalidateRect(g_startbutton_hwnd, NULL, FALSE);
     }
 }
@@ -3980,6 +3984,7 @@ void startmenu_view_hide(void)
     }
     g_startmenu_open = FALSE;
     g_button_pressed = FALSE;
+    update_startbutton_tip();
     g_button_hovered = FALSE;
     g_last_close_tick = GetTickCount();
     if (g_startbutton_hwnd)
@@ -4024,7 +4029,12 @@ int startbutton_get_desired_width(void)
     HTHEME theme = theme_open(NULL, L"Start::Button");
     int width = shell_scale(53);   /* Windows Classic: measured on Windows XP */
 
-    if (theme)
+    if (theme && theme_taskbar_sizes()->start_width)
+    {
+        width = TASKBAR_SIZE(start_width);
+        CloseThemeData(theme);
+    }
+    else if (theme)
     {
         SIZE size = {0};
         HDC hdc = GetDC(NULL);
@@ -4051,6 +4061,56 @@ int startbutton_get_desired_width(void)
     return width;
 }
 
+/* The button of the modern bar: our mark alone on a plate. In front of the plate there is room, which belongs to the button, so
+ * that the corner of the screen opens the menu. */
+static void paint_modern_startbutton(HWND hwnd, HDC hdc)
+{
+    HTHEME theme = theme_open(hwnd, L"Start::Button");
+    int size = TASKBAR_SIZE(start_icon);
+    HICON icon = (HICON)LoadImageW(WexResModule(), MAKEINTRESOURCEW(IDI_START), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+    RECT rc;
+
+    GetClientRect(hwnd, &rc);
+    DrawThemeParentBackground(hwnd, hdc, NULL);
+    rc.left += TASKBAR_SIZE(start_lead);
+    if (theme)
+    {
+        RECT plate = rc;
+
+        shell_plate_rect(&plate);
+        /* normal, hot, pressed, and while the menu is open */
+        DrawThemeBackground(theme, hdc, 0, g_startmenu_open ? 4 : g_button_pressed ? 3 : g_button_hovered ? 2 : 1, &plate, NULL);
+        CloseThemeData(theme);
+    }
+    if (icon)
+    {
+        shellres_draw_icon(hdc, rc.left + (rc.right - rc.left - size) / 2, rc.top + (rc.bottom - rc.top - size) / 2, icon, size);
+        DestroyIcon(icon);
+    }
+}
+
+/* The tip "Start", for the button that does not show the word, while the menu is closed. The tool goes when there is to be no tip:
+ * TTM_ACTIVATE does not stop one that is about to come. */
+static void update_startbutton_tip(void)
+{
+    static HWND tip;
+    static BOOL added;
+    BOOL wanted = theme_taskbar_sizes()->start_width && !g_startmenu_open;
+    TOOLINFOW ti = { sizeof(ti), TTF_SUBCLASS | TTF_IDISHWND, g_startbutton_hwnd, (UINT_PTR)g_startbutton_hwnd };
+
+    if (!IsWindow(tip))
+    {
+        if (!wanted) return;
+        tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                              0, 0, 0, 0, g_startbutton_hwnd, NULL, explorer_hInstance, NULL);
+        added = FALSE;
+    }
+    if (wanted == added) return;
+    ti.lpszText = (WCHAR *)L"Start";
+    SendMessageW(tip, wanted ? TTM_ADDTOOLW : TTM_DELTOOLW, 0, (LPARAM)&ti);
+    added = wanted;
+}
+
 static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -4064,6 +4124,16 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         LOGFONTW lf;
         BOOL is_themed = theme_is_visual_styles_active();
 
+        if (theme_taskbar_sizes()->start_width)
+        {
+            HDC buffered;
+            HPAINTBUFFER buffer = BeginBufferedPaint(hdc, &ps.rcPaint, BPBF_COMPATIBLEBITMAP, NULL, &buffered);
+
+            paint_modern_startbutton(hwnd, buffer ? buffered : hdc);
+            if (buffer) EndBufferedPaint(buffer, TRUE);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         GetClientRect(hwnd, &rc);
 
         /* 1. Draw Windows Logo Icon */
@@ -4404,7 +4474,10 @@ HWND startbutton_create(HWND parent_tray, int x, int y, int width, int height)
 void startbutton_resize(int x, int y, int width, int height)
 {
     if (g_startbutton_hwnd)
+    {
         SetWindowPos(g_startbutton_hwnd, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        update_startbutton_tip();
+    }
 }
 
 void startbutton_destroy(void)

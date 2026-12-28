@@ -121,6 +121,7 @@ struct icon
     WCHAR          native_key[300];
     BOOL           toast;           /* the shell's own, while it shows a program's notification (toasts.c) */
     BOOL           closed;          /* the user closed the balloon */
+    BOOL           hot, pressed;    /* the mouse is on it, a button of it is down: for a style with plates */
 };
 
 #define WM_NATIVE_TRAY (WM_APP + 42)
@@ -409,12 +410,29 @@ static void update_tooltip_text(struct icon *icon)
 static RECT get_tray_clock_rect(void)
 {
     RECT rc;
-    int clock_width = taskbar_settings_get()->show_clock ? shell_scale( 64 ) : 0;
-    rc.right = tray_width - shell_scale( 2 );
+    int clock_width = taskbar_settings_get()->show_clock ? tray_clock_width() : 0;
+    rc.right = tray_width - TASKBAR_SIZE( tray_margin );
     rc.left = rc.right - clock_width;
-    rc.top = tray_top + shell_scale( 2 );
-    rc.bottom = tray_top + tray_height - shell_scale( 2 );
+    rc.top = tray_top + TASKBAR_SIZE( tray_margin );
+    rc.bottom = tray_top + tray_height - TASKBAR_SIZE( tray_margin );
     return rc;
+}
+
+static void place_clock(void)
+{
+    RECT rc = get_tray_clock_rect();
+    int margin = TASKBAR_SIZE( tray_margin );
+
+    tray_clock_resize( rc.left + margin, rc.top + margin, rc.right - rc.left - 2 * margin, rc.bottom - rc.top - 2 * margin );
+}
+
+/* the size of an icon's window: the picture with a border, or the place of the style with room for a plate */
+static void update_icon_size(void)
+{
+    int width = enable_taskbar ? TASKBAR_SIZE( tray_icon ) : 0;
+
+    icon_cx = width ? width : shell_metric( SM_CXSMICON ) + 2 * shell_scale( ICON_BORDER );
+    icon_cy = width ? TASKBAR_SIZE( first_row ) : shell_metric( SM_CYSMICON ) + 2 * shell_scale( ICON_BORDER );
 }
 
 #define INACTIVE_AFTER (5 * 60 * 1000)
@@ -529,6 +547,11 @@ static SIZE get_tray_chevron_size(void)
             themed.cx > 0 && themed.cy > 0) size = themed;
         CloseThemeData( theme );
     }
+    if (theme_taskbar_sizes()->tray_icon)   /* the arrow has a place like an icon's */
+    {
+        size.cx = TASKBAR_SIZE( tray_icon );
+        size.cy = TASKBAR_SIZE( first_row );
+    }
     return size;
 }
 
@@ -537,8 +560,8 @@ static RECT get_tray_notify_rect(void)
     RECT rc;
     RECT background = {0, 0, 200, 30}, content;
     HTHEME theme = theme_open( tray_window, L"TrayNotifyHoriz::TrayNotify" );
-    int clock_width = taskbar_settings_get()->show_clock ? shell_scale( 64 ) : 0;
-    int icons_width = nb_displayed > 0 ? (nb_displayed * icon_cx + shell_scale( 4 )) : 0;
+    int clock_width = taskbar_settings_get()->show_clock ? tray_clock_width() : 0;
+    int icons_width = nb_displayed > 0 ? (nb_displayed * icon_cx + TASKBAR_SIZE( tray_gap )) : 0;
     int left_padding = chevron_visible() ? get_tray_chevron_size().cx : 0;
     int total_width;
 
@@ -551,12 +574,12 @@ static RECT get_tray_notify_rect(void)
             left_padding = max( left_padding, shell_scale( content.left - background.left ) );
         CloseThemeData( theme );
     }
-    total_width = clock_width + icons_width + shell_scale( 4 ) + left_padding;
+    total_width = clock_width + icons_width + TASKBAR_SIZE( tray_gap ) + left_padding;
 
-    rc.right = tray_width - shell_scale( 2 );
+    rc.right = tray_width - TASKBAR_SIZE( tray_margin );
     rc.left = rc.right - total_width;
-    rc.top = tray_top + shell_scale( 2 );
-    rc.bottom = tray_top + tray_height - shell_scale( 2 );
+    rc.top = tray_top + TASKBAR_SIZE( tray_margin );
+    rc.bottom = tray_top + tray_height - TASKBAR_SIZE( tray_margin );
     return rc;
 }
 
@@ -581,7 +604,7 @@ static POINT get_icon_pos( struct icon *icon )
     {
         RECT rcClock = get_tray_clock_rect();
         int icons_width = nb_displayed * icon_cx;
-        pos.x = rcClock.left - shell_scale( 4 ) - icons_width + (icon->display * icon_cx);
+        pos.x = rcClock.left - TASKBAR_SIZE( tray_gap ) - icons_width + (icon->display * icon_cx);
         pos.y = tray_top + (TASKBAR_SIZE( first_row ) - icon_cy) / 2;   /* the icons stay in the first row */
     }
     else
@@ -1084,12 +1107,11 @@ static void update_tray_layout(void)
     if (!enable_taskbar || !tray_window) return;
     {
         RECT rcTray = get_tray_notify_rect();
-        RECT rcClock = get_tray_clock_rect();
         int taskband_x, taskband_w;
         struct icon *icon;
 
         toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
-        tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
+        place_clock();
         taskband_resize( taskband_x, tray_top, taskband_w, tray_height );
 
         /* Relayout tray icons */
@@ -1285,6 +1307,28 @@ static void paint_tray_background( HWND hwnd, HDC hdc, RECT *rc )
     }
 }
 
+static void icon_plate( struct icon *icon, BOOL hot, BOOL pressed )
+{
+    if (icon->hot == hot && icon->pressed == pressed) return;
+    icon->hot = hot;
+    icon->pressed = pressed;
+    if (enable_taskbar && !icon->layered && theme_taskbar_sizes()->tray_icon) InvalidateRect( icon->window, NULL, TRUE );
+}
+
+/* the arrow for the hidden icons, for a style with plates */
+static BOOL chevron_hot;
+
+static void chevron_plate( BOOL hot )
+{
+    RECT rect;
+
+    if (chevron_hot == hot) return;
+    chevron_hot = hot;
+    if (!theme_taskbar_sizes()->tray_icon) return;
+    rect = get_tray_chevron_rect();
+    InvalidateRect( tray_window, &rect, FALSE );
+}
+
 static LRESULT WINAPI tray_icon_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct icon *icon = (struct icon *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
@@ -1325,7 +1369,11 @@ static LRESULT WINAPI tray_icon_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPA
         /* an icon on the taskbar shows the taskbar under it, not what was drawn there before */
         if (icon && !icon->layered && GetParent( hwnd ) == tray_window)
         {
+            RECT place;
+
             DrawThemeParentBackground( hwnd, (HDC)wparam, NULL );
+            GetClientRect( hwnd, &place );
+            shell_draw_plate( (HDC)wparam, L"TrayNotify::Toolbar", &place, icon->hot, icon->pressed );
             return 1;
         }
         break;
@@ -1363,6 +1411,7 @@ static LRESULT WINAPI tray_icon_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPA
     case WM_MBUTTONDBLCLK:
     {
         MSG message = {.hwnd = hwnd, .message = msg, .wParam = wparam, .lParam = lparam};
+        icon_plate( icon, TRUE, (wparam & (MK_LBUTTON | MK_RBUTTON)) != 0 );
         if (msg == WM_MOUSEMOVE) track_tray_mouse(hwnd);
         else
         {
@@ -1390,6 +1439,7 @@ static LRESULT WINAPI tray_icon_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPA
         break;
 
     case WM_MOUSELEAVE:
+        icon_plate( icon, FALSE, FALSE );
         if (tray_expanded) tray_expanded_hover_tick = GetTickCount();
         autohide_tick();
         break;
@@ -2382,6 +2432,7 @@ static void do_show_systray(void)
     if (shellres_sync_shell_icons()) shellres_reload_shell_icons();
     taskbar_settings_load();
     update_tray_top();
+    tray_clock_measure();
     start_button_width = startbutton_get_desired_width();
     position_taskbar();
     update_tray_timer();
@@ -2398,8 +2449,8 @@ static void do_show_systray(void)
         toolbars_create( tray_window );
         toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
 
-        tray_clock_create( tray_window, rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
-        tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
+        tray_clock_create( tray_window, rcClock.left, rcClock.top, rcClock.right - rcClock.left, rcClock.bottom - rcClock.top );
+        place_clock();
 
         taskband_create( tray_window, taskband_x, tray_top, taskband_w, tray_height );
         taskband_resize( taskband_x, tray_top, taskband_w, tray_height );
@@ -2414,21 +2465,20 @@ static void update_taskbar_layout(void)
 {
     TASKBAR_SETTINGS *settings;
     RECT rcTray;
-    RECT rcClock;
     int taskband_x;
     int taskband_w;
 
     taskbar_settings_load();
     update_tray_top();
+    tray_clock_measure();
     settings = taskbar_settings_get();
     rcTray = get_tray_notify_rect();
-    rcClock = get_tray_clock_rect();
 
     start_button_width = startbutton_get_desired_width();
     place_start_button();
 
     toolbars_layout( tray_window, start_button_width + TASKBAR_SIZE( start_gap ), rcTray.left, tray_top, tray_height, &taskband_x, &taskband_w );
-    tray_clock_resize( rcClock.left + shell_scale( 2 ), rcClock.top + shell_scale( 2 ), rcClock.right - rcClock.left - 2 * shell_scale( 2 ), rcClock.bottom - rcClock.top - 2 * shell_scale( 2 ) );
+    place_clock();
     taskband_resize( taskband_x, tray_top, taskband_w, tray_height );
     position_taskbar();
     tray_clock_show( settings->show_clock );
@@ -2443,8 +2493,7 @@ static void refresh_tray_dpi_metrics( UINT dpi )
     HFONT font;
 
     shell_dpi_set( dpi );
-    icon_cx = shell_metric( SM_CXSMICON ) + 2 * shell_scale( ICON_BORDER );
-    icon_cy = shell_metric( SM_CYSMICON ) + 2 * shell_scale( ICON_BORDER );
+    update_icon_size();
     if (shell_nonclient_metrics( &ncm ))
     {
         hdc = GetDC( 0 );
@@ -2609,6 +2658,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         {
             RECT chev = get_tray_chevron_rect();
             HTHEME button = theme_open( hwnd, tray_expanded ? L"TrayNotifyHorizOpen::Button" : L"TrayNotifyHoriz::Button" );
+            shell_draw_plate( hdc, L"TrayNotify::Toolbar", &chev, chevron_hot, FALSE );
             if (button)
             {
                 shell_draw_theme_part( button, hdc, 1, 1, &chev );
@@ -2738,6 +2788,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         shellres_sync_shell_icons();
         shellres_reload_shell_icons();
         startmenu_reset_program_icons();
+        update_icon_size();
+        taskband_refresh_icons();
         desktop_view_refresh();
         toolbars_refresh();
         /* repaint everything once the change has settled (children paint late after a live switch) */
@@ -2774,6 +2826,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_MOUSEMOVE:
         track_tray_mouse(hwnd);
+        {
+            RECT chev = get_tray_chevron_rect();
+            POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+            chevron_plate( chevron_visible() && PtInRect( &chev, pt ) );
+        }
         if (sizing_rows && GetCapture() == hwnd)
         {
             /* the height snaps to whole rows of buttons, up to half the screen */
@@ -2828,6 +2885,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         break;
 
     case WM_MOUSELEAVE:
+        chevron_plate( FALSE );
         if (tray_expanded) tray_expanded_hover_tick = GetTickCount();
         autohide_tick();
         break;
@@ -2956,9 +3014,6 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     tray_icon_class.hIcon = shell_traywnd_class.hIcon;
     tray_icon_class.hCursor = shell_traywnd_class.hCursor;
 
-    icon_cx = shell_metric( SM_CXSMICON ) + 2 * shell_scale( ICON_BORDER );
-    icon_cy = shell_metric( SM_CYSMICON ) + 2 * shell_scale( ICON_BORDER );
-
     if (arg_using_root)
     {
         show_systray = arg_show_systray;
@@ -2971,6 +3026,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
         enable_taskbar = arg_enable_shell;
         enable_dock = FALSE;
     }
+    update_icon_size();
 
     no_tray_items = arg_no_tray_items;
 

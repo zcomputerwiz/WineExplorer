@@ -210,11 +210,14 @@ static void draw_link_picture(SEARCH_UI *ui, HDC hdc, const ITEM *it, int x, int
     }
 }
 
-/* the colours of Windows XP's panes, with a style for the shell; one for controls only (Fluent) gets the system's */
+/* the colours of Windows XP's panes, with a style for the shell of its time; the system's with one for controls only, and with
+ * the modern bar (Fluent), whose height the style names */
 static BOOL themed(void)
 {
     HTHEME theme = IsThemeActive() ? OpenThemeData(NULL, L"TaskBar") : NULL;
-    BOOL ret = theme && IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0);
+    int height;
+    BOOL ret = theme && IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0) &&
+               FAILED(GetThemeMetric(theme, NULL, TBP_BACKGROUNDBOTTOM, 0, TMT_HEIGHT, &height));
 
     if (theme) CloseThemeData(theme);
     return ret;

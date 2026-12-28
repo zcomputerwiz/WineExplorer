@@ -37,5 +37,7 @@ void tray_clock_destroy(void);
 void tray_clock_resize(int x, int y, int width, int height);
 void tray_clock_update(void);
 void tray_clock_show(BOOL show);
+void tray_clock_measure(void);  /* after a change of the settings, the style or the DPI */
+int tray_clock_width(void);     /* with the margins around it */
 
 #endif /* __WINE_EXPLORER_TRAY_CLOCK_H */

@@ -119,16 +119,27 @@ typedef struct
     int start_left;             /* the Start button in the first row: not scaled, the edge of the screen */
     int start_top, start_less;  /* from the upper edge of the row; how much lower than the row the button is */
     int start_gap;              /* between the Start button and the first band */
-    int plate_top, plate_height;                /* the button of a program in its row */
+    int start_width, start_lead;                /* the Start button is the picture alone, that wide with the room in front of its plate; 0: picture and word, as wide as they are */
+    int start_icon;             /* its picture then */
+    int plate_top, plate_height;                /* the button of a program in its row: the place that reacts to the mouse */
+    int plate_side, plate_edge; /* what is painted is that much smaller, at the sides and at the upper and lower edge; for toolbars and the notification area, too */
     int button_width, button_min_width;         /* with the gap behind it */
     int button_gap;
     int button_icon;            /* the picture of a program */
     int button_margin;          /* in front of the picture, between picture and text, behind the text */
     BOOL active_bold, active_shift;             /* the text of the active program; picture and text a pixel down and to the right */
+    int mark_top, mark_height;  /* the mark under a program, in the middle under its picture; 0: this style has none */
+    int mark_active, mark_idle, mark_attention; /* how wide it is */
     int gripper;                /* of a toolbar on an unlocked taskbar, with the room around it */
     int band_gap;               /* between two toolbars */
     int band_end;               /* behind the last button of a toolbar */
     int band_margin;            /* above and below the buttons of a toolbar in the first row */
+    int toolbar_button, toolbar_icon, toolbar_margin;   /* a button without text; its picture; in front of the picture */
+    int toolbar_chevron;        /* the arrow for the buttons that do not fit */
+    int tray_icon;              /* from one icon of the notification area to the next, the arrow alike; 0: picture and border */
+    int tray_margin, tray_gap;  /* around the notification area; between its parts */
+    int clock_width;            /* at least */
+    BOOL clock_date;            /* the date under the time in the first row already, both at the right */
 } THEME_TASKBAR_SIZES;
 const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void);   /* the present style's, up to date after theme_reload() */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */

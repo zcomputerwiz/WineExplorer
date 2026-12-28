@@ -301,6 +301,41 @@ for size in (16, 20, 24, 32, 40, 48):
     picture(f"TREECHEVRON{size}", size, size, [line(scaled(p, size), c, size / 14) for p, c in
                                               (([(0.4, 0.27), (0.63, 0.5), (0.4, 0.73)], "#858585"), ([(0.27, 0.4), (0.5, 0.63), (0.73, 0.4)], "#404040"))])
 
+# ---- the taskbar (docs/FLUENT_TASKBAR.md): its background with the line at the upper edge, the plates of its buttons, the arrows ----
+BAR_LIGHT = {"bar": "#eeeeee", "lines": {96: ["#bebebe"], 144: ["#bebebe", "#d6d6d6"], 192: ["#bebebe", "#bebebe", "#cfcfcf"]}, "arrow": "#191919",
+             # fill, border, lower border
+             "hot": ("#f7f7f7", "#e9e9e9", "#e0e0e0"), "pressed": ("#f3f3f3", "#e9e9e9", None),
+             "active": ("#f7f7f7", "#e7e7e7", "#d9d9d9"), "active hot": ("#fafafa", "#e9e9e9", "#e0e0e0"),
+             # held down is not measured for the light bar
+             "attention": ("#e9afaa", "#e9afaa", None), "attention hot": ("#f8e7e5", "#f8e7e5", None)}
+
+
+def plate(dpi, colours, name):
+    """A round box that is stretched; nothing for a button without a plate. One size of picture serves every DPI."""
+    if name is None:
+        return '<rect width="19" height="19" fill="none"/>'
+    width = 2 if dpi >= 144 else 1
+    fill, border, lower = colours[name]
+    return box(0, 0, 19, 19, fill, border, lower, radius=dpi / 24 - width / 2, line=width, bottom_line=width)
+
+
+def taskbar(prefix, colours):
+    for dpi, lines in colours["lines"].items():
+        rows = "".join(f'<rect y="{y}" width="1" height="1" fill="{c}"/>' for y, c in enumerate(lines))
+        picture(f"{prefix}TASKBAR{dpi}", 1, 8, [f'<rect width="1" height="8" fill="{colours["bar"]}"/>' + rows])
+    for dpi in (96, 120, 144, 192):
+        # as a toolbar's button: normal, hot, pressed, disabled, active, active and hot
+        picture(f"{prefix}TASKBUTTON{dpi}", 19, 19, [plate(dpi, colours, n) for n in (None, "hot", "pressed", None, "active", "active hot")])
+        # normal, hot, pressed, open
+        picture(f"{prefix}STARTBUTTON{dpi}", 19, 19, [plate(dpi, colours, n) for n in (None, "hot", "pressed", "active")])
+        picture(f"{prefix}TASKFLASH{dpi}", 19, 19, [plate(dpi, colours, n) for n in ("attention", "attention hot", "attention hot")])
+    for size in (16, 20, 24, 32):
+        for name, points in (("LEFT", [(0.62, 0.22), (0.34, 0.5), (0.62, 0.78)]), ("RIGHT", [(0.38, 0.22), (0.66, 0.5), (0.38, 0.78)])):
+            picture(f"{prefix}TASKARROW{name}{size}", size, size, [line(scaled(points, size), colours["arrow"], size / 14)] * 3)
+
+
+taskbar("", BAR_LIGHT)
+
 # ---- the dark look: programs ask for it with SetWindowTheme, L"DarkMode_Explorer" or L"DarkMode_CFD" for boxes with a border ----
 picture("DARKBUTTON", 13, 11, [
     box(1, 1, 11, 9, "#333333", "#9b9b9b", "#8b8b8b", radius=3.5),
