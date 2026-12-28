@@ -7648,7 +7648,7 @@ rm -rf "$SD"; install -d -m 1777 "$SD"
 [ -d "$TK" ] && [ -d "$ST" ] || { ls -la "$M/drive_c/windows" >&2 || true; fail "sched: the machine has no windows/tasks or system32/tasks (wine.inf makes both, in lower case)"; }
 SP="$ROOT/probes/schedprobe64.exe"; SR="$ROOT/probes/schedrpc64.exe"; RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
 sched_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
-dacl_of() { s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r'; }
+sched_dacl() { s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r'; }
 # the users' instances: nothing starts the scheduler in a user's session (demand start, B413) and a user may not.
 # Authenticated Users get SERVICE_START on Schedule for this section (set through session 0); the DACL is put back at
 # the end, and at the start of a later run if this one ended before that
@@ -7659,7 +7659,7 @@ if [ -s "$DACLF" ]; then
     el_down "$ADM"
     rm -f "$DACLF"
 fi
-ORIG="$(dacl_of)"
+ORIG="$(sched_dacl)"
 [ -n "$ORIG" ] || fail "sched: session 0 does not return Schedule's DACL"
 rm -f "$TK"/wexsched*.job; rm -rf "$ST/WexSchedAdmin" "$ST/WexSchedUser" "$ST/WexSchedFolder"
 sched_s0 sc start Schedule >/dev/null || true
@@ -7745,7 +7745,7 @@ ok c7_sched_standard_user_refused
 el_up "$ADM"
 el_cmd c7_sched_dacl_back "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG\""
 el_down "$ADM"
-[ "$(dacl_of)" = "$ORIG" ] || fail "sched: Schedule's DACL was not put back"
+[ "$(sched_dacl)" = "$ORIG" ] || fail "sched: Schedule's DACL was not put back"
 rm -f "$DACLF"; rm -rf "$ST/WexSchedAdmin"
 true; ); section_leave $?; fi
 
