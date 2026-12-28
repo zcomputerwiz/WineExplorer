@@ -20,7 +20,7 @@ The first version is a flat list, capped at 512 entries. Category folders, appli
 | Style (0 classic, 1 two columns) | `HKCU\...\Explorer\Advanced\Start_Style` |
 | *Customize Start Menu* options | `HKCU\...\Explorer\Advanced\Start_Show*`, `Start_MinMFU`, `Start_LargeMFUIcons`, `Start_NotifyNewApps` (names of Windows XP) |
 | Internet / E-mail shown, submenu delay | `HKCU\Software\WineExplorer\StartMenu` |
-| Pinned programs | `HKCU\Software\WineExplorer\StartMenu\Pinned` (`0000` = `path|title`) |
+| Pinned programs | `HKCU\Software\WineExplorer\StartMenu\Pinned` (`0000` = `path|title`; the order is that of the numbers, some may be missing; at most 100) |
 | Launch counts of the most used list | `HKCU\Software\WineExplorer\StartMenu\Mfu` (full path, lower case, or file name for programs in the Windows directory) |
 | Notification area behavior per icon | `HKCU\Software\WineExplorer\TrayIcons` (`program|id` = 0 hide when inactive, 1 always hide, 2 always show) |
 | Toolbar order, widths, added toolbars | `HKCU\...\Explorer\Taskbar\Toolbars` (`Order`, `<name>Width`, `Custom<n>Folder`) |
