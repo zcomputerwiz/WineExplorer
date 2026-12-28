@@ -665,7 +665,7 @@ static void paint(HWND hwnd, HDC hdc)
             HICON icon = shellres_icon(grp->icon_id, 32);
             if (icon)
             {
-                DrawIconEx(hdc, grp->head.left + 2, grp->head.top - 6, icon, 32, 32, 0, NULL, DI_NORMAL);
+                shellres_draw_icon(hdc, grp->head.left + 2, grp->head.top - 6, icon, 32);
                 DestroyIcon(icon);
             }
             text.left += 30;
@@ -717,7 +717,7 @@ static void paint(HWND hwnd, HDC hdc)
                     icon = shellres_icon(l->icon_id, LINK_ICON);
                 if (icon)
                 {
-                    DrawIconEx(hdc, l->rc.left - LINK_ICON - 4, l->rc.top, icon, LINK_ICON, LINK_ICON, 0, NULL, DI_NORMAL);
+                    shellres_draw_icon(hdc, l->rc.left - LINK_ICON - 4, l->rc.top, icon, LINK_ICON);
                     DestroyIcon(icon);
                 }
             }

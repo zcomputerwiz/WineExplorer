@@ -34,7 +34,7 @@
 #include <shlwapi.h>
 
 #include "wextheme.h"
-#include "shellres.h"
+#include "wexres.h"
 #include "taskband.h"
 #include "shell_dpi.h"
 #include "taskbar_props.h"

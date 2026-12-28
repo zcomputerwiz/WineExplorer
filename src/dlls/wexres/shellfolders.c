@@ -29,7 +29,7 @@
 #include <shlwapi.h>
 
 #include "shellfolders.h"
-#include "shellres.h"
+#include "wexres.h"
 
 /* the classes of the virtual folders and the shell32 icon that stands in when the registry names none we can use */
 static const struct

@@ -26,7 +26,6 @@
 #include "taskbar_props.h"
 #include "startprops.h"
 #include "notifyprops.h"
-#include "shellres.h"
 #include "wextheme.h"
 #include "module.h"
 #include "wexres.h"
@@ -222,7 +221,7 @@ static void draw_notify_preview(HWND page, HDC hdc, const RECT *rc, BOOL show_cl
     }
     if ((icon = shellres_icon(15, 16)))
     {
-        DrawIconEx(hdc, tray.left + 6, tray.top + (tray.bottom - tray.top - 16) / 2, icon, 16, 16, 0, NULL, DI_NORMAL);
+        shellres_draw_icon(hdc, tray.left + 6, tray.top + (tray.bottom - tray.top - 16) / 2, icon, 16);
         DestroyIcon(icon);
     }
     SelectObject(hdc, old);

@@ -15,7 +15,7 @@
 #include "wine/wex_place.h"
 #include "desktop_pictures.h"
 #include "path_job.h"
-#include "shellres.h"
+#include "wexres.h"
 
 /* The pictures to be read are in a queue, and up to MAX_DESKTOP_ICON_JOBS readers take them one by one. A target that does not answer
  * holds its reader for as long as it takes, so there are never more waiting threads than that. For the others to get their pictures

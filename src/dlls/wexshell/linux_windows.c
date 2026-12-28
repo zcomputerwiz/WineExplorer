@@ -40,7 +40,7 @@
 #include "wine/experimental.h"
 #include "wine/list.h"
 #include "linux_windows.h"
-#include "shellres.h"
+#include "wexres.h"
 
 #include "module.h"
 

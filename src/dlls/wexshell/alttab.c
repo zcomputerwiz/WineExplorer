@@ -34,7 +34,7 @@
 #include "shell_dpi.h"
 #include <wexhost.h>
 #include <dwmapi.h>
-#include "shellres.h"
+#include "wexres.h"
 #include "taskband.h"
 #include "module.h"
 
@@ -262,7 +262,7 @@ static void paint( HWND hwnd )
             DeleteObject( pen );
         }
         if (icons[i + shift])
-            DrawIconEx( hdc, x + ICON_MARGIN, y + ICON_MARGIN, icons[i + shift], CX_ICON, CY_ICON, 0, NULL, DI_NORMAL );
+            shellres_draw_icon( hdc, x + ICON_MARGIN, y + ICON_MARGIN, icons[i + shift], CX_ICON );
     }
 
     /* the selected window's title in a sunken field */
