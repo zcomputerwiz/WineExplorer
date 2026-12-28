@@ -611,6 +611,12 @@ if want wexcomp; then
             ( cd "$XC" && bash tests/wex/run-scale-edge.sh "$XO/scale-edge" > "$XO/scale-edge.log" 2>&1 ); rc=$?
             tail -3 "$XO/scale-edge.log"; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-scale-edge.sh (status $rc)"; }
         fi
+        # B423: an X11 window whose first picture comes before the compositor knows whose it is (20 s). It starts an X server of
+        # its own, which wants a /tmp/.X11-unix with the sticky bit; WSL's is another one
+        if [ -f "$XC/tests/wex/run-late-pair.sh" ]; then
+            ( cd "$XC" && unshare -m --propagation private bash -c 'mount -t tmpfs -o mode=1777 none /tmp/.X11-unix && exec bash tests/wex/run-late-pair.sh "$1"' late-pair "$XO/late-pair" > "$XO/late-pair.log" 2>&1 ); rc=$?
+            tail -4 "$XO/late-pair.log"; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-late-pair.sh (status $rc)"; }
+        fi
         # The placement cases (BINT-23..26: full screen and maximize across routes, a native that is full screen from the start)
         # against the batch's own shell and Wine build and this compositor. One settle each (FSETTLE), a few minutes in all.
         # fullscreen-early runs on two outputs again since batch 1252 (BINT-27 fixed: one scale voter per surface).
