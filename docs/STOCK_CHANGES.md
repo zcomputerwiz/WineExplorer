@@ -13916,3 +13916,11 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   waits for this wineboot, so all of them see the new value; when `Volatile Environment` is there the user is logged on already and nothing is
   changed. winecfg still writes LogPixels at once, as stock Wine does.
 - Test: `scripts/wexbuild-root/x11-shell-dpi.sh`.
+
+## comctl32: version 6 draws with the current system colours (BINT-158, Wine branch `claude/control-colors`, 2026-12-28)
+
+- `dlls/comctl32/comctl32.h`, `commctrl.c` (`COMCTL32_GetSysColors`, `COMCTL32_DrawStatusText`): in version 6 each use of `comctl32_color` reads the
+  colours anew. Before, both versions had a copy that was renewed when a control got `WM_SYSCOLORCHANGE` or `WM_THEMECHANGED`, and few programs pass the
+  first one on. Version 5 keeps the copy, as on Windows 11. One use costs 1 us, 2.6 us in a 32-bit program.
+- Not changed: the list view of version 5 has the new colour of the text on Windows without being told, here it has not (`todo_wine`).
+- Test: `dlls/comctl32/tests/misc.c` (`test_system_colors`, both versions; passes on Windows 11).
