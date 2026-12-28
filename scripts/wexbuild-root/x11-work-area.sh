@@ -3,6 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 # x11-work-area.sh: the work area ends at the taskbar for the first 64-bit and the first 32-bit program of an X11 session
 # (BINT-74), and a program of each kind that is maximized stops there. Xvfb, one monitor, no VM.
+# Then the taskbar's properties: "Auto-hide" applied, on and off, takes effect at once (BINT-122).
 # ELEVATION=1: with elevation enforced, the programs and the shell limited, as on an installed system.
 # PROGRAMS: default "x86_64 i686 x86_64", in this order.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
@@ -42,5 +43,7 @@ for b in ${PROGRAMS:-x86_64 i686 x86_64}; do
     r=$(timeout 90 ./wine "Z:$TOOLS/work-area-$b.exe" 2>>"$OUT/probe.err" | tr -d '\r')
     case $r in "PASS "*) echo "$r" ;; *) RC=1; echo "${r:-FAIL $b: no answer}" ;; esac
 done
+timeout 90 ./wine "Z:$TOOLS/work-area-x86_64.exe" dialog 2>>"$OUT/probe.err" | tr -d '\r' >"$OUT/dialog.txt"; cat "$OUT/dialog.txt"
+[ "$(grep -c '^PASS' "$OUT/dialog.txt")" = 2 ] || RC=1
 [ $RC = 0 ] && echo "PASS x11 work area" || echo "FAIL x11 work area"
 exit $RC

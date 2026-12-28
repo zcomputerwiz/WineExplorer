@@ -1535,8 +1535,8 @@ GeneralPageProc(HWND hwndDlg,
 
                 AddNewKbLayoutsByLcid(pGlobalData->UserLCID);
 
-                /* Post WM_WININICHANGE messages to system */
-                PostMessageW(HWND_BROADCAST, WM_WININICHANGE, 0, (LPARAM)L"intl");
+                /* sent: a message with a pointer cannot be posted */
+                SendMessageTimeoutW(HWND_BROADCAST, WM_WININICHANGE, 0, (LPARAM)L"intl", SMTO_ABORTIFHUNG, 500, NULL);
             }
             break;
     }
