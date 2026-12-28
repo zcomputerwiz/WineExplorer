@@ -364,7 +364,8 @@ it is revoked, and say what happens with redirects.
 * Redirects are followed, except from `https:` to `http:`, which is an error (0x8019012e for a 302) that is tried again later. A job that refuses all redirects ends with the same code at once.
   Too many of them: 0x80072f7c, tried again later.
 * A job that wants to be told of redirects has the new address as its `RemoteName`, also when the server there answers with an error or not at all.
-  **Meant difference:** Windows notes the address also when it has just refused to go from `https:` to `http:`, and the next attempt takes the file from there. We keep the old one.
+  **Meant difference, on the strict side:** only for a job with this flag Windows notes the address also when it has just refused to go from `https:` to `http:`. The job is in the state of an error that passes (0x8019012e), and its next attempt, by itself after the retry delay or by `Resume`, takes the file from the `http:` address, without the flag that allows this step (measured; without the flag for the notice every attempt asks the `https:` address and fails). We keep the old address, because by Microsoft's documentation the program has to allow the step. So a job that asks to be told of redirects, doesn't allow `http:` and is sent there anyway gets its file on Windows with the second attempt, and here not before the server stops doing that.
+* Flags that an earlier version stored without looking at them are dropped when a job is loaded, and headers and credentials can be changed while the job connects.
 * Flags that Windows does not know are refused with E_NOTIMPL, and a finished job with BG_E_INVALID_STATE.
 
 **Open:** a server that does not tell the size in its answer to HEAD (seen with example.com). Windows asks for the file all the same and takes the size from that answer; here
