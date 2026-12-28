@@ -14542,3 +14542,16 @@ takes a path from its caller could be talked into writing where the caller may n
   (a Linux program in a frame of the shell) move from the one to the other with one request each; they were destroyed with it, and their programs ended (BINT-179). The new X window gets the property
   `_WEX_REMADE_FRAME` then, the old one's id, by which wexhost knows it as the same frame. A window that shows its parent as its background (`ParentRelative`) cannot be in a parent of another depth and
   loses that background. Windows without such children: one more request (`XQueryTree`). Test: `scripts/wexbuild-root/x11-hosted-remade.sh`.
+
+## shell32: Undo takes back only what the operation made (BINT-184, Wine branch `claude/undo-own-files`, 2026-12-28)
+
+- `dlls/shell32/shlfileop.c`: a copy or a move records every file and every folder that it makes for Undo, not the outermost folder alone. A folder that was
+  there before is not recorded. So a folder over another of the same name, and an operation that stopped in the middle, can be undone as far as they went.
+- `dlls/shell32/undo.c`: a folder goes back, or away, as a whole when everything in it was made by the operation; else its files go one by one, and what was there
+  before or came since stays, with its folder. What Undo Copy deletes goes to the Recycle Bin; it was deleted for good before. If the source of a moved folder
+  is there again, the files go back into it, no longer into a folder in it.
+- `dlls/shell32/recyclebin.c` (`trash_file`): when the record beside a deleted file cannot be written (the Recycle Bin's folder is gone, the name is too long with
+  its ending) the file stayed where it was, and the caller was told that it was deleted. Now the shell asks whether to delete it for good, as for a file that cannot be moved there.
+- Left as it was: a file that a copy replaced does not come back; a folder on another file system cannot go to the Recycle Bin, a second question says so.
+- Test: `scripts/wexbuild-root/undo-files.sh`.
+
