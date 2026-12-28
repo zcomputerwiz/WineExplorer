@@ -178,6 +178,20 @@ static void attribs_file( const char *name, DWORD create, DWORD set, DWORD want 
     else printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) == want ? "0" : "lost by the time" );
 }
 
+/* a read-only and hidden file is overwritten: refused, as on Windows, or it has the new attributes */
+static void attribs_over( const char *name )
+{
+    const DWORD mask = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    char path[MAX_PATH];
+
+    snprintf( path, sizeof(path), "%s\\at_%s.txt", dir, name );
+    if (!opened( CreateFileA( path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN, NULL ))) say( name, FALSE );
+    else if (opened( CreateFileA( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL )))
+        printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) ? "the old attributes are left" : "0" );
+    else if (GetLastError() != ERROR_ACCESS_DENIED) say( name, FALSE );
+    else printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN) ? "0" : "refused and changed" );
+}
+
 static const char admins_only[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)";
 static const char users_modify[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)";
 /* as ProgramData's own entry for Users: they add files and folders, also in subfolders, and remove nothing */
@@ -241,6 +255,7 @@ int main( int argc, char **argv )
         attribs_file( "both", FILE_ATTRIBUTE_NORMAL, r | s, r | s );
         attribs_file( "back", r | h, h, h );
         attribs_file( "none", r | h, FILE_ATTRIBUTE_NORMAL, 0 );
+        attribs_over( "over" );
     }
     else if (!strcmp( argv[1], "attack" ))
     {
