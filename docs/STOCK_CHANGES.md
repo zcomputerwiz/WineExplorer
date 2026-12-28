@@ -13917,10 +13917,13 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 ## comdlg32: the file dialogs remember the last folder (BXAML-186, Wine branch `claude/dialog-last-folder`, 2026-12-28)
 
 - `lastfolder.c` (new): the folder, and the size and place, for each program, by the name of its file, or for each client GUID, which all programs share; 50 at most, in `LastVisitedPidlMRU` and `CIDSizeMRU` of
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32`. The names are those of Windows, the data of `CIDSizeMRU` is ours (a RECT).
-- `itemdlg.c`: a dialog starts in the folder of `SetFolder`, else in the remembered one, else in that of `SetDefaultFolder`, else in the documents; a folder or drive that is gone does not count. The folder is remembered with OK, not with Cancel, for open, save
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32`. The names are those of Windows, the data is ours: a RECT in `CIDSizeMRU`, and behind the item id list the path, which is what
+  counts; an elevated program takes no folder without a path from there, because any program of the user can write the key.
+- `itemdlg.c`: a dialog starts in the folder of `SetFolder`, else in the remembered one, else in that of `SetDefaultFolder`, else in the documents, and last on the desktop; one that is gone or may not be listed is passed over. The folder is remembered with OK, not with Cancel, for open, save
   and folder dialogs alike, also with `FOS_DONTADDTORECENT`, but not when it is in the folder for temporary files. The size and place are remembered however the dialog ends; a dialog with an owner takes only the size and stays where the owner is.
   `SetClientGuid` counts, `ClearClientData` forgets the folder, not the size, and says E_FAIL (all as Windows 10 does). `SetFolder` moves a dialog that is shown. OK in a folder dialog without a name takes the folder that is shown.
+  `SetFolder` in `OnFolderChange` takes effect after the event, and does nothing for the folder that is shown (Windows raises the event again and again); in `OnFolderChanging` the change under way wins. `IFileSaveDialog::SetSaveAsItem` starts in the
+  document's folder with its name.
 - `filedlg.c`: `GetOpenFileName` and `GetSaveFileName` belong to this memory, except with a hook or a template: those keep `LastVisitedMRU`, as on Windows (measured with a hook). The list of the file history is shared (`mru_get_list`, `mru_set_first`). Without a
   folder they start in the documents (two results of `SHGetFolderPath` were tested the wrong way round).
 - `dlls/windows.storage/pickers.c`: the pickers use this memory by a client GUID made of the package's family (or the program's file) and the `SettingsIdentifier`; the one of their own (`HKCU\Software\Wine\Windows.Storage\Pickers`) is gone.
