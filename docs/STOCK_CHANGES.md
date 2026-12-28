@@ -6,6 +6,15 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## crypt32: stores that several threads use (B435, Wine branch `claude/crypt32-store-races`)
+
+* `dlls/crypt32/store.c` (`MemStore_enumContext()`, `MemStore_releaseContext()`), `context.c` (`Context_Release()`): the reference to the next certificate is taken under
+  the lock of the store. The last reference is dropped under it as well, together with the look whether the certificate has left the store. Therefore `releaseContext` of a
+  store (`crypt32_private.h`, `collectionstore.c`, `provstore.c`) now drops the reference itself and says whether it was the last one.
+* `dlls/crypt32/proplist.c` (`ContextPropertyList_CopyProperty()`, new), `cert.c`, `crl.c`, `ctl.c`, `store.c`: the value of a property is copied under the lock of its
+  list. `msg.c` still uses the value in place: a message is filled by one thread.
+* Test: `test_threads` in `dlls/crypt32/tests/store.c`.
+
 ## winhttp: why a certificate is refused (B432, Wine branch `claude/winhttp-certificate-reason`)
 
 * `dlls/winhttp/net.c`: `netconn_verify_cert()` returns all reasons, each looked at on its own; one that the program ignores no longer stands for the others. A failed
