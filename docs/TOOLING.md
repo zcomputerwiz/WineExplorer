@@ -126,6 +126,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/copy-skip.sh` (`W=BUILD`, half a minute): what each answer to "replace it?" does with one file, several and a folder, 64 and 32 bit (BINT-177). Last
   line `PASS copy-skip`.
 * `scripts/wexbuild-root/desk-pages.sh` (`W=BUILD`, a minute): which page `control desk.cpl` opens for a number or a name (BINT-190). Last line `PASS desk-pages`.
+* `scripts/wexbuild-root/x11-hosted-clip.sh` (`W=BUILD`, about four minutes): a frame does not draw over the Linux program inside when the theme changes its border (BINT-189): eight black xterms through Luna and Classic, on an X server that is stopped again and again for `STUTTER` seconds (0.05). Last line `PASS x11-hosted-clip`.
 * `scripts/wexbuild-root/folder-focus.sh` (`W=BUILD`, `WAYLAND=1` for the Wayland session, three minutes): which part of a folder window has the keyboard after questions, other
   programs, minimizing, going to another folder and with search results (BINT-178). Last line `PASS folder-focus`.
 * `scripts/wexbuild-root/undo-files.sh` (`W=BUILD`, about four minutes): Undo of a copy and of a move, 64 and 32 bit: folders over folders, files added since, Cancel in the

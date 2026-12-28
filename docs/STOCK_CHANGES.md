@@ -13936,4 +13936,17 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - The question for one folder, or for a name with `*`, has "Yes to All" and "Cancel" as for several files, because each file in it can be asked about.
 - Test: `scripts/wexbuild-root/copy-skip.sh`.
 
+## win32u, winex11.drv: a frame is not drawn over the program inside when its border changes (BINT-189, Wine branch `claude/frame-clip-first`, 2026-12-28)
+
+A window surface is drawn with `IncludeInferiors`, so only its clip keeps the area of another program's window free (a Linux program in a frame of the shell).
+
+- `dlls/win32u/window.c` (`apply_surface_region`): the clip is set before the shape. Setting the shape flushes the surface, and that drew the whole frame with the clip of the old border.
+- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_set_clip`): one `XSync` after a clip with a hole is set. The program's window is moved by the window manager on another connection, and the X
+  server keeps no order between two connections: what was drawn with the old clip could be done after that move. It costs one round trip when such a window changes its border or size;
+  windows without a hole have none.
+- Stripes in 48 looks at Classic with the X server held up: 7 to 11 before (six runs), 3 and 6 with the first half alone, none with the second alone (two runs), none with both
+  (four runs). So the `XSync` is what cures it in this test; the order in `apply_surface_region` keeps the frame from being drawn with an outdated clip at all.
+- Wine's `user32:win` and `user32:dce` tests give the same result as before, 64 and 32 bit.
+- Test: `scripts/wexbuild-root/x11-hosted-clip.sh`.
+
 
