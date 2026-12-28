@@ -14236,7 +14236,7 @@ the frames.
   after it was topmost too; else it stayed as it was, and the call returned TRUE. Windows 11 makes the owner topmost in each case, also when a program asks for the place behind the popup itself.
 - Not changed: an owner with two popups of which the second is not topmost yet still fails (the second popup is placed behind the first, which it does not own), and
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
-  shows in more places of `test_topmost`. Both belong together and get a branch of their own.
+  shows in more places of `test_topmost`. Both are B419, below.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
 
 ## netapi32: the scheduler's calls return an RPC failure as their error (B420, Wine branch `claude/netapi-sched-errors`, 2026-12-27)
@@ -14283,3 +14283,22 @@ takes a path from its caller could be talked into writing where the caller may n
   has set (`TTM_SETTIPBKCOLOR`, `TTM_SETTIPTEXTCOLOR`) stay; before, WM_SETTINGCHANGE replaced them. Measured on Windows 11: version 5 follows at once, a program's own colors stay in 5 and 6.
 - Different from Windows 11: there version 6 keeps the colors it was made with, but its tips are drawn by the theme, which Windows 11 always has. Ours follows, because version 6 also runs without a visual style here.
 - Test: `dlls/comctl32/tests/tooltips.c` (`test_system_colors`).
+
+## win32u, server: a window and its popups are topmost together (B419, Wine branch `claude/popup-topmost`, 2026-12-27)
+
+- `dlls/win32u/window.c` (`swp_owner_popups`, `fixup_swp_flags`): as measured on Windows 11,
+  - `HWND_TOPMOST`, or a place behind a topmost window, makes all popups of the window topmost, also one that is at its place already;
+  - `HWND_NOTOPMOST`, or a place behind an ordinary window for one that is topmost, takes the mark from the window, its popups and their popups, in the order they have, also when only a popup has it; for a popup of a topmost owner it takes it from the
+    owner first, and so from the whole family.
+  - An owner of another thread is not waited for, since it may hang. So the popup is still topmost until both threads have looked at their messages (on Windows it
+    is not when the call returns), and it stays topmost with an owner that hangs for good.
+  - A popup that is put directly above its owner no longer goes behind a topmost window that comes before the owner.
+  An internal flag of `SetWindowPos` (`SWP_WINE_WITH_OWNER`) tells a popup that moves with its owner; it is taken out before any message.
+- `server/window.c` (`link_window`): a window behind a topmost one is topmost, whatever comes after it (this replaces the rule of B408 for a window's own popup); with `HWND_NOTOPMOST` a popup is
+  not kept above a topmost owner, which follows. For a child window `WS_EX_TOPMOST` is a bit without effect, as on Windows 11: no place in the order sets or clears it, `HWND_TOP` puts a child
+  before one that has it, and it does not spread to the next one.
+- `server/window.c` (`get_desktop_window`): the data of the desktop's and the message windows' parent are cleared as a whole. `sizeof(info)` was the size of a pointer, so `GWLP_USERDATA` of
+  such a window was 0x55555555 when no `explorer.exe` had set it.
+- Not changed: a window that is directly behind a topmost one already stays as it is (Wine's own test expects that; Windows 11 marks a visible one), `HWND_BOTTOM`, and a popup behind another
+  program's window (BINT-147), and `HWND_NOTOPMOST` for a popup without the mark, which on Windows 11 can take it from the popup beside it.
+- Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
