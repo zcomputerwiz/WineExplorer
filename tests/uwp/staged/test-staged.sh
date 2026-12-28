@@ -7,7 +7,7 @@
 #
 #   test-staged.sh WINE_BUILD_DIR WEXAPPX_EXE WEXAPPX_STOP_EXE RUN_DIR
 #
-# WEXAPPX_STOP_EXE is wexappx built with WEXAPPX_TEST_STOP, which ends at the step that the variable WEXAPPX_STOP names, or waits at the
+# WEXAPPX_STOP_EXE is wexappx built with WEXAPPX_TEST_STOP (build-stop.sh), which ends at the step that the variable WEXAPPX_STOP names, or waits at the
 # one that WEXAPPX_WAIT names. RUN_DIR must not exist; its fresh prefix is the only one touched. Needs the MinGW compilers.
 # STAGED_ARCH=x86: the application is a 32-bit one (default x64).
 # STAGED_OLD_SERVER=1: the Wine server does not know the rule for two registered packages; what needs it is left out.
