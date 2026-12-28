@@ -143,7 +143,61 @@ void startprograms_title(const WCHAR *path, WCHAR *title, int len)
     if ((dot = wcsrchr(title, '.'))) *dot = 0;
 }
 
-/* ---- pinned programs: values "0000", "0001" ... with "path|title" ---- */
+/* ---- pinned programs: values "0000", "0001" ... with "path|title"; numbers may be missing ----
+ * Each program is written and deleted by itself: a list that is written anew loses what it could not hold or read. */
+
+#define PINNED_MAX 100
+
+static LSTATUS read_pinned(HKEY key, int number, START_PROGRAM *program)
+{
+    WCHAR name[8], data[MAX_PATH + 100], *bar;
+    DWORD size = sizeof(data);
+    LSTATUS ret;
+
+    swprintf(name, ARRAY_SIZE(name), L"%04d", number);
+    if ((ret = RegQueryValueExW(key, name, NULL, NULL, (BYTE *)data, &size))) return ret;
+    memset(program, 0, sizeof(*program));
+    if ((bar = wcschr(data, '|'))) { *bar++ = 0; lstrcpynW(program->title, bar, ARRAY_SIZE(program->title)); }
+    lstrcpynW(program->path, data, MAX_PATH);
+    if (!program->title[0]) startprograms_title(program->path, program->title, ARRAY_SIZE(program->title));
+    program->pinned = TRUE;
+    return ERROR_SUCCESS;
+}
+
+static LSTATUS write_pinned(HKEY key, int number, const WCHAR *path, const WCHAR *title)
+{
+    WCHAR name[8], data[MAX_PATH + 100];
+
+    swprintf(name, ARRAY_SIZE(name), L"%04d", number);
+    swprintf(data, ARRAY_SIZE(data), L"%s|%s", path, title);
+    return RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)data, (lstrlenW(data) + 1) * sizeof(WCHAR));
+}
+
+static void delete_pinned(HKEY key, int number)
+{
+    WCHAR name[8];
+
+    swprintf(name, ARRAY_SIZE(name), L"%04d", number);
+    RegDeleteValueW(key, name);
+}
+
+/* moves the programs down over the missing numbers and returns the first free one; what cannot be read stays where it is */
+static int close_pinned_gaps(HKEY key)
+{
+    START_PROGRAM program, other;
+    int i, next = 0;
+
+    for (i = 0; i < PINNED_MAX; i++)
+    {
+        if (read_pinned(key, i, &program)) continue;
+        while (next < i && read_pinned(key, next, &other) != ERROR_FILE_NOT_FOUND) next++;
+        if (next == i) continue;
+        if (write_pinned(key, next, program.path, program.title)) break;
+        delete_pinned(key, i);
+    }
+    while (next < PINNED_MAX && read_pinned(key, next, &other) != ERROR_FILE_NOT_FOUND) next++;
+    return next;
+}
 
 int startprograms_pinned(START_PROGRAM *out, int max)
 {
@@ -151,81 +205,70 @@ int startprograms_pinned(START_PROGRAM *out, int max)
     int n = 0, i;
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, pinned_key, 0, KEY_READ, &key)) return 0;
-    for (i = 0; i < 100 && n < max; i++)
-    {
-        WCHAR name[8], data[MAX_PATH + 100], *bar;
-        DWORD size = sizeof(data);
-
-        swprintf(name, ARRAY_SIZE(name), L"%04d", i);
-        if (RegQueryValueExW(key, name, NULL, NULL, (BYTE *)data, &size)) continue;
-        memset(&out[n], 0, sizeof(out[n]));
-        if ((bar = wcschr(data, '|'))) { *bar++ = 0; lstrcpynW(out[n].title, bar, ARRAY_SIZE(out[n].title)); }
-        lstrcpynW(out[n].path, data, MAX_PATH);
-        if (!out[n].title[0]) startprograms_title(out[n].path, out[n].title, ARRAY_SIZE(out[n].title));
-        out[n++].pinned = TRUE;
-    }
+    for (i = 0; i < PINNED_MAX && n < max; i++)
+        if (!read_pinned(key, i, &out[n])) n++;
     RegCloseKey(key);
     return n;
 }
 
 BOOL startprograms_is_pinned(const WCHAR *path)
 {
-    START_PROGRAM list[32];
+    START_PROGRAM program;
     WCHAR a[MAX_PATH], b[MAX_PATH];
-    int n = startprograms_pinned(list, ARRAY_SIZE(list)), i;
-
-    program_key(path, a);
-    for (i = 0; i < n; i++)
-    {
-        program_key(list[i].path, b);
-        if (!lstrcmpW(a, b)) return TRUE;
-    }
-    return FALSE;
-}
-
-static void write_pinned(const START_PROGRAM *list, int n)
-{
+    BOOL found = FALSE;
     HKEY key;
     int i;
 
-    RegDeleteTreeW(HKEY_CURRENT_USER, pinned_key);
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, pinned_key, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL)) return;
-    for (i = 0; i < n; i++)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, pinned_key, 0, KEY_READ, &key)) return FALSE;
+    program_key(path, a);
+    for (i = 0; i < PINNED_MAX && !found; i++)
     {
-        WCHAR name[8], data[MAX_PATH + 100];
-        swprintf(name, ARRAY_SIZE(name), L"%04d", i);
-        swprintf(data, ARRAY_SIZE(data), L"%s|%s", list[i].path, list[i].title);
-        RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)data, (lstrlenW(data) + 1) * sizeof(WCHAR));
+        if (read_pinned(key, i, &program)) continue;
+        program_key(program.path, b);
+        found = !lstrcmpW(a, b);
+    }
+    RegCloseKey(key);
+    return found;
+}
+
+/* puts a program at the end of the list; when the list is full, nothing changes */
+void startprograms_pin(const WCHAR *path, const WCHAR *title)
+{
+    START_PROGRAM program;
+    HKEY key;
+    int i, next = 0;
+
+    if (startprograms_is_pinned(path)) return;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, pinned_key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, NULL)) return;
+    for (i = 0; i < PINNED_MAX; i++)
+        if (read_pinned(key, i, &program) != ERROR_FILE_NOT_FOUND) next = i + 1;
+    if (next == PINNED_MAX) next = close_pinned_gaps(key);
+    if (next < PINNED_MAX)
+    {
+        /* as long as they are read again */
+        lstrcpynW(program.path, path, ARRAY_SIZE(program.path));
+        lstrcpynW(program.title, title, ARRAY_SIZE(program.title));
+        write_pinned(key, next, program.path, program.title);
     }
     RegCloseKey(key);
 }
 
-void startprograms_pin(const WCHAR *path, const WCHAR *title)
-{
-    START_PROGRAM list[32];
-    int n;
-
-    if (startprograms_is_pinned(path)) return;
-    n = startprograms_pinned(list, ARRAY_SIZE(list) - 1);
-    memset(&list[n], 0, sizeof(list[n]));
-    lstrcpynW(list[n].path, path, MAX_PATH);
-    lstrcpynW(list[n].title, title, ARRAY_SIZE(list[n].title));
-    write_pinned(list, n + 1);
-}
-
 void startprograms_unpin(const WCHAR *path)
 {
-    START_PROGRAM list[32];
+    START_PROGRAM program;
     WCHAR a[MAX_PATH], b[MAX_PATH];
-    int n = startprograms_pinned(list, ARRAY_SIZE(list)), i, k = 0;
+    HKEY key;
+    int i;
 
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, pinned_key, 0, KEY_READ | KEY_WRITE, &key)) return;
     program_key(path, a);
-    for (i = 0; i < n; i++)
+    for (i = 0; i < PINNED_MAX; i++)
     {
-        program_key(list[i].path, b);
-        if (lstrcmpW(a, b)) list[k++] = list[i];
+        if (read_pinned(key, i, &program)) continue;
+        program_key(program.path, b);
+        if (!lstrcmpW(a, b)) delete_pinned(key, i);
     }
-    write_pinned(list, k);
+    RegCloseKey(key);
 }
 
 /* ---- most frequently used ---- */
@@ -269,9 +312,9 @@ static BOOL is_hidden(const WCHAR *path)
 
 int startprograms_mfu(START_PROGRAM *out, int max)
 {
-    START_PROGRAM pinned[32];
+    START_PROGRAM *pinned = HeapAlloc(GetProcessHeap(), 0, PINNED_MAX * sizeof(*pinned));
     MFU_ENTRY *entries = HeapAlloc(GetProcessHeap(), 0, 200 * sizeof(*entries));
-    int np = startprograms_pinned(pinned, ARRAY_SIZE(pinned)), n = 0, count = 0, i;
+    int np = pinned ? startprograms_pinned(pinned, PINNED_MAX) : 0, n = 0, count = 0, i;
     HKEY key;
 
     if (entries && !RegOpenKeyExW(HKEY_CURRENT_USER, mfu_key, 0, KEY_READ, &key))
@@ -302,6 +345,7 @@ int startprograms_mfu(START_PROGRAM *out, int max)
         n++;
     }
     HeapFree(GetProcessHeap(), 0, entries);
+    HeapFree(GetProcessHeap(), 0, pinned);
     return n;
 }
 
