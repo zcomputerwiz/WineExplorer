@@ -46,8 +46,8 @@ extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 
 #define TASKBAND_CLASS L"MSTaskListWClass"
 
-#define MAX_TASK_BUTTON_WIDTH shell_scale(160)
-#define MIN_TASK_BUTTON_WIDTH  shell_scale(40)
+#define MAX_TASK_BUTTON_WIDTH  TASKBAR_SIZE(button_width)
+#define MIN_TASK_BUTTON_WIDTH  TASKBAR_SIZE(button_min_width)
 
 #define IDM_TASK_RESTORE  1
 #define IDM_TASK_MOVE     2
@@ -401,8 +401,7 @@ void taskband_relayout(void)
     int count;
     int available_width = g_taskband.max_width;
     int button_width = MAX_TASK_BUTTON_WIDTH;
-    BOOL themed = theme_is_visual_styles_active();
-    int first = shell_scale(theme_taskbar_first_row()), pitch = shell_scale(theme_taskbar_row_pitch());
+    int first = TASKBAR_SIZE(first_row), pitch = TASKBAR_SIZE(row_pitch);
     int rows = max(1, (g_taskband.button_height - first) / pitch + 1);
     int per_row = max(1, available_width / MAX_TASK_BUTTON_WIDTH), i = 0;
     TASK_ITEM *curr;
@@ -434,10 +433,9 @@ void taskband_relayout(void)
         i++;
 
         curr->rect.left = col * button_width;
-        curr->rect.right = curr->rect.left + button_width - shell_scale(2);
-        /* the picture of a styled button has its own margins and covers the whole row */
-        curr->rect.top = row * pitch + (themed ? 0 : shell_scale(3));
-        curr->rect.bottom = curr->rect.top + shell_scale(themed ? 30 : 22);
+        curr->rect.right = curr->rect.left + button_width - TASKBAR_SIZE(button_gap);
+        curr->rect.top = row * pitch + TASKBAR_SIZE(plate_top);
+        curr->rect.bottom = curr->rect.top + TASKBAR_SIZE(plate_height);
     }
 
     if (g_taskband.hwnd)
@@ -665,7 +663,7 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
 {
     RECT rc = item->rect;
     HFONT old_font;
-    int icon_size = shell_scale(16);
+    int icon_size = TASKBAR_SIZE(button_icon), margin = TASKBAR_SIZE(button_margin), shift;
     int icon_y, icon_x;
     RECT text_rc;
     COLORREF text_color = GetSysColor(COLOR_BTNTEXT);
@@ -727,22 +725,23 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
         }
     }
 
-    /* 2. Position icon and text - shifted by (+1, +1) when active (authentic pressed look) */
-    icon_x = item->rect.left + shell_scale(4) + (active ? 1 : 0);
-    icon_y = item->rect.top + (item->rect.bottom - item->rect.top - icon_size) / 2 + (active ? 1 : 0);
+    /* 2. Position icon and text - with most styles shifted by (+1, +1) when active (authentic pressed look) */
+    shift = active && theme_taskbar_sizes()->active_shift ? 1 : 0;
+    icon_x = item->rect.left + margin + shift;
+    icon_y = item->rect.top + (item->rect.bottom - item->rect.top - icon_size) / 2 + shift;
 
     if (item->icon)
     {
         shellres_draw_icon(hdc, icon_x, icon_y, item->icon, icon_size);
     }
 
-    /* 3. Draw Window Title Text (Bold for active, Normal for inactive) */
-    text_rc.left = icon_x + icon_size + shell_scale(4);
-    text_rc.top = item->rect.top + (active ? 1 : 0);
-    text_rc.right = item->rect.right - shell_scale(group ? 16 : 4);
-    text_rc.bottom = item->rect.bottom + (active ? 1 : 0);
+    /* 3. Draw Window Title Text (with most styles bold for active, normal for inactive) */
+    text_rc.left = icon_x + icon_size + margin;
+    text_rc.top = item->rect.top + shift;
+    text_rc.right = item->rect.right - (group ? shell_scale(16) : margin);
+    text_rc.bottom = item->rect.bottom + shift;
 
-    old_font = SelectObject(hdc, active ? font_bold : font_normal);
+    old_font = SelectObject(hdc, active && theme_taskbar_sizes()->active_bold ? font_bold : font_normal);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, text_color);
 
@@ -754,7 +753,7 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     {
         /* the arrow of the group's window list */
         int size = shell_scale(3);
-        int x = item->rect.right - shell_scale(12) + (active ? 1 : 0), y = (item->rect.top + item->rect.bottom) / 2 - 1 + (active ? 1 : 0);
+        int x = item->rect.right - shell_scale(12) + shift, y = (item->rect.top + item->rect.bottom) / 2 - 1 + shift;
         POINT arrow[3] = { { x, y }, { x + 2 * size, y }, { x + size, y + size } };
         HBRUSH brush = CreateSolidBrush(text_color), old_brush = SelectObject(hdc, brush);
         HPEN pen = CreatePen(PS_SOLID, 1, text_color), old_pen = SelectObject(hdc, pen);

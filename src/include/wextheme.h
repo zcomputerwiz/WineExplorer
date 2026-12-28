@@ -109,8 +109,28 @@ BOOL theme_follow_high_contrast(void); /* after a program switched high contrast
 BOOL theme_resolve_path(const WCHAR *in_path, WCHAR *out_path, DWORD out_len);
 
 BOOL theme_is_visual_styles_active(void);
-int theme_taskbar_first_row(void);   /* height of the first row of the taskbar */
-int theme_taskbar_row_pitch(void);   /* every further row */
+
+/* What the taskbar measures with the present style, in pixels at 96 DPI; the shell scales it (shell_dpi.h) */
+typedef struct
+{
+    int first_row;              /* height of the first row of the taskbar */
+    int row_pitch;              /* every further row */
+    int sizing_border;          /* above the rows of an unlocked taskbar */
+    int start_left;             /* the Start button in the first row: not scaled, the edge of the screen */
+    int start_top, start_less;  /* from the upper edge of the row; how much lower than the row the button is */
+    int start_gap;              /* between the Start button and the first band */
+    int plate_top, plate_height;                /* the button of a program in its row */
+    int button_width, button_min_width;         /* with the gap behind it */
+    int button_gap;
+    int button_icon;            /* the picture of a program */
+    int button_margin;          /* in front of the picture, between picture and text, behind the text */
+    BOOL active_bold, active_shift;             /* the text of the active program; picture and text a pixel down and to the right */
+    int gripper;                /* of a toolbar on an unlocked taskbar, with the room around it */
+    int band_gap;               /* between two toolbars */
+    int band_end;               /* behind the last button of a toolbar */
+    int band_margin;            /* above and below the buttons of a toolbar in the first row */
+} THEME_TASKBAR_SIZES;
+const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void);   /* the present style's, up to date after theme_reload() */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */
 void theme_play_sound(const WCHAR *event_name);
 
