@@ -4,6 +4,7 @@
 @ cdecl search_ui_pane_visible(ptr)
 @ cdecl search_ui_results_visible(ptr)
 @ cdecl search_ui_result_count(ptr long)
+@ cdecl search_ui_focus(ptr)
 @ cdecl search_ui_show_pane(ptr long)
 @ cdecl search_ui_set_scope(ptr wstr)
 @ cdecl search_ui_translate(ptr ptr)

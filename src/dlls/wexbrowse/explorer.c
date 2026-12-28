@@ -183,23 +183,35 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
+/* The files get the keyboard; the Search Results when they are shown in place of the files. The folder is behind them then, a
+ * window without room but not hidden, and must not have it: Delete would act on files that nobody sees */
+void browser_focus_files(explorer_info *info)
+{
+    if (search_ui_results_visible(info->search)) search_ui_focus(info->search);
+    else if (info->view_window && IsWindowVisible(info->view_window)) SetFocus(info->view_window);
+}
+
+/* Whether hwnd is a control of this window that the user can see. A window that only holds controls is none: it gets the keyboard
+ * when the control in it that had it is destroyed, as in the Search Companion */
+static BOOL can_have_focus(explorer_info *info, HWND hwnd)
+{
+    if (!hwnd || !IsChild(info->main_window, hwnd) || !IsWindowVisible(hwnd)) return FALSE;
+    if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) return FALSE;
+    return !search_ui_results_visible(info->search) || (hwnd != info->view_window && !IsChild(info->view_window, hwnd));
+}
+
 /* The window itself has no use for the keyboard: the control that had it last gets it back, or else the files */
 static void give_focus(explorer_info *info)
 {
-    HWND hwnd = info->last_focus;
-
-    if (!hwnd || !IsChild(info->main_window, hwnd) || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) hwnd = info->view_window;
-    if (hwnd && IsWindowVisible(hwnd)) SetFocus(hwnd);
+    if (can_have_focus(info, info->last_focus) && IsWindowEnabled(info->last_focus)) SetFocus(info->last_focus);
+    else browser_focus_files(info);
 }
 
-/* The control with the keyboard was destroyed, as the files of the folder before: the new ones get it.
+/* To be called when a control may have gone that had the keyboard: the files of the folder before, the search or a part of it.
  * Not when another window is active: SetFocus() would bring this one to the front */
 void browser_check_focus(explorer_info *info)
 {
-    HWND focus = GetFocus();
-
-    if (GetActiveWindow() != info->main_window || (focus && focus != info->main_window)) return;
-    if (info->view_window && IsWindowVisible(info->view_window)) SetFocus(info->view_window);
+    if (GetActiveWindow() == info->main_window && !can_have_focus(info, GetFocus())) browser_focus_files(info);
 }
 
 static void watch_view(explorer_info *info, IShellView *view)
@@ -538,6 +550,7 @@ void browser_search(explorer_info *info, BOOL show)
     }
     else search_ui_show_pane(info->search, show);
     relayout_window(info);
+    browser_check_focus(info);
     browser_update_ui(info);
 }
 
@@ -549,6 +562,7 @@ void browser_exit_search(explorer_info *info)
     info->search = NULL;
     show_folder_title(info);
     relayout_window(info);
+    browser_check_focus(info);
     browser_update_ui(info);
 }
 
@@ -599,6 +613,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
+    browser_check_focus(This->info);
     return S_OK;
 }
 
@@ -1100,6 +1115,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
             break;
         }
         relayout_window(info);
+        browser_check_focus(info);
         browser_queue_update(info);
         break;
     case WM_DESTROY:
@@ -1188,7 +1204,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (LOWORD(wParam) == WA_INACTIVE)
         {
             HWND focus = GetFocus();
-            if (focus && IsChild(hwnd, focus)) info->last_focus = focus;
+            info->last_focus = focus && IsChild(hwnd, focus) ? focus : NULL;
         }
         else if (!HIWORD(wParam)) give_focus(info);     /* not minimized */
         break;

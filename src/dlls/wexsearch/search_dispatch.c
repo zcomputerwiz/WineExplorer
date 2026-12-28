@@ -62,6 +62,13 @@ int search_ui_result_count(SEARCH_UI *ui, BOOL selected)
     return entry ? entry(ui, selected) : 0;
 }
 
+void search_ui_focus(SEARCH_UI *ui)
+{
+    void (__cdecl *entry)(SEARCH_UI *ui);
+    entry = wexsearch_available() ? (void *)GetProcAddress(module, "search_ui_focus") : NULL;
+    if (entry) entry(ui);
+}
+
 void search_ui_show_pane(SEARCH_UI *ui, BOOL show)
 {
     void (__cdecl *entry)(SEARCH_UI *ui, BOOL show);

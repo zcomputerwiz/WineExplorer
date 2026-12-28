@@ -89,6 +89,7 @@ void browser_command(explorer_info *info, UINT id);
 void browser_update_ui(explorer_info *info);
 void browser_queue_update(explorer_info *info);
 void browser_check_focus(explorer_info *info);         /* when no control has the keyboard, the files get it */
+void browser_focus_files(explorer_info *info);
 void browser_search(explorer_info *info, BOOL show);   /* the Search button: Search Companion on or off */
 void browser_exit_search(explorer_info *info);         /* back to the folder */
 void browser_navigation_state(explorer_info *info, BOOL navigating);

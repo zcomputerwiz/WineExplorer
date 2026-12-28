@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # folder-focus.sh: a folder window that becomes active again gives the keyboard back to the part that had it (BINT-178): after a
-# question of its own, after another program, after it was minimized; the files, the address and the folder tree. Without a VM.
-# W: the Wine build under test. OUT, WINEPREFIX. WAYLAND=1: in the Wayland session (COMP, WEXCOMP_SRC). The last line is PASS or FAIL. Two minutes.
+# question of its own, after another program, after it was minimized; the files, the address, the folder tree and the search. No VM.
+# W: the Wine build under test. OUT, WINEPREFIX. WAYLAND=1: in the Wayland session (COMP, WEXCOMP_SRC). The last line is PASS or FAIL. Three minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/folderfocus-out}; export WINEPREFIX=${WINEPREFIX:-/root/folderfocus-pfx}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd); TOOLS=${TOOLS:-$OUT/tools}
@@ -28,7 +28,8 @@ if [ "$WAYLAND" = 1 ]; then
     key() {
         local k codes=""
         for k in ${1//+/ }; do case $k in alt) codes="$codes 56";; ctrl) codes="$codes 29";; Tab) codes="$codes 15";; Escape) codes="$codes 1";; Return) codes="$codes 28";;
-            BackSpace) codes="$codes 14";; Down) codes="$codes 108";; Delete) codes="$codes 111";; Home) codes="$codes 102";; F2) codes="$codes 60";; esac; done
+            BackSpace) codes="$codes 14";; Down) codes="$codes 108";; Delete) codes="$codes 111";; Home) codes="$codes 102";; F2) codes="$codes 60";; F3) codes="$codes 61";;
+            a) codes="$codes 30";; o) codes="$codes 24";; n) codes="$codes 49";; l) codes="$codes 38";; y) codes="$codes 21";; d) codes="$codes 32";; e) codes="$codes 18";; p) codes="$codes 25";; esac; done
         WAYLAND_DISPLAY=wayland-0 "$TOOLS/vkey-client" $(for k in $codes; do echo d$k s60; done) $(for k in $(echo $codes | tr ' ' '\n' | tac); do echo u$k s40; done) >/dev/null 2>&1; sleep 0.7
     }
     click() { xdotool() { :; }; move $1 $2; sleep 0.3; echo down >&7; sleep 0.1; echo up >&7; sleep 0.7; }
@@ -44,9 +45,12 @@ lab_step driver ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d $(ses
 lab_step shell ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 timeout 30 ./server/wineserver -w
 mkdir -p "$WINEPREFIX/drive_c/files/box"; for i in a b c; do echo $i >"$WINEPREFIX/drive_c/files/$i.txt"; echo $i >"$WINEPREFIX/drive_c/files/box/$i.txt"; done
+mkdir -p "$WINEPREFIX/drive_c/files/box/deep"; echo only >"$WINEPREFIX/drive_c/files/box/only.txt"
 session_shell 1280 800; sleep 12
 (timeout 600 ./wine explorer.exe 'C:\files' >"$OUT/folder.log" 2>&1 7>&- &); sleep 5
-LIST="CabinetWClass SysListView32"
+LIST="CabinetWClass SysListView32 in SHELLDLL_DefView"; RESULTS="CabinetWClass SysListView32 in SearchResultsView"
+notepad() { (timeout 300 ./wine notepad.exe >/dev/null 2>&1 7>&- &); sleep 4; }
+no_notepad() { ./wine taskkill /f /im notepad.exe >/dev/null 2>&1; sleep 1; }
 has "a new folder window: the files" "$LIST"
 click $(probe place SysListView32); key Down; key Delete
 has "Delete asks" "#32770 Button"
@@ -88,7 +92,38 @@ has "a click into the folder tree" "CabinetWClass SysTreeView32"
 (timeout 300 ./wine notepad.exe >/dev/null 2>&1 7>&- &); sleep 4
 key alt+Tab
 has "switched back from Notepad: the folder tree" "CabinetWClass SysTreeView32"
+no_notepad
 probe press 104; sleep 2
 has "the folder tree is closed: the files" "$LIST"
+# the Search Companion and its results, which are shown in place of the files: those must not have the keyboard then
+probe press 100; sleep 2; key F3; sleep 1; click $(probe place Edit SearchCompanionContent)
+has "a click into the Search Companion" "CabinetWClass Edit"
+for k in o n l y; do key $k; done
+notepad; key alt+Tab
+has "switched back from Notepad: the Search Companion" "CabinetWClass Edit"
+no_notepad; key Return; sleep 5
+case $(probe focus) in *Content|*Pane) bad "searched: $(probe focus)";; CabinetWClass*) ok "searched: $(probe focus)";; *) bad "searched: $(probe focus)";; esac
+probe press 103; sleep 2          # Search: closes the Search Companion
+has "the Search Companion is closed: the results" "$RESULTS"
+key Home; key Delete
+has "Delete asks" "#32770 Button"
+key Return; sleep 1
+left=$(cd "$WINEPREFIX/drive_c/files" && find . -type f | sort | tr '\n' ' ')
+[ "$left" = "./a.txt ./b.txt ./box/a.txt ./box/b.txt ./box/c.txt ./c.txt " ] && ok "the file that was found is deleted, and no other" || bad "after Delete there are $left"
+notepad; no_notepad
+has "Notepad has ended: the results" "$RESULTS"
+key F3; sleep 1; click $(probe place Edit SearchCompanionContent); probe press 103; sleep 2
+has "the Search Companion is closed while it has the keyboard: the results" "$RESULTS"
+probe press 102; sleep 3
+has "from the results to another folder: its files" "$LIST"
+# a new search needs a new window: the page after a search has no place for a name
+probe press 204; sleep 2; (timeout 600 ./wine explorer.exe 'C:\files' >>"$OUT/folder.log" 2>&1 7>&- &); sleep 5
+key F3; sleep 1; click $(probe place Edit SearchCompanionContent); for k in d e e p; do key $k; done; key Return; sleep 5
+probe press 103; sleep 2; key Home; key Return; sleep 3
+has "Enter opens the folder that was found: its files" "$LIST"
+(timeout 300 ./wine explorer.exe '::{E17D4FC0-5564-11D1-83F2-00A0C90DC849}' >/dev/null 2>&1 7>&- &); sleep 6
+case $(probe focus) in "$LIST") bad "a new window with the Search Companion: the folder behind it has the keyboard";; CabinetWClass*) ok "a new window with the Search Companion: $(probe focus)";; *) bad "no new window with the Search Companion: $(probe focus)";; esac
+probe press 100; sleep 3
+has "Back from there: the files" "$LIST"
 [ $RC = 0 ] && echo "PASS folder-focus" || echo "FAIL folder-focus"
 exit $RC

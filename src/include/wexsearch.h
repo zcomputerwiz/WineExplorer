@@ -44,6 +44,7 @@ BOOL search_ui_layout(SEARCH_UI *ui, RECT *rect);
 BOOL search_ui_pane_visible(SEARCH_UI *ui);
 BOOL search_ui_results_visible(SEARCH_UI *ui);
 int search_ui_result_count(SEARCH_UI *ui, BOOL selected);
+void search_ui_focus(SEARCH_UI *ui);                 /* gives the keyboard to the results; without any, to the pane */
 void search_ui_show_pane(SEARCH_UI *ui, BOOL show);
 void search_ui_set_scope(SEARCH_UI *ui, const WCHAR *folder);
 BOOL search_ui_translate(SEARCH_UI *ui, MSG *msg);   /* Tab, Enter: call from the message loop */

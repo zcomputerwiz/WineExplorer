@@ -1,8 +1,10 @@
 /*
  * Which window has the keyboard, for scripts/wexbuild-root/folder-focus.sh (BINT-178):
- *   focus               the class of the window in front, and the class of its control that has the keyboard;
+ *   focus               the class of the window in front, and the class of its control that has the keyboard,
+ *                       for a list also its parent's (files or search results);
  *                       "(in a menu)" when a menu takes the keys
  *   place CLASS         the middle of the first visible control of that class in the folder window
+ *   place CLASS OUTER   the same in the first visible control of the class OUTER
  *   show SW             ShowWindow() for the folder window
  *   press ID            a command for the folder window
  *
@@ -29,7 +31,7 @@ static BOOL CALLBACK find_control( HWND hwnd, LPARAM lparam )
 int wmain( int argc, WCHAR **argv )
 {
     HWND folder = FindWindowW( L"CabinetWClass", NULL );
-    WCHAR name[64] = L"none", focus[64] = L"none";
+    WCHAR name[64] = L"none", focus[64] = L"none", parent[64] = L"";
     GUITHREADINFO info = { sizeof(info) };
     RECT rect;
 
@@ -38,13 +40,18 @@ int wmain( int argc, WCHAR **argv )
         HWND front = GetForegroundWindow();
 
         if (front) GetClassNameW( front, name, ARRAYSIZE(name) );
-        if (GetGUIThreadInfo( 0, &info ) && info.hwndFocus) GetClassNameW( info.hwndFocus, focus, ARRAYSIZE(focus) );
-        printf( "%ls %ls%s\n", name, focus, info.flags & GUI_INMENUMODE ? " (in a menu)" : "" );
+        if (GetGUIThreadInfo( 0, &info ) && info.hwndFocus)
+        {
+            GetClassNameW( info.hwndFocus, focus, ARRAYSIZE(focus) );
+            if (!wcscmp( focus, L"SysListView32" )) GetClassNameW( GetParent( info.hwndFocus ), parent, ARRAYSIZE(parent) );
+        }
+        printf( "%ls %ls%s%ls%s\n", name, focus, *parent ? " in " : "", parent, info.flags & GUI_INMENUMODE ? " (in a menu)" : "" );
         return 0;
     }
     if (argc < 3 || !folder) return 1;
     if (!wcscmp( argv[1], L"place" ))
     {
+        if (argc > 3 && EnumChildWindows( folder, find_control, (LPARAM)argv[3] ), found) folder = found;
         EnumChildWindows( folder, find_control, (LPARAM)argv[2] );
         if (!found || !GetWindowRect( found, &rect )) return 1;
         printf( "%ld %ld\n", (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );

@@ -1140,7 +1140,7 @@ static void toggle_folders(explorer_info *info)
     {
         /* the closed tree is only laid out behind the files, and would keep the keyboard */
         HWND focus = GetFocus();
-        if (IsChild(GetParent(info->view_window), focus) && !IsChild(info->view_window, focus)) SetFocus(info->view_window);
+        if (IsChild(GetParent(info->view_window), focus) && !IsChild(info->view_window, focus)) browser_focus_files(info);
         info->last_focus = NULL;
     }
     browser_update_ui(info);
