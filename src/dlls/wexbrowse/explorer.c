@@ -682,6 +682,57 @@ static IShellFolder *get_starting_shell_folder(WCHAR *path)
     return folder;
 }
 
+/* A copy goes on when its window is closed: the shell's threads hold the process (SHCreateThread, CTF_PROCESS_REF) */
+void WINAPI SetProcessReference(IUnknown *obj);
+
+static struct
+{
+    IUnknown iface;
+    LONG refs;
+    HANDLE idle;
+} process;
+
+static HRESULT WINAPI process_QueryInterface(IUnknown *iface, REFIID iid, void **out)
+{
+    *out = IsEqualGUID(iid, &IID_IUnknown) ? iface : NULL;
+    if (*out) IUnknown_AddRef(iface);
+    return *out ? S_OK : E_NOINTERFACE;
+}
+
+static ULONG WINAPI process_AddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&process.refs);
+}
+
+static ULONG WINAPI process_Release(IUnknown *iface)
+{
+    LONG refs = InterlockedDecrement(&process.refs);
+
+    if (!refs) SetEvent(process.idle);
+    return refs;
+}
+
+static const IUnknownVtbl process_vtbl = { process_QueryInterface, process_AddRef, process_Release };
+
+static void hold_process(void)
+{
+    if (!(process.idle = CreateEventW(NULL, TRUE, FALSE, NULL))) return;
+    process.iface.lpVtbl = &process_vtbl;
+    process.refs = 1;
+    SetProcessReference(&process.iface);
+}
+
+static void wait_for_shell_threads(void)
+{
+    MSG msg;
+
+    if (!process.idle) return;
+    SetProcessReference(NULL);
+    process_Release(&process.iface);
+    while (MsgWaitForMultipleObjects(1, &process.idle, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+}
+
 static void make_explorer_window(parameters_struct *params)
 {
     RECT rect;
@@ -837,6 +888,7 @@ static void make_explorer_window(parameters_struct *params)
     UpdateWindow(info->main_window);
     IExplorerBrowserEvents_Release(events);
 
+    hold_process();
     while (GetMessageW(&msg, NULL, 0, 0))
     {
         /* F3 and Ctrl+F open the Search Companion, like in Windows Explorer */
@@ -850,6 +902,7 @@ static void make_explorer_window(parameters_struct *params)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    wait_for_shell_threads();
 }
 
 static void update_window_size(explorer_info *info, int height, int width)

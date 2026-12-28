@@ -524,6 +524,7 @@ if want bint; then
     x11case accpicture ../account-picture-check.sh "PASS account-picture-check"
     x11case updrestart ../updates-restart-check.sh "PASS updates-restart-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
+    x11case deskdrag x11-desktop-drag.sh "PASS x11 desktop drag"
     # the icons' places when a folder of the desktop answers after the shell has started
     x11case late x11-desktop-late.sh "PASS x11 desktop-late"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
