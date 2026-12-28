@@ -111,6 +111,18 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
 * Tests: `scripts/test_bootmode_file.sh`, new: 14 kinds of file, for the reader and for `SafeBoot\Option`. Run on wexgpo2, 2026-12-26, with `test_safemode.py`, `test_wex_sysrun.sh` and
   six sections of the suite about elevation. A real Safe Mode start (`installer/tests/safe-mode.sh`) is still to be run with it.
 
+## shell32, services, printui: names for people (Wine branch `claude/run-missing-name-2`, 2026-12-27)
+
+* `dlls/shell32/dialogs.c` (`RunDlg_ProgramName`, `RunDlg_ReportError`): what Run does not find is named as Windows 11 names it: up to the first space, except for a name in
+  quotes before arguments (`wexnosuchprogram /x` is `wexnosuchprogram`, `C:\No such folder\x.exe` is `C:\No`, `"no such" /x` is `no such`). It was the whole line.
+* `dlls/shell32/shlexec.c` (`SHELL_ShowNotFound`, `do_error_dialog`), `shell32_main.h`: the box of `ShellExecuteEx` has the same words, from the same function
+  (`IDS_RUNDLG_NOT_FOUND`), and the file as its title. It was "File not found." only.
+* `programs/services/services.c` (`add_winedevice_service`): the hosts of the drivers, `Winedevice1` and so on, have a display name ("Wine Driver Host 1") and a description,
+  which Services shows. The internal name stays.
+* `dlls/printui/wizard.c`: both pages of the Add Printer Wizard have its title (`PSP_USETITLE`).
+* Not done: for a folder that is not there, with arguments behind the name, Windows says "Location is not available"; here it is the box above.
+* Test: `scripts/wexbuild-root/x11-run-missing.sh`, 64 and 32 bit.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
