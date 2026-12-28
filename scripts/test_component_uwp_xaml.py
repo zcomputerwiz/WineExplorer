@@ -590,6 +590,7 @@ class UwpXamlTests(unittest.TestCase):
             with self.subTest(receipt=name), self.assertRaisesRegex(ValueError, 'Malformed'):
                 c.verify_uwp_xaml(self.machine, {'payload_architecture': 'x64', 'files': files, 'classes': classes + [name]})
 
+    @unittest.skipUnless(os.getuid() == 0, 'the cache and receipt checks want root-owned directories')
     def test_upgrade_from_and_to_the_seven(self):
         receipts, deleted = self.run_install(CLASSES + SEVEN)    # the new version no longer serves them
         self.assertEqual(sorted(deleted), sorted((v, n) for v in ('Software', 'Wow6432Node') for n in SEVEN))
