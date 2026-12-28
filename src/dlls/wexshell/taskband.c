@@ -249,9 +249,9 @@ static HICON copy_window_icon(HWND hwnd, BOOL large, BOOL *pending)
         if (!icon && large && !i && (res = GetClassLongPtrW(hwnd, GCLP_HICON))) icon = CopyIcon((HICON)res);
     }
     if (!icon && !large && (res = GetClassLongPtrW(hwnd, GCLP_HICONSM))) icon = CopyIcon((HICON)res);
-    /* Wine icon handles are process-local. Use the actual window's published
-     * pixels before falling back to its executable, which loses folder icons. */
-    if (!icon) icon = linux_windows_copy_icon(hwnd, large ? 32 : 16);
+    /* a class with a large one only: the small one made from it is known in its own process alone */
+    if (!icon && !large && (res = GetClassLongPtrW(hwnd, GCLP_HICON))) icon = CopyIcon((HICON)res);
+    /* a window without an icon, or with one that its process cannot give away (larger than 256 pixels): its program's */
     if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd, large, pending))) icon = CopyIcon((HICON)res);
     if (!icon && large) icon = shellres_icon(3, 32);   /* the generic program icon */
     if (!icon) icon = CopyIcon(LoadIconW(NULL, (const WCHAR *)IDI_APPLICATION));

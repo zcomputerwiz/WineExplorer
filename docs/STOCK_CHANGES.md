@@ -13907,3 +13907,19 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## win32u, server: icons of other processes can be read (BINT-176, Wine branch `claude/foreign-icons`, 2026-12-28)
+
+- What: a program that gets the handle of another program's icon (`WM_GETICON`, `WM_QUERYDRAGICON`, `GetClassLongPtr`, `WM_SETICON` from
+  outside) can read its picture: `GetIconInfo`, `GetIconInfoEx`, `CopyIcon`, `CopyImage` and `DrawIconEx` work, as on Windows. Before, they failed.
+- `server/protocol.def`, `server/user.c`: `set_icon_copy` and `get_icon_copy`, at the end of the list, so the protocol keeps its number; a
+  server without them answers with an error, which means "no picture". The server keeps mask, colour, alpha, hotspot and kind. Only the owner gives a copy, once
+  for an icon; at most 256x256, exactly the length that the sizes give, 16 MB for a process. The copy goes with the icon and with the process.
+- `dlls/win32u/cursoricon.c`: `share_icon()` gives the copy, `read_foreign_icon()` reads it, each time anew. Which file the icon came from is not
+  given. `DestroyIcon` of another program's icon fails with `ERROR_DESTROY_OBJECT_OF_OTHER_THREAD`, as on Windows.
+- `dlls/win32u/message.c`, `class.c`: the copy is made where a handle leaves the process: the answer to `WM_GETICON` and
+  `WM_QUERYDRAGICON` for another process, `WM_SETICON` to a window of another process, a class that is registered or gets another icon. Not in `WM_SETICON` at home: most icons are never asked for.
+- Not as on Windows: an icon larger than 256 is not given; nor one whose handle travels in a message of the programs' own; of an animated cursor
+  only the first picture; `SetCursor` still refuses the cursor of another process; `JOB_OBJECT_UILIMIT_HANDLES` does not keep a program from reading.
+- Test: user32 `cursoricon` (`test_icons_of_other_process`), the same on Windows 11 without a failure; `scripts/wexbuild-root/taskbar-icons.sh`.
+

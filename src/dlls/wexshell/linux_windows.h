@@ -30,7 +30,5 @@ BOOL wex_dpi_switch(void);
 /* The output scale is now SCALE (120ths): the shell converts every window's placement, once per change (Wayland). */
 void wex_scale_changed(UINT scale);
 void wex_window_scale_changed(HWND hwnd);
-/* Return an owned icon from X11 pixels, including windows of other Wine processes. */
-HICON linux_windows_copy_icon(HWND hwnd, DWORD size);
 
 #endif
