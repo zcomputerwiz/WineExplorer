@@ -6,8 +6,9 @@ This continues [FLUENT_TASKBAR.md](FLUENT_TASKBAR.md) (OS-41). Its step 3 was on
 In short:
 
 - The menu keeps Windows XP's two columns, all its entries and their names. Surfaces, plates, lines, text and round corners are Windows 11's. The list of all programs opens inside the menu, with letters, as on Windows 10 and 11.
-- Two things are missing in **every** style today: the menu has no names for programs that read the screen, and it does not care whether it fits on the screen. That is step 1, and it needs nothing from the taskbar.
-- Luna, Royale, Aero, Classic and the skins stay as they are, to the pixel, where the menu fits.
+- Two things are missing in **every** style today: the menu with two columns has no names for programs that read the screen, and it does not care whether it fits on the screen. That is step 1, and it needs nothing from the taskbar.
+  Menus that Wine draws stay without names: the submenus, the menus of the right button and the whole classic menu.
+- Luna, Royale, Aero, Classic and the skins stay as they are, to the pixel, where everything has room.
 - Five steps, each can ship alone: reachable and never too tall; the light look; the list of all programs; dark; motion and shadow.
 - No search on the internet, no advertising, no "recommended" part.
 
@@ -129,6 +130,7 @@ gap. BINT-143 scales it with the screen.
 | A plate with round corners under the mouse, pressed look | Filled rectangle, nothing for pressed | **Missing** |
 | A limit for the height, scrolling | None. The height comes from the parts, whatever the screen; an entry that has no room in the left column is left out without a sign, **pinned programs too** | **Missing** |
 | Names, kinds and focus for programs that read the screen (MSAA, UI Automation) | None: one window without a title, no `WM_GETOBJECT`, no event | **Missing** |
+| Room for entries | 48 (`PANEL_MAX_ITEMS`); `panel_add()` gives the last one again when all are used. That cannot happen today, because the column ends before | **Missing**: as many as are needed, as soon as the column can grow |
 | The menu key and Shift+F10 on an item, Home, End, a first letter | None | **Missing** |
 | Pinning a program from "All Programs" | Not possible: the cascade has no menu for the right button | **Missing** |
 | Dark, motion, shadow of our own | None | **Missing** |
@@ -166,7 +168,7 @@ shell by the one function for that. The names below are the table's.
 
 | | Classic, Luna, Royale, Aero | Fluent | From |
 |---|---|---|---|
-| `width`, `left_width` | 380, 190 (or the style's) | 576, 320 | ours: Windows' numbers belong to one column; the longest name in the right column has to fit |
+| `left_width`, `right_width`, at least | 190, 190 (or the style's) | 320, 256 | ours: Windows' numbers belong to one column. How they grow and shrink: "Width" below |
 | `gap` to the taskbar and the screen's edge | 0, 0 | 12, 12 | 11 |
 | `room_above`, at least | 0 | 50 | 11 |
 | `user_height`, `footer_height` | 64, 40 | 0, 63 and a line of 1 | 11 |
@@ -182,14 +184,23 @@ shell by the one function for that. The names below are the table's.
 | `bold_programs` | yes | no | 11 |
 | `list_in_menu` | no | yes | 10, 11 |
 
+**Width.** 576 is the least where there is room, not a fixed number. The right column gets as wide as its longest name needs (`text_width()` measures it already): "Set Program Access and Defaults" takes nearly all of the 192 pixels that 256
+leave for text, and larger fonts and translations need more. Only names of programs are cut, with dots. Rows are as high as the table says or as the font needs, whichever is more. On a screen that is too narrow (800x600 at 150 % is 533
+wide) the left column gives way first, down to 200, then the names in the right one are cut; the menu never leaves the screen. The other styles keep their width.
+
 With all 13 places the middle part is 8 + 13 x 36 + 2 x 9 + 8 = 502, the menu 566. The left column has room for Internet, E-mail, eight more programs and "All Programs" then.
 
 ### Height and scrolling
 
-One rule for all styles, in the shell: **the menu is never taller than the work area less the gaps.** In this order:
+One rule for all styles, in the shell. The **room** goes from the upper edge of the work area to the upper edge of the taskbar, on the monitor of the Start button, less `room_above` and `gap`. The work area alone is the wrong measure: a bar that
+hides itself, or that is not kept on top, reserves nothing, and the work area then reaches down behind it. The place of the menu comes from the button already; the height does too.
 
-1. Programs of the most used list that have no room are left out, as today. Pinned ones never are.
-2. If it is still too tall, the middle part scrolls, both columns together, by mouse wheel, by keyboard, and with a scroll bar at the right edge. User, "Log Off" and "Turn Off Computer" always stay.
+1. The middle part is as tall as the style or the table says, at least as tall as the places need.
+2. It **grows** with what may not be left out: Internet, E-mail and the pinned programs, up to the room. Programs of the most used list only fill what is free.
+3. What is still too tall scrolls, **each column for itself**. The wheel moves the column under the mouse; the keyboard brings its item into view; each has its scroll bar at its right edge while the mouse is over it. In the left column "All
+   Programs", later "Back", stays at the foot and does not scroll. User, "Log Off" and "Turn Off Computer" always stay.
+
+On Windows 11 the whole middle moves together, but it has one column. Ours will have the list of all programs at the left, always longer than the room, beside places that must not move; so the two are apart from step 1 on.
 
 | Screen at 100 % | Room for the menu | |
 |---|---|---|
@@ -198,7 +209,7 @@ One rule for all styles, in the shell: **the menu is never taller than the work 
 | 800x600 | 490 | 426 of the 502 in the middle, scrolls |
 | 683x512 (1024x768 at 150 %) | 402 | 338 of 502, scrolls |
 
-In Luna and Classic the rule only shows where the menu is cut off today. What Windows XP itself does then has to be looked at in the VM before step 1; if it does something else, that is what these styles get.
+In Luna and Classic the rule only shows where something is cut off or left out today. What Windows XP itself does then has to be looked at in the VM before step 1; if it does something else, that is what these styles get.
 
 ### Who draws what
 
@@ -218,9 +229,16 @@ The list of all programs is our own drawing with the menu's rows, not a list con
 They are part of every step, not a step of their own.
 
 - **What is told:** the menu is a menu named "Start menu"; every entry has its name, the kind "menu item", its place, "has a submenu", "grayed", "selected", and its default action. The shell answers `WM_GETOBJECT` with an `IAccessible`
-  (`oleacc` in Wine has what it takes), and sends `EVENT_SYSTEM_MENUPOPUPSTART`, `EVENT_OBJECT_FOCUS` and `EVENT_SYSTEM_MENUPOPUPEND`. UI Automation makes its own elements from that. Letters are headings with their name.
+  (`oleacc` in Wine has what it takes), and sends `EVENT_SYSTEM_MENUPOPUPSTART`, `EVENT_OBJECT_FOCUS` and `EVENT_SYSTEM_MENUPOPUPEND`.
+- **What UI Automation makes of it in Wine:** name, kind, place, enabled, focus and "off screen", and the event for the focus. The only pattern is `LegacyIAccessible`, and "has a submenu" is only there; no `Invoke`, no `ExpandCollapse`. The two
+  popup events reach MSAA programs only. MSAA has no kind for headings, so a letter is a group with the letter as its name. A provider of our own could give more later.
+- **What stays silent:** the menus that Wine draws. `oleacc` has nothing for the contents of a popup menu, and `win32u` sends no popup events: the cascade of "All Programs", the submenus, the menus of the right button, the classic menu. Step 3
+  takes "All Programs" out of that list for Fluent. The rest is work on Wine (with OS-180).
+- **Rules for the object:** it answers `IOleWindow`, which `WindowFromAccessibleObject()` asks for first. The number of an entry stays the same while the menu is open, also when it is scrolled out; then it says "off screen". The default action
+  is posted and not run inside the call, because Turn Off and the submenus wait for the user. While the menu is closed it has no entries and does nothing: the window lives on, hidden.
 - **Whom it helps today:** Windows programs that read the screen, and our tests, which can then ask for an entry instead of clicking at numbers. Wine has no connection to Linux's screen readers (AT-SPI); that is a task of its own (OS-180).
-- **Focus and mouse** are two values from step 1 on. In Luna and Classic both are drawn with the style's one mark, and the mouse takes the focus along, so that nothing looks different.
+- **Focus and mouse** are two values from step 1 on. In Luna and Classic both are drawn with the style's one mark, and the mouse takes the focus along, so that nothing looks different. Only a mouse
+  that moves does so: when the keyboard scrolls, another entry comes under a mouse at rest, and Windows sends `WM_MOUSEMOVE` for that too. The shell compares the place on the screen with the last one.
 - **High contrast** has no style, so the menu keeps Classic's arrangement and the system's colours, with three things from the measurement: a line of 2 pixels around the menu, the frame of the focus, and no pale text except for what is
   grayed. No colour in the shell may be a fixed one.
 - **Contrast:** the plate under the mouse is only slightly lighter than the ground (F2F2F2 to FBFBFB), as on Windows. It must never be the only mark of the keyboard's item.
@@ -232,21 +250,24 @@ The sizes are estimates of changed lines, without tests.
 
 | Step | What the user sees | How much | Names, keyboard, high contrast | Needs |
 |---|---|---|---|---|
-| 1. Reachable, never too tall | On a small screen or at a large scale the whole menu can be used. Pinned programs do not vanish. The menu key, Home, End and first letters work. All styles; nothing else looks different | Shell 350 | All of "what is told" for the menu; focus and mouse apart; the line and the frame in high contrast | 1276 |
+| 1. Reachable, never too tall | On a small screen or at a large scale the whole menu can be used. Pinned programs do not vanish. The menu key, Home, End and first letters work. All styles; nothing else looks different | Shell 650, in three commits | All of "what is told" for the menu; focus and mouse apart; the line and the frame in high contrast | 1276 and `claude/shell-dpi` (BINT-143) |
 | 2. The light look | With Fluent the menu is light, with round corners, 12 pixels above the bar, with user and "Turn Off Computer" at the bottom | Style 150, `themeui` 40, shell 250 | The frame of the focus in Fluent; high contrast compared with step 1, pixel by pixel | Step 1; the taskbar's steps 1 and 2 |
-| 3. All programs in the menu | "All Programs" opens the list in the left column: letters, folders that open in place, a click on a letter shows all letters. Programs can be pinned from there with the right button | Shell 450 | Letters as headings, folders with "open" and "closed"; every row by keyboard; the list in high contrast | Step 2 |
+| 3. All programs in the menu | "All Programs" opens the list in the left column: letters, folders that open in place, a click on a letter shows all letters. Programs can be pinned from there with the right button | Shell 450 | Letters as groups with their name, folders with "open" and "closed"; every row by keyboard; the list in high contrast | Step 2 |
 | 4. Dark | The menu follows the dark setting, also while it is open | Style 60, shell 60 | High contrast goes before dark; contrast of all pairs of colours counted in the test | Step 2, the taskbar's step 4 |
 | 5. Motion and depth | It comes up from the taskbar and goes down again, fast (about 150 and 100 ms). A shadow; with composition a see-through surface, once that is measured | Shell 150 | Switched off with "animations", and in high contrast | Step 2 |
 
-- Steps 1 and 2 are the ones that matter for a first Fluent. 3 is the largest and helps most with many programs. 4 goes with the taskbar's step 4, or one of them would be light beside a dark one. 5 can be left out.
-- Step 1 does not wait for the taskbar at all and is worth having for Luna.
+- Steps 1 and 2 are the ones that matter for a first Fluent. 3 helps most with many programs. 4 goes with the taskbar's step 4, or one of them would be light beside a dark one. 5 can be left out.
+- Step 1 does not wait for the taskbar at all and is worth having for Luna. Its commits: focus and mouse apart, with nothing to see (120); names and events (300); height, scrolling and the keys (230). The tests of the third ask for entries by the
+  names of the second.
 - No change to stock Wine is expected. If `oleacc` or `uiautomationcore` lacks something, it goes to `STOCK_CHANGES.md`.
-- `claude/shell-dpi` (BINT-143) goes before step 1: both change every number in the layout. `copilot/linux-start-menu` sorts "Linux Applications" into groups inside the cascade; the list shows them as folders and takes its data, not its menus.
+- `copilot/linux-start-menu` sorts "Linux Applications" into groups inside the cascade; the list shows them as folders and takes its data, not its menus.
 
 ### Tests
 
-- **Step 1:** a program that reads the menu through MSAA and UI Automation, 64 and 32 bit: every entry with name, kind, place and state, compared with the settings; the events in their order. Screens of 800x600, 1024x768 and 1366x768 at
-  100, 125, 150 and 175 %: each entry can be reached with keys and lies inside the menu, the menu inside the work area. Twenty pinned programs. Pictures of `x11-shell-pictures.sh` before and after, equal where the menu fits.
+- **Step 1:** a program that reads the menu, 64 and 32 bit: every entry with name, kind, place and state, compared with the settings, through MSAA. Through UI Automation only what Wine's bridge gives (section 3): name, kind, place, enabled,
+  focus, off screen, and the event for the focus. The events in their order through MSAA. The menu closed again: no entries, no action. Screens of 800x600, 1024x768 and 1366x768 at
+  100, 125, 150 and 175 %: each entry can be reached with keys and lies inside the menu, the menu inside the room (section 3). Twenty and sixty pinned programs. The taskbar hidden automatically, and not kept on top. Two monitors of
+  different height. The mouse at rest over the menu while the keyboard scrolls. Pictures of `x11-shell-pictures.sh` before and after, equal where the menu fits.
 - **Step 2:** the table of section 3 and the colours of section 1 as the test's data, at 100, 125 and 150 %. Mouse on one item, focus on another. The other styles as in step 1.
 - **Step 3:** 600 programs in 80 folders, one with 100; names with other scripts and digits (they stand under "#"); a program installed while the list is open. Time from the click to the list no longer than the cascade's today.
 - **Step 4:** the same with the dark column; the setting changed while the menu is open.
@@ -270,7 +291,7 @@ The sizes are estimates of changed lines, without tests.
 ## 6. Open
 
 1. The width of 576 is ours. It is checked in step 2 with the longest names and with larger text.
-2. Windows XP: what does its menu do when it does not fit, and what do letters do in it? One look at the VM, before step 1.
+2. Windows XP, one look at the VM before step 1: does its menu grow with pinned programs; what does it do when it does not fit, and does it say anything then; what do letters do in it?
 3. Windows 10: the numbers of section 7, before step 3.
 4. The see-through surface and the shadow on a machine with 3D graphics, before step 5.
 
