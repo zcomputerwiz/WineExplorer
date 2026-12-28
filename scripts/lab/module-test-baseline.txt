@@ -178,6 +178,7 @@ uxtheme:ncframe                  0    0   serial
 uxtheme:system                   0    0
 uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
+user32:combo                  0    0
 user32:dde                    0    0
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
