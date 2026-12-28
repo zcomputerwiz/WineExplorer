@@ -7263,6 +7263,11 @@ for a in 64 32; do
     el_own hardlink$a "$ADM" $a hardlink "$W"; all_are hardlink$a 0
     want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
+    # B429: hidden and system of a read-only file, which takes them from nobody without the write bit; the bit must not stay
+    el_own attribs$a "$ADM" $a attribs "$W"; all_are attribs$a 0
+    for f in new new_system hide show both; do want_ids "$L/at_$f.txt" "$ADMINS_USER:$GRP:444" "attribs $f"; done
+    for f in back none; do want_ids "$L/at_$f.txt" "$ADMINS_USER:$GRP:664" "attribs $f"; done
+    ok c7_owner_elevated_programs_keep_hidden_of_read_only_files_$a
     el_down "$ADM"
     el_up "$CAR"; el_own second$a "$CAR" $a use "$W"; all_are second$a 0; el_down "$CAR"
     ok c7_owner_another_administrator_changes_it_$a

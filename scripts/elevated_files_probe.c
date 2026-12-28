@@ -11,6 +11,7 @@
  *
  *   install DIR OWN        as an installer: files, folders and descriptors below DIR, and a file OWN of the user's own
  *   use DIR                an elevated program later, also another administrator's: everything on what install made
+ *   attribs DIR            an elevated program: read-only files that get or lose hidden and system, one file for each way (B429)
  *   attack DIR             a limited program: everything it must not be able to do
  *   shared DIR NAME OTHER  a user in the folder that install opened to Users: makes NAME, changes OTHER
  *   adds DIR               a user in a folder where Users may only add: makes a file there
@@ -122,13 +123,17 @@ static void print_owner( const char *name, const char *path )
     printf( "owner_%s=%s\n", name, str ? str : "?" );
 }
 
-/* times and attributes, and whether they are there afterwards */
+/* times and attributes, and whether they are there afterwards; a time alone leaves the attributes (B429) */
 static void attributes( const char *tag, const char *path )
 {
     static const struct { const char *name; DWORD set, want; } steps[] =
     {
         { "readonly", FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY },
+        /* from read-only, and from none: two ways in the server */
+        { "readonly_system", FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM },
+        { "readonly_only", FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY },
         { "normal", FILE_ATTRIBUTE_NORMAL, 0 },
+        { "readonly_hidden", FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN },
         { "hidden", FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM },
         { "normal_again", FILE_ATTRIBUTE_NORMAL, 0 },
     };
@@ -147,7 +152,30 @@ static void attributes( const char *tag, const char *path )
         snprintf( name, sizeof(name), "%s_%s", tag, steps[i].name );
         if (!SetFileAttributesA( path, steps[i].set )) say( name, FALSE );
         else printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) == steps[i].want ? "0" : "not kept" );
+
+        ft.dwLowDateTime += 20000000;
+        snprintf( name, sizeof(name), "%s_%s_time", tag, steps[i].name );
+        if (!set_time( path, FILE_WRITE_ATTRIBUTES, &ft )) say( name, FALSE );
+        else if (!GetFileAttributesExA( path, GetFileExInfoStandard, &data )) say( name, FALSE );
+        else printf( "%s=%s\n", name, (data.dwFileAttributes & mask) != steps[i].want ? "attributes not kept" :
+                     CompareFileTime( &data.ftLastWriteTime, &ft ) ? "time not kept" : "0" );
     }
+}
+
+/* a file made with these attributes, which then gets others, unless SET is 0, and a time: ends with WANT */
+static void attribs_file( const char *name, DWORD create, DWORD set, DWORD want )
+{
+    const DWORD mask = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    FILETIME ft = { 0x12345680, 0x01c00000 };
+    char path[MAX_PATH];
+
+    snprintf( path, sizeof(path), "%s\\at_%s.txt", dir, name );
+    if (!opened( CreateFileA( path, GENERIC_WRITE, 0, NULL, CREATE_NEW, create, NULL ))) say( name, FALSE );
+    else if ((GetFileAttributesA( path ) & mask) != (create & mask)) printf( "%s=not made with %#lx\n", name, create );
+    else if (set && !SetFileAttributesA( path, set )) say( name, FALSE );
+    else if ((GetFileAttributesA( path ) & mask) != want) printf( "%s=has %#lx\n", name, GetFileAttributesA( path ));
+    else if (!set_time( path, FILE_WRITE_ATTRIBUTES, &ft )) say( name, FALSE );
+    else printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) == want ? "0" : "lost by the time" );
 }
 
 static const char admins_only[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)";
@@ -201,6 +229,18 @@ int main( int argc, char **argv )
         say( "replace", put( in( "new.txt" ), "new", CREATE_ALWAYS, NULL ) && MoveFileExA( in( "new.txt" ), in( "always.txt" ), MOVEFILE_REPLACE_EXISTING ));
         say( "delete", DeleteFileA( in( "always.txt" )) && put( in( "always.txt" ), "x", CREATE_NEW, NULL ));
         say( "delete_locked", put( in( "locked\\tmp.txt" ), "t", CREATE_NEW, admins_only ) && DeleteFileA( in( "locked\\tmp.txt" )));
+    }
+    else if (!strcmp( argv[1], "attribs" ))
+    {
+        const DWORD r = FILE_ATTRIBUTE_READONLY, h = FILE_ATTRIBUTE_HIDDEN, s = FILE_ATTRIBUTE_SYSTEM;
+
+        attribs_file( "new", r | h, 0, r | h );
+        attribs_file( "new_system", r | h | s, 0, r | h | s );
+        attribs_file( "hide", r, r | h, r | h );
+        attribs_file( "show", r | h, r, r );
+        attribs_file( "both", FILE_ATTRIBUTE_NORMAL, r | s, r | s );
+        attribs_file( "back", r | h, h, h );
+        attribs_file( "none", r | h, FILE_ATTRIBUTE_NORMAL, 0 );
     }
     else if (!strcmp( argv[1], "attack" ))
     {

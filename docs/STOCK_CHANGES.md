@@ -187,6 +187,15 @@ dispatcher, and for nothing else. Stock Wine starts one service at a time and gi
   section `s0_power` of `scripts/test_sysrun_server.sh`. WineExplorer's `wexhost` and `stobject` need this
   Wine: both go into one batch.
 
+## ntdll, server: the attributes of a file stay (B429, Wine branch `claude/file-attributes`, 2026-12-27)
+
+* `dlls/ntdll/unix/file.c`: `FileBasicInformation` with attributes 0 leaves them as they are (Windows 11, measured); NORMAL removes them, and `SetFileAttributes(0)` sends NORMAL.
+  The extended attribute with hidden and system is stored before a file becomes read-only. A file that is read-only already takes it from nobody without the
+  write bit, so its owner gets that bit for the moment. A program that is killed in between leaves the owner's write bit, and the file is no longer
+  read-only; nobody else gains anything.
+* `server/file.c`, `set_owned_file_info`: the same for elevated programs, and attributes 0 leave the mode and the extended attribute alone. `NtCreateFile` uses
+  it for their new files that are read-only and hidden or system.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
