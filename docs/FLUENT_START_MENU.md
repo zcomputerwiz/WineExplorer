@@ -130,7 +130,8 @@ gap. BINT-143 scales it with the screen.
 | A plate with round corners under the mouse, pressed look | Filled rectangle, nothing for pressed | **Missing** |
 | A limit for the height, scrolling | None. The height comes from the parts, whatever the screen; an entry that has no room in the left column is left out without a sign, **pinned programs too** | **Missing** |
 | Names, kinds and focus for programs that read the screen (MSAA, UI Automation) | None: one window without a title, no `WM_GETOBJECT`, no event | **Missing** |
-| Room for entries | 48 (`PANEL_MAX_ITEMS`); `panel_add()` gives the last one again when all are used. That cannot happen today, because the column ends before | **Missing**: as many as are needed, as soon as the column can grow |
+| Room for entries | 48 (`PANEL_MAX_ITEMS`); `panel_add()` gives the last one again when all are used. That cannot happen today, because the column ends before. `g_dyn` holds 48 pinned and most used programs together | **Missing**: as many as are needed, as soon as the column can grow |
+| Stored pinned programs | Lists of 32 in `startsettings.c`. `startprograms_pin()` reads 31, adds the new one and writes all anew: with 32 pinned, pinning one more **loses the last one**; unpinning one of more than 32 loses the rest (by the code) | **Missing**: no limit but the 100 that are read; goes with step 1 |
 | The menu key and Shift+F10 on an item, Home, End, a first letter | None | **Missing** |
 | Pinning a program from "All Programs" | Not possible: the cascade has no menu for the right button | **Missing** |
 | Dark, motion, shadow of our own | None | **Missing** |
