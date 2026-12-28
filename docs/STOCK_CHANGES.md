@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: no access check for the server's own wait handles (B430, Wine branch `claude/b430-wait-handles-wine`, 2026-12-27)
+
+* `server/async.c` (`create_request_async()`, the cancel wait in `cancel_process_async()`), `server/completion.c` (`create_completion_wait()`) and
+  `server/fd.c` (`lock_fd()`): the wait handle of an object the server makes for a request is allocated with `alloc_handle_no_access_check()`.
+  With elevation enforced, `check_object_access` refuses every thread token below impersonation level, so a thread impersonating at
+  Identification level could no longer read or write a pipe, wait for a file lock or a completion port on handles it already held. Windows
+  lets all of these go (measured on Windows 11); the caller opens nothing there.
+* The same for the other wait handles of objects the server makes and nobody opens: a waiting thread's system APC (`select`; refused, it was
+  marked as executed unrun, so a pipe read that had to wait lost its data, and another process's `VirtualAllocEx` on a waiting thread was
+  lost), `queue_apc`'s handle on the caller's side, the wait for a thread's context (`server/thread.c`), a debug event's wait
+  (`server/debugger.c`), the thread's own message queue and its process's idle event (`server/queue.c`), the keyed-mutex and sync waits
+  (`server/d3dkmt.c`) and a pipe's accounts call (`server/named_pipe.c`). None has a descriptor, so the level was all that refused.
+* Tests: `test_identification_io` in `dlls/kernel32/tests/pipe.c` (also a read that waits, blocking and overlapped);
+  `test_impersonate_level_rules` case 2 passes again with enforcement.
+
 ## server, kernelbase, ntdll: only the known places have a 32-bit registry view (BXSRV-56, BXSRV-57, Wine branch `claude/one-view-wine`, 2026-12-27)
 
 * `server/registry.c`: `key_has_wow_view()`, new. `key_link_name` makes a `Wow6432Node` the 32-bit view of its parent only when the parent is `HKLM\Software`, `HKLM\Software\Classes` or a
