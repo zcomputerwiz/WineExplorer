@@ -141,7 +141,7 @@ shot() { rm -f "${OUT:?}/$dpi-$1.png"; import -window root "$OUT/$dpi-$1.png"; }
 rects() { { probe size; probe rects; } >"$OUT/rects.txt"; }
 look() { local what=$1; shift; python3 "$OUT/look.py" "$dpi" $w $h "$OUT/rects.txt" "$what" "$@"; }
 entry() { python3 "$OUT/look.py" "$dpi" $w $h "$OUT/rects.txt" entry "$OUT/$dpi-$1.png" "$2" "$3" "$4"; }     # PICTURE NAME PLATE FRAME
-visible() { probe size | grep -q '^[-0-9]'; }
+visible() { probe size | grep '^[-0-9]' >/dev/null; }
 rest() { xdotool mousemove $((w - 100)) 100; sleep 0.7; }
 at() { local x y; read -r x y <<<"$(probe place "$1")"; xdotool mousemove "$x" "$y"; sleep 0.8; }
 opened()
