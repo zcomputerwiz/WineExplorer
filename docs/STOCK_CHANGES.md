@@ -13931,3 +13931,4 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 
 - `programs/taskmgr/taskmgr.c` (`MessageFilterProc`): a `WH_MSGFILTER` hook of the thread sees Ctrl+Tab and Ctrl+Shift+Tab before the loop of the
   modal dialog, which takes them for Tab. Only for the main window, not for the dialogs that it opens.
+- `programs/taskmgr/netpage.c` (branch `claude/taskmgr-net`): the width of the scale beside the network graph follows the DPI (BINT-172).

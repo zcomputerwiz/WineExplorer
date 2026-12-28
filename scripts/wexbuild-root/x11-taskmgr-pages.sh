@@ -37,10 +37,11 @@ timeout 30 ./server/wineserver -w || ./server/wineserver -k
 for dir in system32 syswow64; do
     (timeout 300 ./wine "C:\\windows\\$dir\\taskmgr.exe" >"$OUT/$dir.log" 2>&1 &)
     till 60 'page | grep -q "^[0-9]"' || { echo "FAIL $dir: no window"; fails=$((fails + 1)); continue; }
-    first=$(page); n=${first%% *}; seen=
+    first=$(page); n=${first%% *}; seen= all=
     check "$dir: opens with something in focus" "${first##* }" seen
-    for i in 1 2 3 4 5; do key ctrl+Tab; p=$(page); echo "$dir ctrl+Tab: $p"; seen="$seen${p%% *} "; [ "${p##* }" = seen ] || fails=$((fails + 1)); done
+    for i in 1 2 3 4 5; do key ctrl+Tab; p=$(page); echo "$dir ctrl+Tab: $p"; all="$all$p;"; seen="$seen${p%% *} "; [ "${p##* }" = seen ] || fails=$((fails + 1)); done
     check "$dir: Ctrl+Tab goes round the five pages" "$seen" "$(((n + 1) % 5)) $(((n + 2) % 5)) $(((n + 3) % 5)) $(((n + 4) % 5)) $n "
+    [ "$(grep -c "2 SysTabControl32" <<<"$all")" = 1 ]; check "$dir: from the Performance page on the tabs keep the focus" "$? ${p#* }" "0 SysTabControl32 seen"
     key ctrl+shift+Tab; p=$(page); check "$dir: Ctrl+Shift+Tab goes back" "${p%% *}" $(((n + 4) % 5))
     key ctrl+Tab; import -window root "$OUT/$dir.png"
     key Tab; p=$(page); check "$dir: Tab stays on the page" "${p%% *}" "$n"
