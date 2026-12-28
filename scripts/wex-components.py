@@ -365,23 +365,23 @@ COMPONENTS_METADATA = {
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/TERMS.txt',
-        'terms_sha256': 'cfcd881e42a647e1c124f71610a25689114d6065a4537d3228544b6015f06f9c',
-        'terms_text_sha256': 'cfcd881e42a647e1c124f71610a25689114d6065a4537d3228544b6015f06f9c',
-        'release': '0.3.35',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.36/TERMS.txt',
+        'terms_sha256': 'b320c202ae0ad8463c749282dec929928d4f18c921ed17559855bcfa20c81249',
+        'terms_text_sha256': 'b320c202ae0ad8463c749282dec929928d4f18c921ed17559855bcfa20c81249',
+        'release': '0.3.36',
         'execution_policy': 'uwp-xaml-extract-register-v1',
         # x64 for 64-bit applications, x86 (its own directory and the 32-bit registry view) for 32-bit ones
         'payloads': [
-            {'name': 'xamlshim-0.3.35-win-x64.zip', 'architecture': 'x64', 'size': 79823275,
-             'sha256': '7794cd90b2dbccb242a7929bdcb024e81223ecb1641438278424e28aa4995d4d',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/xamlshim-0.3.35-win-x64.zip'},
-            {'name': 'xamlshim-0.3.35-win-x86.zip', 'architecture': 'x86', 'size': 72596994,
-             'sha256': 'f22f9776222cee288d0de2ac70e6a87fc71d4c3033038eff4411adb4db4a380c',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.35/xamlshim-0.3.35-win-x86.zip'},
+            {'name': 'xamlshim-0.3.36-win-x64.zip', 'architecture': 'x64', 'size': 80127755,
+             'sha256': 'cbe05c78c5588ce00d060f04c1666b0aaa948f786ee88c854621d77fe544234d',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.36/xamlshim-0.3.36-win-x64.zip'},
+            {'name': 'xamlshim-0.3.36-win-x86.zip', 'architecture': 'x86', 'size': 72874323,
+             'sha256': '603dff04fa85d051907202f07aa4e812be8f000bcb23891d4d8c7e2c9536bfe1',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.36/xamlshim-0.3.36-win-x86.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.35-win-x64.zip', '7794cd90b2dbccb242a7929bdcb024e81223ecb1641438278424e28aa4995d4d'),
-            ('xamlshim-0.3.35-win-x86.zip', 'f22f9776222cee288d0de2ac70e6a87fc71d4c3033038eff4411adb4db4a380c'),
+            ('xamlshim-0.3.36-win-x64.zip', 'cbe05c78c5588ce00d060f04c1666b0aaa948f786ee88c854621d77fe544234d'),
+            ('xamlshim-0.3.36-win-x86.zip', '603dff04fa85d051907202f07aa4e812be8f000bcb23891d4d8c7e2c9536bfe1'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607
@@ -3257,7 +3257,8 @@ UWP_XAML_WINDOWS_ROOT = 'C:\\Program Files\\WineExplorer\\Xaml'
 UWP_XAML_DLL = 'C:\\windows\\system32\\windows.ui.xaml.dll'
 UWP_XAML_CLASS = re.compile(r'Windows\.UI\.Xaml(\.[A-Za-z_][A-Za-z0-9_]*)+')
 # what the component serves outside Windows.UI.Xaml: by name, never by a pattern, because Wine has (or gets) classes of
-# its own in these namespaces and the component must not take them over, nor its uninstall remove them
+# its own in these namespaces and the component must not take them over, nor its uninstall remove them. When Wine gets
+# one of these classes itself, its name leaves this list in the same batch
 UWP_XAML_OTHER_CLASSES = frozenset((
     'Windows.UI.Composition.CompositionPath',
     'Windows.UI.Composition.Interactions.CompositionConditionalValue',
