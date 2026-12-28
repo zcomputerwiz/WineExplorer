@@ -8,6 +8,7 @@
  * start-menu-probe.exe COMMAND. The menu is open, unless the command says something else.
  *   list            each entry: number, kind, name in quotes, states, "= " and its second line
  *   place NAME      the middle of an entry on the screen, "X Y"
+ *   rects           each entry: "LEFT TOP RIGHT BOTTOM NAME", "-" for a line between two
  *   tip             "tip" while an info tip of the menu can be seen
  *   size            the menu on the screen, "X Y WIDTH HEIGHT"
  *   bar             the middle of the scroll bar beside the programs, "X Y"
@@ -309,6 +310,12 @@ int wmain(int argc, WCHAR **argv)
     if (!lstrcmpW(cmd, L"events")) { events(_wtoi(arg)); return 0; }
     if (!open_menu()) return 1;
     if (!lstrcmpW(cmd, L"list")) for (i = 0; i <= count; i++) print_entry(i);
+    else if (!lstrcmpW(cmd, L"rects"))
+    {
+        for (i = 1; i <= count; i++)
+            if (IAccessible_accLocation(acc, &x, &y, &w, &h, number(i)) == S_OK)
+                printf("%ld %ld %ld %ld %ls\n", (long)x, (long)y, (long)(x + w), (long)(y + h), *name_of(i) ? name_of(i) : L"-");
+    }
     else if (!lstrcmpW(cmd, L"check")) check_menu();
     else if (!lstrcmpW(cmd, L"bar"))
     {

@@ -2049,10 +2049,11 @@ static HWND g_tray_parent = NULL;
 enum { ZONE_USER, ZONE_PROG, ZONE_MORE, ZONE_PLACES, ZONE_LOGOFF, ZONE_COUNT };
 
 #define CMD_ALL_PROGRAMS 100
-#define PANEL_PINNED_H   panel_scale(38)
-#define PANEL_MFU_H      panel_scale(36)
-#define PANEL_PLACE_H    panel_scale(24)
-#define PANEL_SEP_H      panel_scale(6)
+#define START_SIZE(name) panel_scale(g_start_sizes->name)   /* a size of the present style, see wextheme.h */
+#define PANEL_PINNED_H   panel_row_height(g_start_sizes->client_row, 2)
+#define PANEL_MFU_H      panel_row_height(g_start.large_icons ? g_start_sizes->program_row : g_start_sizes->program_row_small, 1)
+#define PANEL_PLACE_H    panel_row_height(g_start_sizes->place_row, 1)
+#define PANEL_SEP_H      START_SIZE(separator)
 #define PANEL_MAX_PINNED 100   /* as many as are kept (startsettings.c) */
 #define PANEL_MAX_MFU    30
 #define PANEL_MAX_ITEMS  (PANEL_MAX_PINNED + PANEL_MAX_MFU + 24)
@@ -2118,14 +2119,22 @@ static const RIGHT_ITEM g_right_items[] =
 };
 #define NUM_RIGHT_ITEMS (sizeof(g_right_items)/sizeof(g_right_items[0]))
 
+static const THEME_START_SIZES *g_start_sizes;    /* chosen in panel_layout() */
+static int g_text_height;        /* of a name in the modern menu, whose rows grow with it */
 static PANEL_ITEM g_panel[PANEL_MAX_ITEMS];
 static int g_panel_n;
-static int g_panel_focus = -1;   /* the item of the keyboard, which has the mark of the style; a mouse that moves takes it along */
-static int g_panel_mouse = -1;   /* the item under the mouse */
+/* The item of the keyboard and the one under the mouse.  Most styles have one mark for both: it is where the focus is, and a mouse that
+ * moves takes the focus along.  In the modern menu the mouse has a plate and leaves the focus alone, which has a frame. */
+static int g_panel_focus = -1;
+static int g_panel_mouse = -1;
+static BOOL g_panel_keys;        /* the modern menu shows the frame and the underlined letters once the keyboard is used */
+static int g_panel_press = -1;   /* the item on which the button of the mouse went down */
+static int g_panel_sub = -1;     /* the item whose submenu is open */
 static RECT g_zone[ZONE_COUNT];
 static SIZE g_panel_size = { 380, 440 };
 static POINT g_panel_corner;     /* of the screen: the lower left one */
 static int g_panel_room;         /* the height there is above it */
+static int g_panel_wide;         /* the width of the work area */
 
 /* The two columns between the user and the footer.  Each scrolls for itself when its items need more height than the screen has;
  * "All Programs" stays below the programs. */
@@ -2161,6 +2170,17 @@ static int column_begin(struct panel_column *col, RECT *c, int height)
 
 /* A skin follows the DPI as the panel does: startskin_load() gives its pictures and measures at the DPI */
 #define panel_scale shell_scale
+
+static int panel_row_height(int row, int lines)
+{
+    return max(panel_scale(row), lines * g_text_height);
+}
+
+/* The entries of the places that open a menu beside them */
+static BOOL has_flyout(UINT cmd)
+{
+    return cmd == STARTMENU_CMD_RECENT_DOCS || (cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU);
+}
 
 static BOOL pane_size(HTHEME theme, int part, int *w, int *h)
 {
@@ -2260,6 +2280,26 @@ static int places_height(void)
     return height;
 }
 
+/* The columns of the modern menu: the right one is as wide as its longest name needs; where the screen has no room for both the left one
+ * gives way first */
+static void modern_columns(HDC hdc, HFONT font, int *left, int *right)
+{
+    int room = max(g_panel_wide - 2 * START_SIZE(gap), 0), wide = START_SIZE(right_width);
+    unsigned int i;
+
+    for (i = 0; i < NUM_RIGHT_ITEMS; i++)
+    {
+        UINT cmd = g_right_items[i].cmd;
+
+        if (g_right_items[i].is_separator || !right_item_visible(cmd)) continue;
+        wide = max(wide, 2 * START_SIZE(margin) + 2 * START_SIZE(icon_left) + START_SIZE(place_icon) + START_SIZE(place_icon_gap) +
+                         text_width(hdc, font, g_right_items[i].title) + (has_flyout(cmd) ? panel_scale(16) : 0));
+    }
+    *left = START_SIZE(left_width);
+    if (*left + wide > room) *left = max(START_SIZE(left_least), room - wide);
+    *right = min(wide, max(room - *left, START_SIZE(left_least)));
+}
+
 /* Build zones and item rectangles from the style's pane sizes.  The columns grow with what is in them up to the room on the screen.  As on
  * Windows XP the most used programs give way then, the last one first; what still has no room, scrolls (XP leaves it out). */
 static void panel_layout(void)
@@ -2273,11 +2313,33 @@ static void panel_layout(void)
     HFONT bold;
     BOOL own_bold = FALSE;
     unsigned int i;
-    int y, row, sep_h, fixed_h, places_h, grow, mfu;
+    int y, row, sep_h, fixed_h, places_h, grow, mfu, room;
 
-    W = panel_scale(380); hu = panel_scale(64); hp = panel_scale(306); hm = panel_scale(30);
-    hpl = panel_scale(336); hl = panel_scale(40); wl = panel_scale(190);
-    if (skin)
+    startsettings_load(&g_start);
+    g_start_sizes = theme_start_sizes(skin != NULL);
+    g_text_height = 0;
+    W = panel_scale(g_start_sizes->left_width + g_start_sizes->right_width); wl = START_SIZE(left_width);
+    hu = START_SIZE(user_height); hm = START_SIZE(more_height); hpl = START_SIZE(middle_height); hl = START_SIZE(footer_height);
+    hp = panel_scale(g_start_sizes->middle_height - g_start_sizes->more_height);
+    if (g_start_sizes->modern)
+    {
+        MARGINS round_rows = { START_SIZE(margin), START_SIZE(margin), START_SIZE(margin), START_SIZE(margin) };
+        TEXTMETRICW tm;
+        HFONT font = panel_font(FALSE), old = SelectObject(hdc, font);
+        int wr;
+
+        if (GetTextMetricsW(hdc, &tm)) g_text_height = tm.tmHeight;
+        SelectObject(hdc, old);
+        modern_columns(hdc, font, &wl, &wr);
+        DeleteObject(font);
+        W = wl + wr;
+        hm = PANEL_SEP_H + PANEL_PINNED_H + START_SIZE(margin);
+        hp = hpl - hm;
+        mp = mm = mpl = round_rows;
+        mp.cyBottomHeight = 0;
+        mm.cyTopHeight = PANEL_SEP_H;
+    }
+    else if (skin)
     {
         startskin_get_panel_metrics(skin, &W, &hu, &wl, &hp, &hpl, &hl);
         if (skin->main_padding.left || skin->main_padding.right || skin->main_padding.top || skin->main_padding.bottom)
@@ -2321,12 +2383,11 @@ static void panel_layout(void)
         bold = skin->main_item.font;
     else
     {
-        bold = panel_font(TRUE);
+        bold = panel_font(g_start_sizes->bold);
         own_bold = TRUE;
     }
 
-    startsettings_load(&g_start);
-    row = g_start.large_icons ? PANEL_MFU_H : panel_scale(26);
+    row = PANEL_MFU_H;
     g_pinned_n = startprograms_pinned(g_dyn, PANEL_MAX_PINNED);
     mfu = min(startprograms_mfu(g_dyn + g_pinned_n, PANEL_MAX_MFU), g_start.min_mfu);
     fixed_h = (!!g_start.show_internet + !!g_start.show_email) * PANEL_PINNED_H + g_pinned_n * row;
@@ -2334,7 +2395,8 @@ static void panel_layout(void)
     places_h = places_height();
     grow = max(fixed_h + sep_h + mfu * row - (hp - mp.cyTopHeight - mp.cyBottomHeight), places_h - (hpl - mpl.cyTopHeight - mpl.cyBottomHeight));
     grow = max(grow, 0);
-    if (g_panel_room) grow = min(grow, g_panel_room - hu - hl - hpl);
+    room = max(g_panel_room - START_SIZE(gap) - START_SIZE(room_above), 0);
+    if (room) grow = min(grow, room - hu - hl - hpl);
     grow = max(grow, PANEL_PINNED_H - min(hp, hpl));    /* a screen for ants still gets a row */
     hp += grow;
     hpl += grow;
@@ -2463,9 +2525,10 @@ static void panel_layout(void)
 
     /* log off / turn off, right aligned in the footer */
     {
-        int bh = panel_scale(28), by = g_zone[ZONE_LOGOFF].top + (hl - bh) / 2;
-        int shut_w = panel_scale(6 + 24 + 4) + text_width(hdc, bold, L"Turn Off Computer") + panel_scale(8);
-        int off_w = panel_scale(6 + 24 + 4) + text_width(hdc, bold, L"Log Off") + panel_scale(8);
+        int bh = START_SIZE(button_height), by = g_zone[ZONE_LOGOFF].top + (hl - bh) / 2;
+        int before = panel_scale(g_start_sizes->button_left + 24 + g_start_sizes->button_gap), after = START_SIZE(button_right);
+        int shut_w = before + text_width(hdc, bold, L"Turn Off Computer") + after;
+        int off_w = before + text_width(hdc, bold, L"Log Off") + after;
         int right = W - panel_scale(8);
         PANEL_ITEM *it;
 
@@ -2474,7 +2537,7 @@ static void panel_layout(void)
         {
             SetRect(&r, right - shut_w, by, right, by + bh);
             it = panel_add(ZONE_LOGOFF, &r, STARTMENU_CMD_SHUTDOWN); it->title = L"Turn Off Computer"; it->bold = TRUE;
-            right -= shut_w + panel_scale(6);
+            right -= shut_w + START_SIZE(button_space);
         }
         if (command_allowed(STARTMENU_CMD_LOGOFF))
         {
@@ -2560,7 +2623,7 @@ static void panel_title(HDC hdc, RECT rc, const PANEL_ITEM *item, HFONT font, CO
     old = SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, color);
-    DrawTextW(hdc, text, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_LEFT);
+    DrawTextW(hdc, text, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_LEFT | (g_start_sizes->modern && !g_panel_keys ? DT_HIDEPREFIX : 0));
     SelectObject(hdc, old);
 }
 
@@ -2579,6 +2642,121 @@ static void panel_draw_icon(HDC hdc, const PANEL_ITEM *item, int x, int y, int s
     if (!icon) return;
     shellres_draw_icon(hdc, x, y, icon, size);
     DestroyIcon(icon);
+}
+
+/* A picture as a circle with a smooth edge */
+static void draw_round_picture(HDC hdc, HBITMAP picture, int x, int y, int size)
+{
+    BITMAPINFO info = { { sizeof(info.bmiHeader), size, -size, 1, 32, BI_RGB } };
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    HDC from = CreateCompatibleDC(hdc), to = CreateCompatibleDC(hdc);
+    BYTE *bits;
+    BITMAP bm;
+    HBITMAP round = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0), prev, prev_from;
+    int i, j, k, n;
+
+    if (round && GetObjectW(picture, sizeof(bm), &bm))
+    {
+        prev = SelectObject(to, round);
+        prev_from = SelectObject(from, picture);
+        SetStretchBltMode(to, HALFTONE);
+        StretchBlt(to, 0, 0, size, size, from, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+        GdiFlush();
+        for (j = 0; j < size; j++)
+            for (i = 0; i < size; i++, bits += 4)
+            {
+                /* sixteen points of each pixel, in eighths of a pixel from the middle */
+                for (k = n = 0; k < 16; k++)
+                {
+                    int dx = 8 * i + 2 * (k % 4) + 1 - 4 * size, dy = 8 * j + 2 * (k / 4) + 1 - 4 * size;
+                    if (dx * dx + dy * dy <= 16 * size * size) n++;
+                }
+                for (k = 0; k < 3; k++) bits[k] = bits[k] * n / 16;
+                bits[3] = 255 * n / 16;
+            }
+        GdiAlphaBlend(hdc, x, y, size, size, to, 0, 0, size, size, blend);
+        SelectObject(from, prev_from);
+        SelectObject(to, prev);
+    }
+    if (round) DeleteObject(round);
+    DeleteDC(from);
+    DeleteDC(to);
+}
+
+/* The user of the modern menu, at the left of the lower part, in line with the programs */
+static void panel_draw_modern_user(HDC hdc, HFONT font, COLORREF color)
+{
+    int size = START_SIZE(user_icon), i;
+    int middle = START_SIZE(margin) + START_SIZE(icon_left) + START_SIZE(program_icon) / 2;
+    RECT rc = g_zone[ZONE_LOGOFF];
+    int x = middle - size / 2, y = (rc.top + rc.bottom - size) / 2;
+    HBITMAP avatar = shown_user.info.picture;
+    WCHAR name[128];
+    HICON icon;
+
+    if (avatar) draw_round_picture(hdc, avatar, x, y, size);
+    else if ((icon = shellres_icon(220, size)))
+    {
+        shellres_draw_icon(hdc, x, y, icon, size);
+        DestroyIcon(icon);
+    }
+    rc.left = START_SIZE(margin) + START_SIZE(icon_left) + START_SIZE(program_icon) + START_SIZE(icon_gap);
+    for (i = 0; i < g_panel_n; i++) if (g_panel[i].zone == ZONE_LOGOFF) rc.right = min(rc.right, g_panel[i].rc.left);
+    rc.right -= START_SIZE(margin);
+    get_display_user_name(name, ARRAY_SIZE(name));
+    panel_text(hdc, rc, name, font, color);
+}
+
+/* What is under a row or a button of the modern menu: the plate of the mouse, and the frame of the keyboard over it */
+static void panel_draw_plate(HDC hdc, HTHEME theme, int idx)
+{
+    const PANEL_ITEM *item = &g_panel[idx];
+    BOOL button = item->zone == ZONE_LOGOFF, pressed = idx == g_panel_press && idx == g_panel_mouse;
+
+    if (pressed || idx == g_panel_mouse || idx == g_panel_sub)
+        DrawThemeBackground(theme, hdc, button ? SPP_LOGOFFBUTTONS : SPP_MOREPROGRAMSTAB,
+                            button ? pressed ? SPLS_PRESSED : SPLS_HOT : pressed ? SPMPT_SELECTED : SPMPT_HOT, &item->rc, NULL);
+    if (idx == g_panel_focus && g_panel_keys) DrawThemeBackground(theme, hdc, SPP_MOREPROGRAMSTAB, SPMPT_FOCUSED, &item->rc, NULL);
+}
+
+/* The line around the modern menu, just inside of its corners */
+static void panel_draw_edge(HDC hdc, HTHEME theme)
+{
+    int round = 2 * START_SIZE(corner), wide = panel_scale(1);
+    HRGN shape = CreateRoundRectRgn(0, 0, g_panel_size.cx + 1, g_panel_size.cy + 1, round, round);
+    HBRUSH brush = CreateSolidBrush(theme_color(theme, 0, TMT_BORDERCOLORHINT, COLOR_BTNSHADOW));
+
+    FrameRgn(hdc, shape, brush, wide, wide);
+    DeleteObject(brush);
+    DeleteObject(shape);
+}
+
+/* The arrow of an entry that opens a menu, for styles without a picture of it */
+static void panel_draw_triangle(HDC hdc, const RECT *rc, COLORREF color)
+{
+    POINT tri[3];
+    int ay = rc->top + (rc->bottom - rc->top) / 2;
+    HBRUSH ab = CreateSolidBrush(color), ap = SelectObject(hdc, ab);
+    HPEN pen = CreatePen(PS_SOLID, 1, color), pp = SelectObject(hdc, pen);
+
+    tri[0].x = rc->right - panel_scale(10); tri[0].y = ay - panel_scale(4);
+    tri[1].x = rc->right - panel_scale(10); tri[1].y = ay + panel_scale(4);
+    tri[2].x = rc->right - panel_scale(6);  tri[2].y = ay;
+    Polygon(hdc, tri, 3);
+    SelectObject(hdc, pp); DeleteObject(pen);
+    SelectObject(hdc, ap); DeleteObject(ab);
+}
+
+static BOOL panel_draw_theme_arrow(HDC hdc, HTHEME theme, const RECT *rc, int state)
+{
+    RECT arrow;
+    SIZE sz;
+
+    if (!theme || !shell_theme_part_size(theme, hdc, SPP_MOREPROGRAMSARROW, state, &sz)) return FALSE;
+    SetRect(&arrow, rc->right - sz.cx - START_SIZE(icon_left), rc->top + (rc->bottom - rc->top - sz.cy) / 2, rc->right - START_SIZE(icon_left), 0);
+    arrow.bottom = arrow.top + sz.cy;
+    shell_draw_theme_part(theme, hdc, SPP_MOREPROGRAMSARROW, state, &arrow);
+    return TRUE;
 }
 
 static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
@@ -2723,7 +2901,7 @@ static void panel_paint(HDC hdc)
     else
     {
         font = panel_font(FALSE);
-        bold = panel_font(TRUE);
+        bold = panel_font(g_start_sizes->bold);
         own_font = TRUE;
         own_bold = TRUE;
     }
@@ -2746,7 +2924,7 @@ static void panel_paint(HDC hdc)
     }
     else
     {
-        panel_draw_user(hdc, theme, NULL);
+        if (!g_start_sizes->modern) panel_draw_user(hdc, theme, NULL);
         if (theme)
         {
             DrawThemeBackground(theme, hdc, SPP_PROGLIST, 0, &g_zone[ZONE_PROG], NULL);
@@ -2766,7 +2944,7 @@ static void panel_paint(HDC hdc)
     for (i = 0; i < g_panel_n; i++)
     {
         const PANEL_ITEM *item = &g_panel[i];
-        BOOL hot = (i == g_panel_focus);
+        BOOL hot = !g_start_sizes->modern && i == g_panel_focus;
         int part = item->zone == ZONE_PROG ? SPP_PROGLIST : item->zone == ZONE_MORE ? SPP_MOREPROGRAMS :
                    item->zone == ZONE_PLACES ? SPP_PLACESLIST : SPP_LOGOFF;
         COLORREF text = theme_color(theme, part, TMT_TEXTCOLOR, item->zone == ZONE_PLACES ? COLOR_MENUTEXT :
@@ -2814,6 +2992,7 @@ static void panel_paint(HDC hdc)
             continue;
         }
 
+        if (g_start_sizes->modern) panel_draw_plate(hdc, theme, i);
         if (item->zone == ZONE_LOGOFF)
         {
             BOOL is_logoff = item->cmd == STARTMENU_CMD_LOGOFF;
@@ -2842,7 +3021,7 @@ static void panel_paint(HDC hdc)
                 /* three 24 pixel pictures (undock, log off, turn off) on an olive key colour */
                 HDC mem = CreateCompatibleDC(hdc);
                 HBITMAP prev = SelectObject(mem, strip);
-                TransparentBlt(hdc, rc.left + panel_scale(6), y, size, size, mem, (is_logoff ? 1 : 2) * 24, 0, 24, 24, RGB(128, 128, 0));
+                TransparentBlt(hdc, rc.left + START_SIZE(button_left), y, size, size, mem, (is_logoff ? 1 : 2) * 24, 0, 24, 24, RGB(128, 128, 0));
                 SelectObject(mem, prev);
                 DeleteDC(mem);
                 DeleteObject(strip);
@@ -2850,9 +3029,9 @@ static void panel_paint(HDC hdc)
             else
             {
                 HICON icon = shellres_icon(is_logoff ? 45 : 221, size);
-                if (icon) { shellres_draw_icon(hdc, rc.left + panel_scale(6), y, icon, size); DestroyIcon(icon); }
+                if (icon) { shellres_draw_icon(hdc, rc.left + START_SIZE(button_left), y, icon, size); DestroyIcon(icon); }
             }
-            tr = rc; tr.left += panel_scale(6 + 24 + 4);
+            tr = rc; tr.left += panel_scale(g_start_sizes->button_left + 24 + g_start_sizes->button_gap);
             {
                 COLORREF btn_text_color = text;
                 if (skin)
@@ -2905,41 +3084,24 @@ static void panel_paint(HDC hdc)
 
         if (item->zone == ZONE_MORE)
         {
-            SIZE sz = {0};
-            RECT arrow;
-            tr = rc; tr.left += panel_scale(4);
+            tr = rc; tr.left += START_SIZE(more_left);
             panel_title(hdc, tr, item, bold, text);
-            if (!skin && theme && shell_theme_part_size(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, &sz))
-            {
-                SetRect(&arrow, rc.right - sz.cx - panel_scale(4), rc.top + (rc.bottom - rc.top - sz.cy) / 2, rc.right - panel_scale(4), 0);
-                arrow.bottom = arrow.top + sz.cy;
-                shell_draw_theme_part(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, &arrow);
-            }
-            else
-            {
-                POINT tri[3];
-                int ay = rc.top + (rc.bottom - rc.top) / 2;
-                HBRUSH ab = CreateSolidBrush(text), ap = SelectObject(hdc, ab);
-                HPEN pen = CreatePen(PS_SOLID, 1, text), pp = SelectObject(hdc, pen);
-
-                tri[0].x = rc.right - panel_scale(10); tri[0].y = ay - panel_scale(4);
-                tri[1].x = rc.right - panel_scale(10); tri[1].y = ay + panel_scale(4);
-                tri[2].x = rc.right - panel_scale(6);  tri[2].y = ay;
-                Polygon(hdc, tri, 3);
-                SelectObject(hdc, pp); DeleteObject(pen);
-                SelectObject(hdc, ap); DeleteObject(ab);
-            }
+            if (skin || !panel_draw_theme_arrow(hdc, theme, &rc, hot ? SPS_HOT : SPS_NORMAL)) panel_draw_triangle(hdc, &rc, text);
             continue;
         }
 
         if (item->zone == ZONE_PROG)
         {
-            int isz = panel_scale((item->subtitle || g_start.large_icons) ? 32 : 16);
-            panel_draw_icon(hdc, item, rc.left + panel_scale(4), rc.top + (rc.bottom - rc.top - isz) / 2, isz);
-            tr = rc; tr.left += panel_scale(4) + isz + panel_scale(6);
+            int isz = item->subtitle ? START_SIZE(client_icon) : g_start.large_icons ? START_SIZE(program_icon) : START_SIZE(program_icon_small);
+            panel_draw_icon(hdc, item, rc.left + START_SIZE(icon_left), rc.top + (rc.bottom - rc.top - isz) / 2, isz);
+            tr = rc; tr.left += START_SIZE(icon_left) + isz + START_SIZE(icon_gap);
+            if (g_start_sizes->modern) tr.right -= START_SIZE(icon_left);
             if (item->subtitle)
             {
-                RECT t1 = tr, t2 = tr;
+                RECT t1, t2;
+                /* the lines of the modern menu are 16 apart */
+                if (g_start_sizes->modern) InflateRect(&tr, 0, -max(rc.bottom - rc.top - 2 * max(panel_scale(16), g_text_height), 0) / 2);
+                t1 = t2 = tr;
                 t1.bottom = rc.top + (rc.bottom - rc.top) / 2 + 1;
                 t2.top = t1.bottom - 1;
                 panel_title(hdc, t1, item, bold, text);
@@ -2950,34 +3112,33 @@ static void panel_paint(HDC hdc)
         }
         else
         {
-            panel_draw_icon(hdc, item, rc.left + panel_scale(4), rc.top + (rc.bottom - rc.top - panel_scale(16)) / 2, panel_scale(16));
-            tr = rc; tr.left += panel_scale(4 + 16 + 6);
+            int isz = START_SIZE(place_icon);
+            panel_draw_icon(hdc, item, rc.left + START_SIZE(icon_left), rc.top + (rc.bottom - rc.top - isz) / 2, isz);
+            tr = rc; tr.left += panel_scale(g_start_sizes->icon_left + g_start_sizes->place_icon + g_start_sizes->place_icon_gap);
+            if (g_start_sizes->modern) tr.right -= START_SIZE(icon_left);
             panel_title(hdc, tr, item, item->bold ? bold : font, text);
-            if (item->cmd == STARTMENU_CMD_RECENT_DOCS || (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
-            {
-                /* the flyout arrow */
-                POINT tri[3];
-                int ay = rc.top + (rc.bottom - rc.top) / 2;
-                HBRUSH ab = CreateSolidBrush(text), ap = SelectObject(hdc, ab);
-                HPEN pen = CreatePen(PS_SOLID, 1, text), pp = SelectObject(hdc, pen);
-
-                tri[0].x = rc.right - panel_scale(10); tri[0].y = ay - panel_scale(4);
-                tri[1].x = rc.right - panel_scale(10); tri[1].y = ay + panel_scale(4);
-                tri[2].x = rc.right - panel_scale(6);  tri[2].y = ay;
-                Polygon(hdc, tri, 3);
-                SelectObject(hdc, pp); DeleteObject(pen);
-                SelectObject(hdc, ap); DeleteObject(ab);
-            }
+            if (has_flyout(item->cmd) && (!g_start_sizes->modern || !panel_draw_theme_arrow(hdc, theme, &rc, SPS_NORMAL)))
+                panel_draw_triangle(hdc, &rc, text);
         }
     }
     SelectClipRgn(hdc, NULL);
+    if (g_start_sizes->modern)
+    {
+        RECT line = { START_SIZE(margin), g_zone[ZONE_MORE].top + PANEL_SEP_H / 2, g_zone[ZONE_MORE].right - START_SIZE(margin), 0 };
+        SIZE sz = { 0, 1 };
+
+        shell_theme_part_size(theme, hdc, SPP_PROGLISTSEPARATOR, 0, &sz);
+        line.bottom = line.top + sz.cy;
+        shell_draw_theme_part(theme, hdc, SPP_PROGLISTSEPARATOR, 0, &line);
+        panel_draw_modern_user(hdc, font, theme_color(theme, SPP_LOGOFF, TMT_TEXTCOLOR, COLOR_CAPTIONTEXT));
+        panel_draw_edge(hdc, theme);
+    }
     if (own_font && font) DeleteObject(font);
     if (own_bold && bold) DeleteObject(bold);
     if (theme) CloseThemeData(theme);
 }
 
 static BOOL g_panel_menu_open;
-static int g_panel_press = -1;
 static POINT g_panel_mouse_pos;       /* of the screen, where the mouse was last seen over the panel */
 static BOOL g_panel_mouse_known;
 
@@ -2999,16 +3160,33 @@ static void panel_set_focus(HWND hwnd, int idx)
     if (idx >= 0) NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, idx + 1);
 }
 
+static void panel_mouse_on(HWND hwnd, int idx)
+{
+    if (g_start_sizes->modern && idx != g_panel_mouse) InvalidateRect(hwnd, NULL, FALSE);
+    g_panel_mouse = idx;
+    if (!g_start_sizes->modern) panel_set_focus(hwnd, idx);
+}
+
+/* What the modern menu shows only while the keyboard is used */
+static void panel_show_keys(HWND hwnd, BOOL show)
+{
+    if (g_panel_keys == show) return;
+    g_panel_keys = show;
+    if (g_start_sizes->modern) InvalidateRect(hwnd, NULL, FALSE);
+}
+
 /* What is under a mouse at rest, after the items have moved.  The wheel and the scroll bar are the mouse too and take the focus along. */
 static void panel_mouse_here(HWND hwnd, BOOL take_focus)
 {
     POINT pt;
+    int hit;
 
     g_panel_mouse = -1;
     if (!GetCursorPos(&pt) || WindowFromPoint(pt) != hwnd) return;
     ScreenToClient(hwnd, &pt);
-    g_panel_mouse = panel_hit_test(pt.x, pt.y);
-    if (take_focus && g_panel_mouse >= 0) panel_set_focus(hwnd, g_panel_mouse);
+    hit = panel_hit_test(pt.x, pt.y);
+    if (take_focus && hit >= 0) panel_mouse_on(hwnd, hit);
+    else g_panel_mouse = hit;
 }
 
 static BOOL column_scroll(HWND hwnd, struct panel_column *col, int pos)
@@ -3080,14 +3258,21 @@ static void panel_scroll_bar(HWND hwnd, HWND bar, int code)
 
 static HWND g_panel_tip;
 
+static POINT panel_origin(void)
+{
+    POINT pt = { g_panel_corner.x + START_SIZE(gap), g_panel_corner.y - START_SIZE(gap) - g_panel_size.cy };
+    return pt;
+}
+
 /* The window follows the layout: its place, the corners that the style gives it, the scroll bars, the area of the info tips */
 static void panel_place(HWND hwnd, HWND after, UINT flags)
 {
     HTHEME theme = theme_open(NULL, L"StartPanel");
     HRGN top = NULL, body;
-    int i;
+    POINT origin = panel_origin();
+    int i, round = 2 * START_SIZE(corner);
 
-    if (!startskin_get_active(STARTSKIN_TYPE_CLASSIC2) && theme)
+    if (!startskin_get_active(STARTSKIN_TYPE_CLASSIC2) && theme && !g_start_sizes->modern)
         GetThemeBackgroundRegion(theme, NULL, SPP_USERPANE, 0, &g_zone[ZONE_USER], &top);
     if (top)
     {
@@ -3096,7 +3281,7 @@ static void panel_place(HWND hwnd, HWND after, UINT flags)
         SetWindowRgn(hwnd, body, TRUE);
         DeleteObject(top);
     }
-    else SetWindowRgn(hwnd, NULL, TRUE);
+    else SetWindowRgn(hwnd, round ? CreateRoundRectRgn(0, 0, g_panel_size.cx + 1, g_panel_size.cy + 1, round, round) : NULL, TRUE);
     if (theme) CloseThemeData(theme);
 
     for (i = 0; i < 2; i++)
@@ -3118,7 +3303,7 @@ static void panel_place(HWND hwnd, HWND after, UINT flags)
         SetWindowPos(col->bar, NULL, col->view.right, col->view.top, GetSystemMetrics(SM_CXVSCROLL), info.nPage,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-    SetWindowPos(hwnd, after, g_panel_corner.x, g_panel_corner.y - g_panel_size.cy, g_panel_size.cx, g_panel_size.cy, flags);
+    SetWindowPos(hwnd, after, origin.x, origin.y, g_panel_size.cx, g_panel_size.cy, flags);
     if (g_panel_tip)
     {
         TOOLINFOW ti = { sizeof(ti) };
@@ -3483,7 +3668,6 @@ static void panel_tip_create(HWND hwnd)
 
 #define TIMER_HOVER_SUBMENU 201
 
-static int g_panel_sub = -1;        /* the item whose submenu is open */
 static BOOL g_panel_sub_left;       /* and the mouse has gone on to another item since */
 
 /* the time the mouse has to rest on an item before its submenu opens, or the open one closes */
@@ -3499,9 +3683,7 @@ static void start_hover_timer(HWND hwnd)
 
 static BOOL is_panel_submenu_item(const PANEL_ITEM *item)
 {
-    return item->cmd == CMD_ALL_PROGRAMS ||
-           item->cmd == STARTMENU_CMD_RECENT_DOCS ||
-           (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU);
+    return item->cmd == CMD_ALL_PROGRAMS || has_flyout(item->cmd);
 }
 
 /* An open menu takes the mouse, but the panel beside it goes on following it: resting on another item closes the
@@ -3520,9 +3702,8 @@ static void panel_menu_mouse_move(const MSG *msg)
     }
     else g_panel_mouse_known = FALSE;
     if (hit < 0) hit = g_panel_sub;
-    if (hit == g_panel_mouse && hit == g_panel_focus) return;
-    g_panel_mouse = hit;
-    panel_set_focus(g_startmenu_wnd, hit);
+    if (hit == g_panel_mouse && (g_start_sizes->modern || hit == g_panel_focus)) return;
+    panel_mouse_on(g_startmenu_wnd, hit);
     g_panel_sub_left = hit != g_panel_sub;
     if (!g_panel_sub_left) KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
     else start_hover_timer(g_startmenu_wnd);
@@ -3539,12 +3720,12 @@ static void open_panel_submenu(HWND hwnd, int idx)
         GetWindowRect(hwnd, &wnd_rc);
         show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
     }
-    else if (g_panel[idx].cmd == STARTMENU_CMD_RECENT_DOCS ||
-             (g_panel[idx].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
+    else if (has_flyout(g_panel[idx].cmd))
     {
         show_panel_flyout(hwnd, g_panel[idx].cmd, &g_panel[idx].rc);
     }
     g_panel_sub = -1;
+    if (g_start_sizes->modern) InvalidateRect(hwnd, NULL, FALSE);
     KillTimer(hwnd, TIMER_HOVER_SUBMENU);
     /* closed because the mouse rests on another one */
     if (g_startmenu_open && g_start.hover_open && g_panel_sub_left && g_panel_mouse >= 0 &&
@@ -3576,6 +3757,7 @@ static void panel_type(HWND hwnd, WCHAR c)
         if (!count++) next = idx;
     }
     if (!count) return;
+    panel_show_keys(hwnd, TRUE);
     panel_set_focus(hwnd, next);
     panel_show_item(hwnd, next);
     if (count == 1) panel_run_item(hwnd, next);
@@ -3641,6 +3823,7 @@ BOOL startmenu_entry_set_focus(int idx)
 {
     if (idx < 0 || idx >= startmenu_entry_count() || !panel_selectable(idx) || g_panel_menu_open || g_panel_sub >= 0) return FALSE;
     KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+    panel_show_keys(g_startmenu_wnd, TRUE);
     panel_set_focus(g_startmenu_wnd, idx);
     panel_show_item(g_startmenu_wnd, idx);
     return TRUE;
@@ -3723,13 +3906,13 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         int hit = panel_hit_test(pt.x, pt.y);
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
 
+        if (!(wparam & MK_LBUTTON)) g_panel_press = -1;   /* released outside of the menu */
         panel_tip_create(hwnd);
         ClientToScreen(hwnd, &pt);
-        if (panel_mouse_moved(pt) && (hit != g_panel_mouse || hit != g_panel_focus))
+        if (panel_mouse_moved(pt) && (hit != g_panel_mouse || (!g_start_sizes->modern && hit != g_panel_focus)))
         {
             KillTimer(hwnd, TIMER_HOVER_SUBMENU);
-            g_panel_mouse = hit;
-            panel_set_focus(hwnd, hit);
+            panel_mouse_on(hwnd, hit);
             SendMessageW(g_panel_tip, TTM_POP, 0, 0);
             if (g_start.hover_open && hit >= 0 && is_panel_submenu_item(&g_panel[hit])) start_hover_timer(hwnd);
         }
@@ -3759,9 +3942,8 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
     case WM_MOUSELEAVE:
         if (g_panel_sub >= 0) return 0;   /* the submenu has taken the mouse */
         KillTimer(hwnd, TIMER_HOVER_SUBMENU);
-        g_panel_mouse = -1;
         g_panel_mouse_known = FALSE;
-        panel_set_focus(hwnd, -1);
+        panel_mouse_on(hwnd, -1);
         return 0;
 
     case WM_LBUTTONDBLCLK:
@@ -3775,10 +3957,14 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         if (!g_startmenu_open) return 0;
         hit = panel_hit_test((short)LOWORD(lparam), (short)HIWORD(lparam));
         if (hit < 0) return 0;
+        panel_show_keys(hwnd, FALSE);
         if (is_panel_submenu_item(&g_panel[hit]))
             open_panel_submenu(hwnd, hit);
         else
+        {
             g_panel_press = hit;   /* the item runs when the button is released over it */
+            if (g_start_sizes->modern) InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     }
 
@@ -3787,6 +3973,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         int hit = panel_hit_test((short)LOWORD(lparam), (short)HIWORD(lparam)), pressed = g_panel_press;
 
         g_panel_press = -1;
+        if (pressed >= 0 && g_start_sizes->modern) InvalidateRect(hwnd, NULL, FALSE);
         if (g_startmenu_open && hit >= 0 && hit == pressed) execute_startmenu_command(g_panel[hit].cmd);
         return 0;
     }
@@ -3841,6 +4028,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT || wparam == VK_RIGHT || wparam == VK_TAB ||
             wparam == VK_HOME || wparam == VK_END)
         {
+            panel_show_keys(hwnd, TRUE);
             panel_key_move(hwnd, wparam);
             return 0;
         }
@@ -3925,10 +4113,11 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
         g_panel_corner.y = btn_rect->top;
         /* down to the taskbar: one that hides itself or is not kept on top takes nothing from the work area */
         g_panel_room = max(btn_rect->top - mi.rcWork.top, 0);
+        g_panel_wide = mi.rcWork.right - btn_rect->left;
         g_column[0].pos = g_column[1].pos = 0;
         panel_layout();
-        g_panel_focus = g_panel_mouse = -1;
-        g_panel_mouse_known = FALSE;
+        g_panel_focus = g_panel_mouse = g_panel_press = -1;
+        g_panel_mouse_known = g_panel_keys = FALSE;
 
         if (!g_startmenu_wnd)
         {
@@ -3944,7 +4133,7 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
             g_startmenu_wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                                               STARTMENU_WND_CLASS, NULL,
                                               WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                                              g_panel_corner.x, g_panel_corner.y - g_panel_size.cy, g_panel_size.cx, g_panel_size.cy,
+                                              panel_origin().x, panel_origin().y, g_panel_size.cx, g_panel_size.cy,
                                               tray_hwnd, NULL, wc.hInstance, NULL);
         }
 

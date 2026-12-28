@@ -780,6 +780,7 @@ static THEME_TASKBAR_SIZES modern_sizes =
 };
 
 static const THEME_TASKBAR_SIZES *taskbar_sizes;
+static BOOL start_panel;     /* the style draws the Start menu with two columns */
 
 /* the height of the bar in pixels at 96 DPI, 0 when the style does not name it */
 int theme_bar_height(void)
@@ -805,6 +806,7 @@ static void update_taskbar_sizes(void)
 {
     int height = theme_bar_height();
 
+    start_panel = style_has_start_panel();
     if (height)
     {
         modern_sizes.first_row = modern_sizes.plate_height = height;
@@ -819,6 +821,39 @@ const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void)
 {
     if (!taskbar_sizes) update_taskbar_sizes();
     return taskbar_sizes;
+}
+
+/* As on Windows XP, with every style that has no table of its own */
+static const THEME_START_SIZES classic_start_sizes =
+{
+    .left_width = 190, .right_width = 190,
+    .user_height = 64, .middle_height = 336, .more_height = 30, .footer_height = 40,
+    .client_row = 38, .program_row = 36, .program_row_small = 26, .place_row = 24, .separator = 6,
+    .client_icon = 32, .program_icon = 32, .program_icon_small = 16, .place_icon = 16,
+    .icon_left = 4, .icon_gap = 6, .place_icon_gap = 6, .more_left = 4,
+    .button_height = 28, .button_left = 6, .button_gap = 4, .button_right = 8, .button_space = 6,
+    .bold = TRUE,
+};
+
+/* From measurements on Windows 10 and 11, docs/FLUENT_START_MENU.md, section 3 */
+static const THEME_START_SIZES modern_start_sizes =
+{
+    .modern = TRUE,
+    .left_width = 320, .right_width = 256, .left_least = 200,
+    .user_height = 0, .middle_height = 336, .more_height = 57, .footer_height = 64,
+    .gap = 12, .room_above = 50,
+    .client_row = 40, .program_row = 40, .program_row_small = 36, .place_row = 36, .separator = 9,
+    .client_icon = 24, .program_icon = 24, .program_icon_small = 24, .place_icon = 24,
+    .icon_left = 12, .icon_gap = 20, .place_icon_gap = 12, .more_left = 12,
+    .margin = 8, .corner = 8,
+    .button_height = 40, .button_left = 8, .button_gap = 8, .button_right = 12, .button_space = 4,
+    .user_icon = 32,
+    .bold = FALSE,
+};
+
+const THEME_START_SIZES *theme_start_sizes(BOOL skinned)
+{
+    return !skinned && theme_taskbar_sizes() == &modern_sizes && start_panel ? &modern_start_sizes : &classic_start_sizes;
 }
 
 HTHEME theme_open(HWND hwnd, const WCHAR *classes)
@@ -916,7 +951,7 @@ void theme_reload(void)
     if (!IsThemeActive()) current_theme.has_visual_styles = FALSE;
     update_taskbar_sizes();
     /* the panel is for a style that draws it; Aero has always had it without */
-    if (!theme_is_visual_styles_active() || (taskbar_sizes == &modern_sizes && !style_has_start_panel()))
+    if (!theme_is_visual_styles_active() || (taskbar_sizes == &modern_sizes && !start_panel))
         current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
 }
 

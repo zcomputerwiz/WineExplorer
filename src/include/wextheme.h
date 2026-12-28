@@ -142,6 +142,25 @@ typedef struct
     BOOL clock_date;            /* the date under the time in the first row already, both at the right */
 } THEME_TASKBAR_SIZES;
 const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void);   /* the present style's, up to date after theme_reload() */
+/* The sizes of the Start menu with two columns, in pixels at 96 DPI. "modern" is the menu of a style with the modern bar
+ * (docs/FLUENT_START_MENU.md): it stands free above the bar, has round corners, the user at the bottom and a plate under the
+ * mouse apart from the frame of the keyboard. The names of the other members say what they are in both. */
+typedef struct _THEME_START_SIZES
+{
+    BOOL modern;
+    int left_width, right_width;                    /* the columns; the least with the modern menu, else where the style names none */
+    int left_least;                                 /* the left column of the modern menu on a narrow screen */
+    int user_height, middle_height, more_height, footer_height;     /* more_height is the lower part of the middle, "All Programs" */
+    int gap, room_above;                            /* to the bar and the edge of the screen; free above the menu */
+    int client_row, program_row, program_row_small, place_row, separator;
+    int client_icon, program_icon, program_icon_small, place_icon;
+    int icon_left, icon_gap, place_icon_gap, more_left;     /* in a row: to the picture, from it to the text; the text of "All Programs" */
+    int margin, corner;                             /* round the rows; of the menu */
+    int button_height, button_left, button_gap, button_right, button_space;     /* "Log Off": to the picture, to the text, after it, between two */
+    int user_icon;
+    BOOL bold;                                      /* the names of programs and buttons */
+} THEME_START_SIZES;
+const THEME_START_SIZES *theme_start_sizes(BOOL skinned);     /* the present style's; a skin has its own look and the sizes that go with it */
 int theme_bar_height(void);     /* of a style with the modern bar (Fluent), asked anew each time; 0 with all others */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */
 void theme_play_sound(const WCHAR *event_name);

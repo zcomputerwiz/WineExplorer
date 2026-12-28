@@ -336,6 +336,28 @@ def taskbar(prefix, colours):
 
 taskbar("", BAR_LIGHT)
 
+# ---- the Start menu (docs/FLUENT_START_MENU.md): the lines, the lower part, the plates of rows and buttons, the keyboard's frame ----
+MENU_LIGHT = {"menu": "#f2f2f2", "foot": "#eeeeee", "line": "#e0e0e0", "row": ("#fbfbfb", "#f9f9f9"), "button": ("#fafafa", "#f9f9f9"), "focus": "#1a1a1a"}
+
+
+def start_menu(prefix, colours):
+    for dpi, width in ((96, 1), (144, 2), (192, 2)):
+        across, down = (f'<rect width="{w}" height="{h}" fill="{colours["line"]}"/>' for w, h in ((8, width), (width, 8)))
+        picture(f"{prefix}STARTLINE{dpi}", 1, width, [f'<rect width="1" height="{width}" fill="{colours["line"]}"/>'])
+        picture(f"{prefix}STARTPLACES{dpi}", 8, 1, [f'<rect width="8" height="1" fill="{colours["menu"]}"/>' + down])
+        picture(f"{prefix}STARTFOOTER{dpi}", 1, 8, [f'<rect width="1" height="8" fill="{colours["foot"]}"/>' + across])
+    for dpi, width in ((96, 2), (120, 2), (144, 3), (192, 4)):
+        def round_box(fill): return f'<rect width="19" height="19" rx="{dpi / 24}" fill="{fill}"/>'
+        nothing = plate(dpi, None, None)
+        frame = f'<rect x="{width / 2}" y="{width / 2}" width="{19 - width}" height="{19 - width}" rx="{dpi / 24 - width / 2}" fill="none" stroke="{colours["focus"]}" stroke-width="{width}"/>'
+        hot, pressed = colours["row"]
+        picture(f"{prefix}STARTROW{dpi}", 19, 19, [nothing, round_box(hot), round_box(pressed), nothing, frame])
+        hot, pressed = colours["button"]
+        picture(f"{prefix}STARTFOOT{dpi}", 19, 19, [nothing, round_box(hot), round_box(pressed)])
+
+
+start_menu("", MENU_LIGHT)
+
 # ---- the dark look: programs ask for it with SetWindowTheme, L"DarkMode_Explorer" or L"DarkMode_CFD" for boxes with a border ----
 picture("DARKBUTTON", 13, 11, [
     box(1, 1, 11, 9, "#333333", "#9b9b9b", "#8b8b8b", radius=3.5),
