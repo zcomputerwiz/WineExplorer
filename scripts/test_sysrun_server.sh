@@ -11559,8 +11559,8 @@ rv_s0()
 {
     local rc=0
     (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=err+all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
-        "$RV/b284probe${RVB:-64}.exe" "$@" </dev/null 2>"$ROOT/b284-s0.err") > "$ROOT/b284-s0.out.$BASHPID" || rc=$?
-    echo "$(date +%T) $* (${RVB:-64} bit): status $rc" > "$ROOT/b284-s0.rc"
+        "$RV/b284probe${RV_WIDTH:-64}.exe" "$@" </dev/null 2>"$ROOT/b284-s0.err") > "$ROOT/b284-s0.out.$BASHPID" || rc=$?
+    echo "$(date +%T) $* (${RV_WIDTH:-64} bit): status $rc" > "$ROOT/b284-s0.rc"
     tr -d '\r' < "$ROOT/b284-s0.out.$BASHPID"; rm -f "$ROOT/b284-s0.out.$BASHPID"
 }
 rv_user() { local u="$1"; shift; wine_as "$u" "$RVP" "$@" 2>/dev/null | tr -d '\r'; }
@@ -11598,7 +11598,7 @@ rv_serve "$STD" rpc WexB284A 240
 rv_serve "$STD" rpc WexB284O 240 'D:(A;;GA;;;OW)(A;;GA;;;SY)'
 # (rpc= is RpcMgmtIsServerListening, in Wine a presence check without a connection; rpclevel= is a real call)
 rv_expect b284_t1_session0_calls_the_users_endpoint '^rpclevel=[0-9]+ system=1 status=0$' "$(rv_s0 call-rpc WexB284A)"
-rv_expect b284_t1_32bit_session0_client '^rpclevel=[0-9]+ system=1 status=0$' "$(RVB=32 rv_s0 call-rpc WexB284A)"
+rv_expect b284_t1_32bit_session0_client '^rpclevel=[0-9]+ system=1 status=0$' "$(RV_WIDTH=32 rv_s0 call-rpc WexB284A)"
 rv_expect b284_t1_the_users_own_descriptor '^rpclevel=[0-9]+ system=1 status=0$' "$(rv_s0 call-rpc WexB284O)"
 # T4b (the orchestrator's): two connections back to back to one endpoint (the second may find no free instance for
 # a moment, while the server makes its next one), and two at once
@@ -11606,7 +11606,7 @@ OUT="$(rv_s0 call-rpc WexB284A; rv_s0 call-rpc WexB284A)"
 [ "$(grep -c '^rpclevel=1 system=1 status=0$' <<<"$OUT")" = 2 ] || { echo "$OUT" >&2; rv_log; fail b284_t4b_back_to_back_connections; }
 ok b284_t4b_back_to_back_connections
 rv_s0 call-rpc WexB284A > "$ROOT/b284-t4b-1.out" & RVJ=$!
-OUT="$(RVB=32 rv_s0 call-rpc WexB284A)"; wait "$RVJ"
+OUT="$(RV_WIDTH=32 rv_s0 call-rpc WexB284A)"; wait "$RVJ"
 [ "$(cat "$ROOT/b284-t4b-1.out"; echo "$OUT")" ] && [ "$( { cat "$ROOT/b284-t4b-1.out"; echo "$OUT"; } | grep -c '^rpclevel=1 system=1 status=0$')" = 2 ] ||
     { cat "$ROOT/b284-t4b-1.out" >&2; echo "$OUT" >&2; rv_log; fail b284_t4b_two_connections_at_once; }
 ok b284_t4b_two_connections_at_once
@@ -11687,7 +11687,7 @@ sleep 1
 # (the serving probe's file is written by a Windows program: CRLF)
 rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*csession=0 pid=[0-9]+$' \
     "$(tr -d '\r' < "$ROOT/b284-$STD-lrpc\\WexB284P.out")"
-rv_expect b284_t1_32bit_pipe_client '^open=0 ' "$(RVB=32 rv_s0 call-pipe 'lrpc\WexB284P')"
+rv_expect b284_t1_32bit_pipe_client '^open=0 ' "$(RV_WIDTH=32 rv_s0 call-pipe 'lrpc\WexB284P')"
 # not lrpc\: never looked for in a session
 rv_serve "$STD" pipe WexB284Plain 240
 rv_expect b284_r6_names_outside_lrpc_are_not_bridged '^open=2 ' "$(rv_s0 call-pipe WexB284Plain)"
@@ -11721,7 +11721,7 @@ ok b284_t5_poll_sees_the_endpoint_within_two_polls
 # WaitNamedPipe; an end nobody claims is closed after 5 s (logged once), which frees the user's one instance
 rv_serve "$STD" pipe 'lrpc\WexB284T9' 240
 rv_expect b284_t9_plain_open_busy_once_then_success '^plain first=231 wait=0 second=0$' "$(rv_s0 plain 'lrpc\WexB284T9')"
-rv_expect b284_t9_32bit_plain_open '^plain first=231 wait=0 second=0$' "$(RVB=32 rv_s0 plain 'lrpc\WexB284T9')"
+rv_expect b284_t9_32bit_plain_open '^plain first=231 wait=0 second=0$' "$(RV_WIDTH=32 rv_s0 plain 'lrpc\WexB284T9')"
 rv_expect b284_t9_abandoned_open '^plain first=231 wait=0 abandoned$' "$(rv_s0 abandon 'lrpc\WexB284T9')"
 grep -aq 'WexB284T9: a connected end nobody claimed within 5 s was closed' "$ROOT/session0.log" ||
     { rv_log; fail b284_t9_unclaimed_end_closed_and_logged; }
