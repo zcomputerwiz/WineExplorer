@@ -5086,7 +5086,9 @@ window; nothing was added to it.
 - `dlls/winex11.drv/secure.c` (new), `x11drv_main.c`, `x11drv.h`, `window.c`, `Makefile.in`: a process on the desktop named
   `Winlogon` (other than `explorer.exe`, the desktop manager) takes a dimmed snapshot of the screen when the driver loads
   and, before its first window, covers the screen with a full-screen override-redirect window and grabs the keyboard and
-  the pointer; its windows are not managed. Nothing else changes in the driver.
+  the pointer; its windows are not managed. Nothing else changes in the driver. Since 2026-12-27 (`claude/prompt-pointer`,
+  BINT-160) the pointer is grabbed for the root window, so that each window shows its own cursor, and the covering window has
+  an arrow; before, the pointer was the X server's cross.
 "Gated" means: only while the launcher-started server has the system role and elevation is enforced (`sysrun_desktops_enforced()`);
 otherwise stock behavior. Project programs: `programs/wexelevate` (makes `WinSta0\Winlogon`, switches, policy values) and
 `programs/consent` (`/secure`, `/ppid`).
