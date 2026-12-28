@@ -22,7 +22,8 @@ static double luminance(COLORREF color)
     return 0.2126 * red * red + 0.7152 * green * green + 0.0722 * blue * blue;
 }
 
-/* a contrast of 3 to 1, the least that large text and the parts of a window need */
+/* A contrast of 3 to 1, the least for large text; small text should have 4.5. It decides when a colour has to be replaced, and a
+ * theme's own colours stay unless they are really bad. */
 BOOL theme_readable(COLORREF text, COLORREF back)
 {
     double a = luminance(text) + 0.05, b = luminance(back) + 0.05;
