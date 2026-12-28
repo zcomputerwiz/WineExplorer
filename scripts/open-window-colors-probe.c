@@ -16,9 +16,8 @@ static const struct { const char *name; int index; COLORREF color; } colors[] =
     { "face-text",    COLOR_BTNTEXT,       RGB(0xff, 0x00, 0xff) },
     { "window",       COLOR_WINDOW,        RGB(0x00, 0x10, 0x50) },
     { "window-text",  COLOR_WINDOWTEXT,    RGB(0xff, 0xff, 0x00) },
-    { "caption",      COLOR_ACTIVECAPTION, RGB(0x50, 0x00, 0x10) },
-    { "caption-text", COLOR_CAPTIONTEXT,   RGB(0x00, 0xff, 0xf0) },
-    { "link",         COLOR_HOTLIGHT,      RGB(0xff, 0x90, 0x10) },
+    { "select",       COLOR_HIGHLIGHT,     RGB(0x50, 0x00, 0x10) },
+    { "select-text",  COLOR_HIGHLIGHTTEXT, RGB(0x00, 0xff, 0xf0) },
 };
 
 static void print_color( const char *name, COLORREF color )

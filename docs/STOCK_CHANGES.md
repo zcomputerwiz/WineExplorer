@@ -14276,3 +14276,10 @@ takes a path from its caller could be talked into writing where the caller may n
   change; the server's raised access does not come back. The services on the list have no protection from it; they must check their callers.
 - Suite: `s0_svcgroup` (new: the group, the saved group, root's /proc entries), `c3_std` (the session's LocalSystem service cannot write the machine root and
   keeps the saved group only), `c7_sched`; `installer/tests/session0-guest.sh` for two users on an installed machine.
+
+## comctl32: a tooltip follows the system colors (BINT-149, Wine branch `claude/tooltip-colors`, 2026-12-27)
+
+- `dlls/comctl32/tooltips.c`: a tooltip took the system's colors when it was made and with WM_SETTINGCHANGE only. It takes them at WM_SYSCOLORCHANGE and WM_THEMECHANGED too, and colors that the program
+  has set (`TTM_SETTIPBKCOLOR`, `TTM_SETTIPTEXTCOLOR`) stay; before, WM_SETTINGCHANGE replaced them. Measured on Windows 11: version 5 follows at once, a program's own colors stay in 5 and 6.
+- Different from Windows 11: there version 6 keeps the colors it was made with, but its tips are drawn by the theme, which Windows 11 always has. Ours follows, because version 6 also runs without a visual style here.
+- Test: `dlls/comctl32/tests/tooltips.c` (`test_system_colors`).

@@ -230,12 +230,12 @@ rm "$OUT/ask"; steps dismiss "$box"
 till 30 '[ -s "$OUT/exit" ]'; [ "$(cat "$OUT/exit" 2>/dev/null)" = "exit: 0" ] && ok "Explorer ends in good order" || bad "Explorer: $(cat "$OUT/exit" 2>/dev/null) ($OUT/panel.log)"
 rm -f "${OUT:?}/exit"; open_panel; steps size 900 640 show; page "and opens again" "Control Panel"
 
-# high contrast: the left pane's links can be read. In the pane's part of the picture there is the theme's link colour and not
-# the blue for light windows (RGB 33, 93, 198); here, and in My Computer, which has a group of each kind and plain text
+# high contrast: the left pane's links can be read. In the pane's part of the picture there are the theme's text colour and
+# the two of a selection (the first heading), as on Windows XP, and not the blue for light windows (RGB 33, 93, 198); here, and in My Computer, which has a group of each kind and plain text
 colors() { import -window root -crop 212x420+8+128 +repage "$OUT/$1.png"; convert "$OUT/$1.png" -depth 8 txt:- | grep -oiE '#[0-9a-f]{6}' | sort | uniq -c >"$OUT/$1.txt"; }
 readable() {
     colors "$2"
-    grep -qi '#75E9FC' "$OUT/$2.txt" && ! grep -qi '#215DC6' "$OUT/$2.txt" && ok "$1" || bad "$1 ($OUT/$2.png)"
+    grep -qi '#FFFFFF' "$OUT/$2.txt" && grep -qi '#8EE3F0' "$OUT/$2.txt" && grep -qi '#263B50' "$OUT/$2.txt" && ! grep -qi '#215DC6' "$OUT/$2.txt" && ok "$1" || bad "$1 ($OUT/$2.png)"
 }
 dir=$WINEPREFIX/drive_c/windows/Resources/Themes; [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes; mkdir -p "$dir"
 cp "$SELF_DIR/../../src/resources/themes/HighContrastBlack.theme" "$SELF_DIR/../../src/resources/themes/Classic.theme" "$dir/"

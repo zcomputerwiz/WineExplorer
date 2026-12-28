@@ -61,6 +61,7 @@ new_there() { local p=$1 c n; shift; for c in "$@"; do n=$(pixels after "$(color
 old_gone list window; new_there list window window-text
 n=$(pixels after 0E3DB6 $list); [ "$n" = 0 ] && ok "list: no heading in the blue for a white window" || bad "list: $n pixels of a heading are blue on the dark window"
 old_gone bars face; new_there bars face face-text
-new_there pane window caption caption-text link
+# as on Windows XP: the first group in the color of a selection, the others in that of a button, the links as text in a window
+old_gone pane face select; new_there pane window window-text select select-text face face-text
 [ $RC = 0 ] && echo "PASS x11 open window colors, $BITS bit" || echo "FAIL x11 open window colors, $BITS bit"
 exit $RC
