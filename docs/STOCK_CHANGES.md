@@ -6983,8 +6983,7 @@ page, so a 1 TB reservation needs 256 MB of it: every Chromium and Edge renderer
 and kept about 340 MB of zero-filled table resident, which a release wrote again. Renderers now hold about 40 MB of
 anonymous memory instead of about 430 MB (`docs/PREFETCH_SERVICE.md`, section 10). Test: `dlls/ntdll/tests/virtual.c`
 (`test_large_reservation`: 64 GB reserved, pages committed across 4 GB table blocks, decommitted, released and reserved
-again; measured on Windows 11, one `todo_wine` for the region size after a full decommit, which Wine already reported
-split before this change).
+again; measured on Windows 11; the region size after a full decommit, which Wine reported split then, is right by now).
 
 2026-11-24 (UWP, Wine branch `claude/staterepository-11.22`, Windows App SDK / Notepad):
 - `dlls/dxgi/factory.c`, `dxgi_private.h`, `tests/dxgi.c`: `RegisterAdaptersChangedEvent` and `UnregisterAdaptersChangedEvent` follow Windows 11 (measured by Integration): a per-factory list of (cookie, duplicated event handle), cookies from 1; NULL event or cookie and the same event twice give DXGI_ERROR_INVALID_CALL, a bad handle E_OUTOFMEMORY, an unknown or repeated cookie DXGI_ERROR_NOT_FOUND; the event is never signaled; the factory releases what is left. New test `test_factory_adapters_changed_event`. The composition engine of the Windows App Runtime logs a failure when the registration fails.
@@ -14501,3 +14500,13 @@ takes a path from its caller could be talked into writing where the caller may n
   covers no monitor's work area.
 - Test: `scripts/wexbuild-root/wayland-menu-glass.sh`, `x11-menu-glass.sh`.
 - Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone. The list of a combo box: `test_combo_listbox_styles` in user32's and comctl32's `combo.c`.
+
+## ntdll, wow64: four more functions are system calls (Wine branch `claude/ntdll-virtual-syscalls`, 2026-12-28)
+
+- `dlls/ntdll/alpc.c`, `rtl.c`, `ntdll.spec`, `ntsyscalls.h` (generated), `signal_arm64ec.c`, `unix/alpc.c`, `unix/system.c`, `dlls/wow64/syscall.c`, `system.c`, `struct32.h`, `include/winternl.h`:
+  `NtAlpcQueryInformation`, `NtAlpcCreateSecurityContext`, `NtAlpcDeleteSecurityContext` and `NtQueryWnfStateData`, all WineExplorer's own, were ordinary functions in `ntdll.dll`. On Windows 11 they
+  are system calls in 64 and 32 bit, and some programs read the first bytes of ntdll's functions. They moved to the Unix side with what they do unchanged (basic information only, a counter as the
+  context handle, no state ever published).
+- `ntdll.spec`: `ZwAssociateWaitCompletionPacket`, `ZwCancelWaitCompletionPacket`, `ZwCreateWaitCompletionPacket` and `ZwQueryWnfStateData`, which Windows exports too.
+- Test: `dlls/ntdll/tests/virtual.c` (18 failures in 64 bit and 17 in 32 bit before, none now; our own `Nt...Wex...` helpers are left out, since Windows has none), `dlls/ntdll/tests/alpc.c`
+  (`test_port_information`, new; passes on Windows 11 in 64 and 32 bit). The test compares with the `ntdll.dll` in the prefix, so a prefix of an older build fails in 32 bit until it is updated.

@@ -131,6 +131,7 @@ msxml3:xmlview                   0    0
 msxml6:domdoc                    0    0
 msxml6:saxreader                 0    0
 msxml6:xmldom                    0    0
+ntdll:alpc                       0    0
 ntdll:file                       0    0   core user
 ntdll:info                       0    0   core
 ntdll:om                         0    0   core
@@ -138,6 +139,7 @@ ntdll:reg                        0    0   core
 ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
+ntdll:virtual                    0    0
 ole32:compobj                    0    0
 qmgr:enum_files                  0    0
 qmgr:enum_jobs                   0    0
