@@ -79,7 +79,7 @@ family() { wine "Z:$run/probe$1.exe" family "$fam" | sed 's/Wex\.Staged_\([0-9]\
 package() { wine "Z:$run/probe$1.exe" package "$2"; }
 # into a file: a program that stays has the output open, and a pipe would wait for its end
 start() { timeout --kill-after=10s 120s "$build/wine" "Z:$run/probe64.exe" start "$fam!App" > "$run/start.txt" 2>> "$run/errors.log" < /dev/null; tr -d '\r' < "$run/start.txt" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x64__[0-9a-z]*/\1/'; }
-running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do tr '\0' '\n' < "${f%cmdline}environ" 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo x; done | wc -l; }
+running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do { tr '\0' '\n' < "${f%cmdline}environ"; } 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo x; done | wc -l; }
 let_go() { rm -f "$hold"; for _ in $(seq 40); do [ "$(running)" = 0 ] && break; sleep 0.25; done; }
 fresh() { let_go; for f in "$catalog"/Wex.Staged_*; do [ -e "$f" ] && { f=$(basename "$f"); drop "${f%.wex*}" > /dev/null; }; done; rm -f "$catalog"/Wex.Staged_*; rm -rf "$store"/Wex.Staged_*; }
 
@@ -252,6 +252,21 @@ if [ -z "${STAGED_OLD_SERVER:-}" ]; then
 fi
 fresh; put v2 > /dev/null
 want 'the Start menu has one entry' 1 eval 'find "$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/Microsoft/Windows/Start Menu" -name "*.lnk" | grep -ci staged'
+
+note '== packages of every user: cut off, and finished by the next deployment of an administrator'
+fresh; ucatalog=$catalog; ustore=$store
+catalog="$WINEPREFIX/drive_c/ProgramData/WineExplorer/appx-catalog"; store="$WINEPREFIX/drive_c/Program Files/WindowsApps"; mkdir -p "$catalog" "$store"
+want 'version 1 for every user' 0 put --all-users v1
+want 'it starts' 'start 1' start
+want 'version 2, cut off' 99 cut_off 3 install --development --all-users "Z:$run/v2.appx"
+want 'both are registered' '1 2' versions
+for w in 64 32; do want "the family, $w bit" 'get 0: 2|find 0: 2' family $w; done
+[ -n "${STAGED_OLD_SERVER:-}" ] || want 'version 2 starts' 'start 2' start
+menu; want 'a user leaves it as it is' '1 2' versions
+want 'the next deployment' 0 put --all-users v2
+want 'finishes it' '2|2' eval 'echo "$(versions)|$(folders)"'
+wine wexappx uninstall --all-users "$two" > /dev/null; want 'removed' '|' eval 'echo "$(versions)|$(folders)"'
+catalog=$ucatalog; store=$ustore
 
 note '== records that others have written'
 fresh; put v1 > /dev/null; cp "$catalog/$one.wexappx" "$run/one"; put v2 > /dev/null; cp "$catalog/$two.wexappx" "$run/two"

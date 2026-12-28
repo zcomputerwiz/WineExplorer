@@ -2318,6 +2318,22 @@ static BOOL higher_is_staged( const WCHAR *catalog, const WCHAR *full_name, ULON
     return ret;
 }
 
+/* A package that was installed for every user is no longer only staged for this one (ProvisionPackageForAllUsersAsync after
+ * StagePackageAsync). The elevated copy leaves the user's things alone, so the user's own run does it. */
+static void remove_provisioned(void)
+{
+    WCHAR store[MAX_PATH], catalog[MAX_PATH], machine_catalog[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+
+    if (!get_store_dir( store, ARRAY_SIZE(store), FALSE ) || !get_catalog_dir( catalog, ARRAY_SIZE(catalog), FALSE ) ||
+        !get_catalog_dir( machine_catalog, ARRAY_SIZE(machine_catalog), TRUE ))
+        return;
+    lock_installations( INFINITE );
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count; i++) if (has_record( machine_catalog, names[i], FALSE )) remove_staged( catalog, store, names[i], NULL );
+    free( names );
+}
+
 /* may the package with this version take the place of the others? 0, or the error of the deployment */
 static int check_versions( const struct version *versions, unsigned int count, ULONGLONG number, BOOL any_version, BOOL end_programs )
 {
@@ -3104,17 +3120,26 @@ int __cdecl wmain( int argc, WCHAR **argv )
         {
             DWORD code = 1, err = run_elevated( &code );
 
-            if (err == ERROR_CANCELLED) return fail( L"the installation for all users was not allowed" );
+            if (err == ERROR_CANCELLED)
+            {
+                fail( L"the installation for all users was not allowed" );
+                return ERROR_CANCELLED;
+            }
             if (err == ERROR_NOT_SUPPORTED)
-                return fail( L"installing for all users requires elevation, which is not available here (an administrator, "
-                             L"and the elevation broker, are needed)" );
+            {
+                fail( L"installing for all users requires elevation, which is not available here (an administrator, "
+                      L"and the elevation broker, are needed)" );
+                return ERROR_ELEVATION_REQUIRED;
+            }
             if (err) return fail( L"the installation for all users could not be started (error %lu)", err );
+            if (!code) remove_provisioned();
             return code;
         }
         if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
         if (!machine) lock_installations( INFINITE );
         ret = install( argv[argc - 1], flags );
         CoUninitialize();
+        if (!ret && machine && !elevation_enforced()) remove_provisioned();   /* no elevated copy: this is the user's run */
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
     }
