@@ -1828,9 +1828,10 @@ static BOOL store_record( const WCHAR *catalog, const WCHAR *full_name, BOOL sta
     return ret;
 }
 
-/* a copy of a record without the x-replaces lines (gone_only: only without those that name a package which is no longer
- * there) and, without_dependencies, without the dependency lines. There is room for MAX_RECORD_CHARS. */
-static WCHAR *copy_record( const WCHAR *catalog, const WCHAR *text, BOOL gone_only, BOOL without_dependencies )
+/* A copy of a record without the x-replaces lines and, without_dependencies, without the dependency lines. With published, the
+ * package that is about to take the place of this record's: only without the lines that name it, or a package which is no longer
+ * there. There is room for MAX_RECORD_CHARS. */
+static WCHAR *copy_record( const WCHAR *catalog, const WCHAR *text, const WCHAR *published, BOOL without_dependencies )
 {
     const WCHAR *line, *next;
     WCHAR *copy = calloc( MAX_RECORD_CHARS, sizeof(WCHAR) ), name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
@@ -1846,9 +1847,9 @@ static WCHAR *copy_record( const WCHAR *catalog, const WCHAR *text, BOOL gone_on
         if (without_dependencies && !wcsncmp( line, L"dependency\t", 11 )) continue;
         if (!wcsncmp( line, L"x-replaces\t", 11 ))
         {
-            if (!gone_only || end - line - 11 >= ARRAY_SIZE(name)) continue;
+            if (!published || end - line - 11 >= ARRAY_SIZE(name)) continue;
             lstrcpynW( name, line + 11, end - line - 11 + 1 );
-            if (!has_record( catalog, name, FALSE )) continue;
+            if (!wcsicmp( name, published ) || !has_record( catalog, name, FALSE )) continue;
         }
         if (used + (next - line) >= MAX_RECORD_CHARS)
         {
@@ -2351,18 +2352,19 @@ static BOOL publish_record( const WCHAR *catalog, const WCHAR *full_name, const 
     BOOL ret = FALSE;
 
     /* Two packages must not name each other: version 2 has taken the place of version 1 once, and version 1 comes back
-     * (--any-version). So the old records forget what is gone first. */
+     * (--any-version), or is still there, because a program of it ran until now. So the old records forget it first, and what is
+     * gone. */
     for (i = 0; i < count; i++)
     {
         if (!(old = load_record( catalog, versions[i].full_name, FALSE ))) continue;   /* it replaces nobody */
-        copy = copy_record( catalog, old, TRUE, FALSE );
+        copy = copy_record( catalog, old, full_name, FALSE );
         ret = copy && (!wcscmp( copy, old ) || store_record( catalog, versions[i].full_name, FALSE, copy ));
         free( copy );
         free( old );
         if (!ret) return FALSE;
     }
     step( 1 );
-    if (!(copy = copy_record( catalog, text, FALSE, FALSE ))) return FALSE;
+    if (!(copy = copy_record( catalog, text, NULL, FALSE ))) return FALSE;
     ret = TRUE;
     for (i = 0; i < count && ret; i++) ret = append_record( copy, L"x-replaces\t%s\n", versions[i].full_name );
     ret = ret && wex_record_check( copy, wcslen( copy ), &name, &root, &root_rel ) &&
@@ -2485,6 +2487,7 @@ static int install( const WCHAR *package, unsigned int flags )
      * (docs/uwp/PACKAGE_UPDATES.md) */
     stage_only = (flags & INSTALL_BESIDE) && !manifest.framework;
     finish_updates( machine, end_programs ? full_name : NULL );
+    step( 6 );
     /* a package for every user can use only what every user has: its dependencies are in the machine catalog too */
     for (i = 0; machine && i < manifest.dep_count; i++)
     {
@@ -2727,6 +2730,7 @@ static int register_package( const WCHAR *name, unsigned int flags )
     if (!get_store_dir( store, ARRAY_SIZE(store), FALSE ) || !get_catalog_dir( catalog, ARRAY_SIZE(catalog), FALSE ) ||
         !get_catalog_dir( machine_catalog, ARRAY_SIZE(machine_catalog), TRUE ))
         return fail( L"the package directories are not known" );
+    finish_updates( FALSE, NULL );
     if (valid_full_name( name )) wcscpy( full_name, name );
     else
     {
@@ -2759,7 +2763,7 @@ static int register_package( const WCHAR *name, unsigned int flags )
             return ERROR_INSTALL_PACKAGE_NOT_FOUND;
         }
     }
-    finish_updates( FALSE, end_programs ? full_name : NULL );
+    if (end_programs) finish_updates( FALSE, full_name );
     if (!has_record( catalog, full_name, TRUE ))
     {
         if (has_record( catalog, full_name, FALSE ) || has_record( machine_catalog, full_name, FALSE ))
@@ -2782,7 +2786,7 @@ static int register_package( const WCHAR *name, unsigned int flags )
     if (ret) goto done;
     ret = 1;
     /* what it needs can have gone since, or have a newer version */
-    if (!(record = copy_record( catalog, text, FALSE, TRUE ))) goto done;
+    if (!(record = copy_record( catalog, text, NULL, TRUE ))) goto done;
     for (i = 0; i < manifest.dep_count; i++)
     {
         if (!resolve_dependency( &manifest, &manifest.deps[i], resolved, ARRAY_SIZE(resolved) ))
@@ -2819,6 +2823,7 @@ done:
 static int remove_package( const WCHAR *full_name, BOOL machine )
 {
     WCHAR store[MAX_PATH], catalog[MAX_PATH], target[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    BOOL replaced = FALSE;
     unsigned int count, i;
     int ret;
 
@@ -2837,14 +2842,20 @@ static int remove_package( const WCHAR *full_name, BOOL machine )
     }
     catalog_names( catalog, FALSE, &names, &count );
     for (i = 0; i < count; i++)
-        if (wcsicmp( names[i], full_name ) && same_family( names[i], full_name ) &&
-            package_replaces( catalog, full_name, names[i] ) && !package_replaces( catalog, names[i], full_name ))
-            uninstall( names[i], machine );
+    {
+        BOOL by_other;
+
+        if (!wcsicmp( names[i], full_name ) || !same_family( names[i], full_name )) continue;
+        by_other = package_replaces( catalog, names[i], full_name );
+        if (by_other) replaced = TRUE;
+        else if (package_replaces( catalog, full_name, names[i] )) uninstall( names[i], machine );
+    }
     free( names );
     if (!(ret = uninstall( full_name, machine )))
     {
-        /* a framework has other versions beside it, and none is only staged; what is staged of an application goes with it */
-        remove_staged( catalog, store, full_name, NULL );
+        /* What is staged of an application goes with the installed version, and not with one that was only still there because it
+         * ran. A framework has other versions beside it, and none is only staged. */
+        if (!replaced) remove_staged( catalog, store, full_name, NULL );
     }
     return ret;
 }

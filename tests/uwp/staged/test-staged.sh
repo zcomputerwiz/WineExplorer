@@ -238,6 +238,19 @@ for n in 1 2 3 4 5; do
   want "step $n: after the menu run" "$counts" versions
   want "step $n: what starts then" "start $counts" start
 done
+# version 1 was still there, because it ran, and comes back: its program ends after the look at what was cut off (step 6)
+fresh; put v1 > /dev/null; put --beside v2 > /dev/null; WEXAPPX_STOP=3 wine wexappx-stop register "$two" > /dev/null
+if [ -z "${STAGED_OLD_SERVER:-}" ]; then
+  mv "$catalog/$two.wexappx" "$run/kept"; touch "$hold"; start > /dev/null; mv "$run/kept" "$catalog/$two.wexappx"
+  rm -f "$flags/go" "$flags/waiting"
+  WEXAPPX_WAIT=6 WEXAPPX_STOP=3 wine wexappx-stop install --development --any-version "Z:$run/v1.appx" > "$run/last.txt" & job=$!
+  for _ in $(seq 200); do [ -e "$flags/waiting" ] && break; sleep 0.1; done
+  let_go; touch "$flags/go"; wait $job; want 'version 1 comes back while it is still there, cut off' 99 echo $?
+  want 'both are there' '1 2' versions
+  want 'version 1 counts' 'start 1|get 0: 1|find 0: 1' eval 'echo "$(start)|$(family 64)"'
+  menu; want 'and stays' '1|1' eval 'echo "$(versions)|$(folders)"'
+fi
+fresh; put v2 > /dev/null
 want 'the Start menu has one entry' 1 eval 'find "$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/Microsoft/Windows/Start Menu" -name "*.lnk" | grep -ci staged'
 
 note '== records that others have written'
@@ -256,6 +269,11 @@ if [ -z "${STAGED_OLD_SERVER:-}" ]; then
   lay '' "$one"; for i in 3 4 5 6 7 8 9; do cp "$catalog/$one.wexappx" "$catalog/${one/_1.0.0.0_/_$i.0.0.0_}.wexappx"; done
   want 'more versions than are looked at' 'start 0xd0000035' start
 fi
+lay '' "$one"; plain "$run/two" | sed 's/_2\.0\.0\.0_/_3.0.0.0_/' | iconv -t UTF-16LE > "$catalog/$three.wexstaged"; mkdir -p "$store/$three"
+want 'an old version that is only still there is removed' 0 drop "$one"
+want 'and what is staged stays, as the installed version does' '2 (3)|2 3' eval 'echo "$(versions)|$(folders)"'
+want 'the installed one is removed' 0 drop "$two"
+want 'and the staged one with it' '|' eval 'echo "$(versions)|$(folders)"'
 lay '' "$two"; rm "$catalog/$one.wexappx"; want 'a record that names itself is corrupt' 'path 1168 staged 1168 open 1168' package 64 "$two"
 
 "$WINESERVER" -k; "$WINESERVER" -w
