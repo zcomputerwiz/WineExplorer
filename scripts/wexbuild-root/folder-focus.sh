@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # folder-focus.sh: a folder window that becomes active again gives the keyboard back to the part that had it (BINT-178): after a
-# question of its own, after another program, after it was minimized; the files, the address, the folder tree and the search. No VM.
+# question of its own, after another program, after it was minimized; the files, the address, the folder tree, the search
+# and the Control Panel by category. No VM.
 # W: the Wine build under test. OUT, WINEPREFIX. WAYLAND=1: in the Wayland session (COMP, WEXCOMP_SRC). The last line is PASS or FAIL. Three minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/folderfocus-out}; export WINEPREFIX=${WINEPREFIX:-/root/folderfocus-pfx}
@@ -125,5 +126,25 @@ has "Enter opens the folder that was found: its files" "$LIST"
 case $(probe focus) in "$LIST") bad "a new window with the Search Companion: the folder behind it has the keyboard";; CabinetWClass*) ok "a new window with the Search Companion: $(probe focus)";; *) bad "no new window with the Search Companion: $(probe focus)";; esac
 probe press 100; sleep 3
 has "Back from there: the files" "$LIST"
+# the Control Panel by category: its page lies over the icons, which must not have the keyboard then
+probe press 204; sleep 2; probe press 204; sleep 2
+(timeout 300 ./wine explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-08002B30309D}' >/dev/null 2>&1 7>&- &); sleep 8
+PAGE="CabinetWClass ControlPanelCategories"
+has "the Control Panel by category: the page" "$PAGE"
+notepad; key alt+Tab
+has "switched back from Notepad: the page" "$PAGE"
+no_notepad
+has "Notepad has ended: the page" "$PAGE"
+probe show 6; sleep 1; key alt+Tab; sleep 1
+case $(probe focus) in *"in a menu"*) key Escape; key Escape; key Escape;; esac
+has "minimized and restored: the page" "$PAGE"
+key F3; sleep 1; click $(probe place Edit SearchCompanionContent)
+has "a click into the Search Companion beside the page" "CabinetWClass Edit"
+probe press 103; sleep 2
+has "the Search Companion is closed: the page" "$PAGE"
+probe press 102; sleep 3
+has "from the page to another folder: its files" "$LIST"
+probe press 100; sleep 3
+has "and Back: the page" "$PAGE"
 [ $RC = 0 ] && echo "PASS folder-focus" || echo "FAIL folder-focus"
 exit $RC
