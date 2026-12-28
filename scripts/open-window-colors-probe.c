@@ -42,6 +42,17 @@ static BOOL CALLBACK show_part( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+static BOOL CALLBACK show_calendar( HWND hwnd, LPARAM lparam )
+{
+    WCHAR name[64];
+
+    if (!lparam) return EnumChildWindows( hwnd, show_calendar, 1 ), TRUE;
+    if (!GetClassNameW( hwnd, name, ARRAYSIZE(name) ) || wcscmp( name, MONTHCAL_CLASSW )) return TRUE;
+    show_part( hwnd, 0 );
+    if (IsWindowVisible( hwnd )) print_color( "month", SendMessageW( hwnd, MCM_GETCOLOR, MCSC_MONTHBK, 0 ) );
+    return TRUE;
+}
+
 int main( int argc, char **argv )
 {
     const char *step = argc > 1 ? argv[1] : "";
@@ -69,6 +80,7 @@ int main( int argc, char **argv )
         EnumChildWindows( hwnd, show_part, 0 );
         return 0;
     }
-    fprintf( stderr, "usage: open-window-colors-probe colors | set | window\n" );
+    if (!strcmp( step, "calendar" )) return !EnumWindows( show_calendar, 0 );
+    fprintf( stderr, "usage: open-window-colors-probe colors | set | window | calendar\n" );
     return 2;
 }

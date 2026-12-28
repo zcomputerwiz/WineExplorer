@@ -13427,8 +13427,9 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/comctl32/monthcal.c`: both controls kept the system's colors from their creation. At WM_SYSCOLORCHANGE a month calendar of version 6 takes the new ones, unless the program
   has set one of its colors; version 5 keeps the old ones, as on Windows 11. The calendar of a date picker is a window of its own and gets the message too.
 - `dlls/comctl32/pager.c`: the same for the background, in both versions, unless the program has set it.
+- `dlls/comctl32/propsheet.c`: a property sheet passes WM_SYSCOLORCHANGE on to every page that was made and to its tab control, as on Windows 11; a page tells its own controls.
 - Different from Windows: there a date picker makes its calendar at each opening, here once, together with the picker.
-- Tests: `dlls/comctl32/tests/monthcal.c`, `pager.c` (`test_system_colors`).
+- Tests: `dlls/comctl32/tests/monthcal.c`, `pager.c`, `propsheet.c` (`test_system_colors`); `scripts/wexbuild-root/x11-open-window-colors.sh`.
 
 ## comctl32: a tooltip follows the system colors (BINT-149, Wine branch `claude/tooltip-colors`, 2026-12-27)
 

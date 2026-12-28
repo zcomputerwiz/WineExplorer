@@ -99,6 +99,10 @@ INT_PTR CALLBACK dateandtime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         return TRUE;
     }
 
+    case WM_SYSCOLORCHANGE:   /* the property sheet tells the page, nobody tells the calendar */
+        SendDlgItemMessageW(hwnd, IDC_MONTHCAL, msg, wparam, lparam);
+        break;
+
     case WM_TIMECHANGE:
     {
         HWND hCal = GetDlgItem(hwnd, IDC_MONTHCAL);
