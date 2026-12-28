@@ -36,6 +36,7 @@
 #include "search_engine.h"
 #include "search_ui.h"
 #include "wexres.h"
+#include "wextheme.h"
 
 #include "module.h"
 
@@ -335,7 +336,7 @@ static void kind_text(const RESULT *r, WCHAR *text, int len)
 static void draw_link(HDC hdc, RECT *rc, const WCHAR *text, BOOL enabled)
 {
     HFONT old = SelectObject(hdc, g.font);
-    SetTextColor(hdc, enabled ? GetSysColor(COLOR_HOTLIGHT) : GetSysColor(COLOR_GRAYTEXT));
+    SetTextColor(hdc, enabled ? theme_link_color(GetSysColor(COLOR_WINDOW)) : GetSysColor(COLOR_GRAYTEXT));
     DrawTextW(hdc, text, -1, rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, old);
 }

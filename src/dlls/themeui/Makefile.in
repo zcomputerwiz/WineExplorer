@@ -4,4 +4,4 @@ MODULE = themeui.dll
 IMPORTLIB = themeui
 IMPORTS = user32 gdi32 advapi32
 DELAYIMPORTS = wexres shell32 shlwapi uxtheme winmm
-SOURCES = theme_engine.c
+SOURCES = colors.c theme_engine.c

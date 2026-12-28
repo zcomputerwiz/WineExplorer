@@ -112,6 +112,9 @@ BOOL theme_is_visual_styles_active(void);
 int theme_taskbar_first_row(void);   /* height of the first row of the taskbar */
 int theme_taskbar_row_pitch(void);   /* every further row */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */
+BOOL theme_is_high_contrast(void);
+BOOL theme_readable(COLORREF text, COLORREF back);
+COLORREF theme_link_color(COLORREF back);   /* the system's colour for links if it can be read on this one, else another that can */
 void theme_play_sound(const WCHAR *event_name);
 
 /* Drawing helpers */

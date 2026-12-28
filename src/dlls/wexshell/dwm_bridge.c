@@ -31,6 +31,7 @@
 
 #include <windows.h>
 #include <wexhost.h>
+#include "wextheme.h"
 #include "wine/debug.h"
 #include "wine/dwm_protocol.h"
 
@@ -184,15 +185,12 @@ static DWORD corner_radius( DWORD preference )
 static void read_materials_gate(void)
 {
     DWORD value = 0, size = sizeof(value);
-    HIGHCONTRASTW hc;
 
     materials_on = FALSE;
     if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"DwmMaterials",
                       RRF_RT_REG_DWORD, NULL, &value, &size ) != ERROR_SUCCESS || !value) return;
     materials_on = TRUE;
-    memset( &hc, 0, sizeof(hc) );
-    hc.cbSize = sizeof(hc);
-    if (SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0 ) && (hc.dwFlags & HCF_HIGHCONTRASTON))
+    if (theme_is_high_contrast())
     {
         materials_on = FALSE;
         return;

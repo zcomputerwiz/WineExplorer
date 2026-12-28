@@ -47,6 +47,7 @@
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexres.h"
+#include "wextheme.h"
 #include "nusrmgr.h"
 #include "resource.h"
 
@@ -919,14 +920,16 @@ static BOOL is_link( HWND hwnd )
 
 static void draw_band( const DRAWITEMSTRUCT *item )
 {
+    BOOL contrast = theme_is_high_contrast();
     RECT rc = item->rcItem;
     TRIVERTEX v[2] = { { rc.left, rc.top, 0x0000, 0x3000, 0x9c00, 0 }, { rc.right, rc.bottom, 0x5a00, 0x7e00, 0xdc00, 0 } };
     GRADIENT_RECT rect = { 0, 1 };
     HGDIOBJ old = SelectObject( item->hDC, ua.heading );
 
-    GdiGradientFill( item->hDC, v, 2, &rect, 1, GRADIENT_FILL_RECT_H );
+    if (contrast) FillRect( item->hDC, &rc, GetSysColorBrush( COLOR_HIGHLIGHT ) );
+    else GdiGradientFill( item->hDC, v, 2, &rect, 1, GRADIENT_FILL_RECT_H );
     SetBkMode( item->hDC, TRANSPARENT );
-    SetTextColor( item->hDC, RGB(255, 255, 255) );
+    SetTextColor( item->hDC, contrast ? GetSysColor( COLOR_HIGHLIGHTTEXT ) : RGB(255, 255, 255) );
     rc.left += 16;
     DrawTextW( item->hDC, get_string( IDS_CPL_NAME ), -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE );
     SelectObject( item->hDC, old );
@@ -944,12 +947,20 @@ static void draw_picture( const DRAWITEMSTRUCT *item )
     DeleteDC( mem );
 }
 
+/* Windows XP's blue, which is not the system's colour for links; that one, or another, where the blue cannot be read */
+static COLORREF link_color(void)
+{
+    COLORREF back = GetSysColor( COLOR_WINDOW ), blue = RGB(0, 51, 153);
+
+    return theme_is_high_contrast() || !theme_readable( blue, back ) ? theme_link_color( back ) : blue;
+}
+
 /* a task: a green button with an arrow and the text, which is underlined while the pointer is on it */
 static void draw_link( const DRAWITEMSTRUCT *item )
 {
     HDC hdc = item->hDC;
     RECT rc = item->rcItem, text_rc;
-    BOOL disabled = item->itemState & ODS_DISABLED, task = item->CtlID != IDC_BACK && item->CtlID != IDC_HOME;
+    BOOL contrast = theme_is_high_contrast(), disabled = item->itemState & ODS_DISABLED, task = item->CtlID != IDC_BACK && item->CtlID != IDC_HOME;
     HGDIOBJ old_font;
     WCHAR text[200];
 
@@ -957,7 +968,7 @@ static void draw_link( const DRAWITEMSTRUCT *item )
     if (task)
     {
         int size = min( rc.bottom - rc.top, 16 ), y = (rc.top + rc.bottom - size) / 2, middle = y + size / 2;
-        COLORREF color = disabled ? GetSysColor( COLOR_GRAYTEXT ) : RGB(60, 150, 60);
+        COLORREF color = disabled ? GetSysColor( COLOR_GRAYTEXT ) : contrast ? link_color() : RGB(60, 150, 60);
         POINT arrow[3] = { { rc.left + size * 3 / 8, y + size / 4 }, { rc.left + size * 6 / 8, middle },
                            { rc.left + size * 3 / 8, y + size - size / 4 } };
         HBRUSH brush = CreateSolidBrush( color );
@@ -965,8 +976,8 @@ static void draw_link( const DRAWITEMSTRUCT *item )
         HGDIOBJ old_brush = SelectObject( hdc, brush ), old_pen = SelectObject( hdc, pen );
 
         RoundRect( hdc, rc.left, y, rc.left + size, y + size, 5, 5 );
-        SelectObject( hdc, GetStockObject( WHITE_BRUSH ) );
-        SelectObject( hdc, GetStockObject( WHITE_PEN ) );
+        SelectObject( hdc, contrast ? GetSysColorBrush( COLOR_WINDOW ) : GetStockObject( WHITE_BRUSH ) );
+        SelectObject( hdc, contrast ? GetStockObject( NULL_PEN ) : GetStockObject( WHITE_PEN ) );
         Polygon( hdc, arrow, 3 );
         SelectObject( hdc, old_brush );
         SelectObject( hdc, old_pen );
@@ -977,7 +988,7 @@ static void draw_link( const DRAWITEMSTRUCT *item )
     GetWindowTextW( item->hwndItem, text, ARRAY_SIZE(text) );
     old_font = SelectObject( hdc, item->hwndItem == ua.hot && !disabled ? ua.underlined : ua.font );
     SetBkMode( hdc, TRANSPARENT );
-    SetTextColor( hdc, disabled ? GetSysColor( COLOR_GRAYTEXT ) : RGB(0, 51, 153) );
+    SetTextColor( hdc, disabled ? GetSysColor( COLOR_GRAYTEXT ) : link_color() );
     DrawTextW( hdc, text, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS );
     if ((item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS)
     {
