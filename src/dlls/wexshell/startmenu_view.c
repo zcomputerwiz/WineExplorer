@@ -3075,7 +3075,9 @@ static void panel_scroll_bar(HWND hwnd, HWND bar, int code)
     column_scroll(hwnd, col, pos);
 }
 
-/* The window follows the layout: its place, the corners that the style gives it, the scroll bars */
+static HWND g_panel_tip;
+
+/* The window follows the layout: its place, the corners that the style gives it, the scroll bars, the area of the info tips */
 static void panel_place(HWND hwnd, HWND after, UINT flags)
 {
     HTHEME theme = theme_open(NULL, L"StartPanel");
@@ -3114,6 +3116,15 @@ static void panel_place(HWND hwnd, HWND after, UINT flags)
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     SetWindowPos(hwnd, after, g_panel_corner.x, g_panel_corner.y - g_panel_size.cy, g_panel_size.cx, g_panel_size.cy, flags);
+    if (g_panel_tip)
+    {
+        TOOLINFOW ti = { sizeof(ti) };
+
+        ti.hwnd = hwnd;
+        ti.uId = 1;
+        GetClientRect(hwnd, &ti.rect);
+        SendMessageW(g_panel_tip, TTM_NEWTOOLRECTW, 0, (LPARAM)&ti);
+    }
 }
 
 /* The user has taken an entry out of the menu, or put one in */
@@ -3428,8 +3439,6 @@ static void panel_key_move(HWND hwnd, WPARAM key)
 }
 
 /* the info tips of the Start panel items (strings of the Windows shell) */
-static HWND g_panel_tip;
-
 static const WCHAR *panel_tip_text(UINT cmd)
 {
     switch (cmd)
@@ -3700,8 +3709,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         {
             NMTTDISPINFOW *info = (NMTTDISPINFOW *)lparam;
             const WCHAR *text = g_panel_mouse >= 0 ? panel_tip_text(g_panel[g_panel_mouse].cmd) : NULL;
-            if (text) lstrcpynW(info->szText, text, ARRAY_SIZE(info->szText));
-            else info->szText[0] = 0;
+            info->lpszText = (WCHAR *)(text ? text : L"");     /* szText is too short for some */
             return 0;
         }
         break;
@@ -3941,8 +3949,8 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
         g_return_to = NULL;
         remember_foreground();
         g_panel_shown = TRUE;
-        NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
         panel_place(g_startmenu_wnd, HWND_TOPMOST, SWP_SHOWWINDOW);
+        NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
         take_foreground(g_startmenu_wnd);
         SetFocus(g_startmenu_wnd);
 
@@ -3966,6 +3974,7 @@ void startmenu_view_hide(void)
     {
         KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
         g_panel_shown = FALSE;
+        g_panel_focus = g_panel_mouse = -1;
         ShowWindow(g_startmenu_wnd, SW_HIDE);
         NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPEND, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
     }

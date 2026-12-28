@@ -8,6 +8,7 @@
  * start-menu-probe.exe COMMAND. The menu is open, unless the command says something else.
  *   list            each entry: number, kind, name in quotes, states, "= " and its second line
  *   place NAME      the middle of an entry on the screen, "X Y"
+ *   tip             "tip" while an info tip of the menu can be seen
  *   size            the menu on the screen, "X Y WIDTH HEIGHT"
  *   bar             the middle of the scroll bar beside the programs, "X Y"
  *   check           asks the menu about itself in several ways; lines PASS or FAIL
@@ -318,6 +319,13 @@ int wmain(int argc, WCHAR **argv)
             if (IsWindowVisible(bar) && GetWindowRect(bar, &rc) && rc.left < found.left) found = rc;
         if (found.left == 0x7fff) return 1;
         printf("%ld %ld\n", (long)(found.left + found.right) / 2, (long)(found.top + found.bottom) / 2);
+    }
+    else if (!lstrcmpW(cmd, L"tip"))
+    {
+        HWND tip = NULL;
+
+        while ((tip = FindWindowExW(NULL, tip, L"tooltips_class32", NULL)))
+            if (IsWindowVisible(tip) && GetWindow(tip, GW_OWNER) == menu) printf("tip\n");
     }
     else if (!lstrcmpW(cmd, L"size"))
     {

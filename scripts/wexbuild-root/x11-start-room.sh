@@ -74,6 +74,8 @@ check "nothing pinned: nothing is out" "$(grep -c ' out' "$OUT/list.txt")" 0; cl
 pin 4; opened; list; shot four
 is "four pinned: the menu is higher" "$(top)" -lt "$t0"
 check "and stands on the taskbar" "$(bottom)" "$b0"
+tip() { at "$1"; xdotool mousemove_relative 2 0; sleep 0.2; xdotool mousemove_relative 1 0; sleep 2; probe tip; }    # a hand never moves once only
+check "Run has its info tip in the higher menu" "$(tip Run...)" tip; shot tip; check "My Computer too" "$(tip "My Computer")" tip; shot tip-long; away
 check "all the most used programs are there" "$(used)" $((u0 - 1))     # Calculator is above now
 check "and nothing is out" "$(grep -c ' out' "$OUT/list.txt")" 0; closed
 
