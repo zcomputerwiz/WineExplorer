@@ -5,9 +5,11 @@
  *   request TYPE SECONDS    PowerSetRequest
  *   once BITS COUNT PAUSE   COUNT calls without ES_CONTINUOUS, PAUSE ms apart
  *   service BITS SECONDS    a service of its own (made, started, removed) that holds BITS; "service-once" calls once and stays
- * i686-w64-mingw32-gcc or x86_64-w64-mingw32-gcc -O2 -o power-requests-probe.exe power-requests-probe.c
+ *   account SERVICE         the account (SID) that the running service has
+ * i686-w64-mingw32-gcc or x86_64-w64-mingw32-gcc -O2 -o power-requests-probe.exe power-requests-probe.c -ladvapi32
  */
 #include <windows.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +58,27 @@ static int run_service( DWORD seconds )
     return 0;
 }
 
+static int service_account( const char *name )
+{
+    char buffer[256], *sid;
+    SERVICE_STATUS_PROCESS status;
+    SC_HANDLE service = OpenServiceA( OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT ), name, SERVICE_QUERY_STATUS );
+    HANDLE process, token;
+    DWORD size;
+
+    if (!QueryServiceStatusEx( service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size ) ||
+        !(process = OpenProcess( PROCESS_QUERY_INFORMATION, FALSE, status.dwProcessId )) ||
+        !OpenProcessToken( process, TOKEN_QUERY, &token ) ||
+        !GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &size ) ||
+        !ConvertSidToStringSidA( ((TOKEN_USER *)buffer)->User.Sid, &sid ))
+    {
+        printf( "error %lu\n", GetLastError() );
+        return 1;
+    }
+    printf( "%s\n", sid );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     static const SERVICE_TABLE_ENTRYA table[] = { { (char *)"wexpowerprobe", service_main }, { NULL, NULL } };
@@ -64,6 +87,7 @@ int main( int argc, char **argv )
     int i;
 
     if (argc < 3) return 2;
+    if (!strcmp( argv[1], "account" )) return service_account( argv[2] );
     bits = strtoul( argv[2], NULL, 0 );
     if (!strcmp( argv[1], "run" )) return !StartServiceCtrlDispatcherA( table );
     if (!strcmp( argv[1], "service" )) { bits |= ES_CONTINUOUS; return run_service( atoi( argv[3] ) ); }

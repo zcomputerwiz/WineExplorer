@@ -13,12 +13,14 @@ experimental entry below names its feature.
   `create_power_request`, `set_power_request`. `server/thread.c` keeps the state with the thread and the requests as objects, so both end with their
   program. Requests from session 0 count for every session of the same server.
 * `NtSetThreadExecutionState`, `NtPowerInformation(SystemExecutionState)` (`ES_USER_PRESENT` is always set), `SetThreadExecutionState`,
-  `PowerCreateRequest`, `PowerSetRequest`, `PowerClearRequest` use them; `Windows.System.Display.DisplayRequest` holds a request of the process instead of
-  the thread's state. `ES_AWAYMODE_REQUIRED` in `winnt.h`.
-* `loader/wine.inf.in`: the service `Power` (WineExplorer's `wexpower.exe`), in session 0 only.
+  `PowerCreateRequest`, `PowerSetRequest`, `PowerClearRequest` use them; `Windows.System.Display.DisplayRequest` sets and clears one request
+  of the process for each activation and release (the server counts), instead of the thread's state. `ES_AWAYMODE_REQUIRED` in `winnt.h`.
+* `loader/wine.inf.in`: the service `Power` (WineExplorer's `wexpower.exe`), in session 0 only, as `NT AUTHORITY\LocalService`. An update of an older
+  machine registers it when `wineboot` updates the registry, but services are started before that: it runs from the next start of session 0 on.
 * Values and errors as measured on Windows 11, but for two things. Closing one of two handles of a request ends it on Windows, here the last one does.
   `NtSetThreadExecutionState` without a place for the old state is an error here and a crash there.
-* Always on. Tests: `kernel32:power`, `twinapi.appcore:capabilities`, `scripts/wexbuild-root/x11-power-requests.sh`. WineExplorer's `wexhost` and `stobject` need this
+* Always on. Tests: `kernel32:power`, `twinapi.appcore:capabilities`, `scripts/wexbuild-root/x11-power-requests.sh`,
+  section `s0_power` of `scripts/test_sysrun_server.sh`. WineExplorer's `wexhost` and `stobject` need this
   Wine: both go into one batch.
 
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)

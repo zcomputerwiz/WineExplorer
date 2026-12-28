@@ -236,6 +236,7 @@ s0_reconnect     s0_base            n   s0
 s0_window        s0_base            n   s0
 s0_logs          s0_base            n   s0
 s0_scmloop       s0_base            n   s0
+s0_power         s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
 s0_deny_only     s0_base            n   s0
@@ -12596,6 +12597,43 @@ grep -qx 'WINEDEBUGLOG=/var/log/wineexplorer/services/wuauserv.log' <(tr '\0' '\
 s0_logs_done
 kill_servers
 ok st_session0_services_write_their_own_logs
+true; ); section_leave $?; fi
+if section s0_power; then set +e; ( section_enter
+# The service Power (src/programs/wexpower): starts by itself in session 0, as LocalService, and holds logind's "idle" lock
+# while a service asks that the computer stays awake. logind is a stand-in on a bus of the section's own, which lets every
+# account in; the real one gives this lock to any account (polkit's org.freedesktop.login1.inhibit-block-idle)
+python3 -c 'import dbus, gi' 2>/dev/null || section_skip "python3 without dbus or gi"
+PB="$ROOT/power"; install -d -m 0755 "$PB"
+cat > "$PB/bus.conf" <<END
+<busconfig><type>system</type><listen>unix:path=$PB/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>
+END
+dbus-daemon --nofork --config-file="$PB/bus.conf" >"$PB/bus.log" 2>&1 & PBUS=$!
+power_done() { trap section_dump EXIT; kill $PBUS ${PFAKE:-} 2>/dev/null; s0_stop; s0_start; }
+trap 'src=$?; kill $PBUS ${PFAKE:-} 2>/dev/null; (exit $src); section_dump' EXIT
+for i in $(seq 1 40); do [ -S "$PB/bus" ] && break; sleep 0.25; done
+: > "$PB/calls"; python3 "$SRC/scripts/power-fake-bus.py" "unix:path=$PB/bus" "$PB/calls" >"$PB/fake.log" 2>&1 & PFAKE=$!
+for i in $(seq 1 40); do ! grep -q READY "$PB/fake.log" || break; sleep 0.25; done
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -o "$ROOT/probes/powerask$b.exe" "$SRC/scripts/wexbuild-root/power-requests-probe.c" -ladvapi32 || fail "s0_power: the probe ($b)"
+done
+power_wine() { s0_wine DBUS_SYSTEM_BUS_ADDRESS="unix:path=$PB/bus" "$@" | tr -d '\r'; }
+power_seen() { local i; for i in $(seq 1 60); do [ "$(grep -c "^$1 idle block" "$PB/calls")" = "$2" ] && return 0; sleep 0.25; done; cat "$PB/calls" >&2; return 1; }
+s0_stop; s0_start
+power_wine cmd.exe /c exit    # session 0's first program starts the service manager, with this bus
+for i in $(seq 1 60); do WHO="$(power_wine "$ROOT/probes/powerask64.exe" account Power || true)"; [[ "$WHO" != S-1-* ]] || break; sleep 0.5; done
+[ "$WHO" = S-1-5-19 ] || { tail -15 "$ROOT/session0.log" >&2; fail "s0_power: the service Power runs as [$WHO], not LocalService"; }
+ok st_the_service_power_starts_by_itself_as_localservice
+n=0
+for b in 64 32; do
+    power_wine "$ROOT/probes/powerask$b.exe" service 1 5 >"$PB/ask" & ASK=$!; n=$((n + 1))
+    power_seen inhibit $n || fail "s0_power: a $b-bit service asks, and the computer may sleep ($(cat "$PB/ask"))"
+    [ "$(grep -c '^released idle block' "$PB/calls")" = $((n - 1)) ] || fail "s0_power: the lock was given back at once"
+    wait $ASK; power_seen released $n || fail "s0_power: the $b-bit service has ended, and the computer still may not sleep"
+done
+ok st_a_service_of_session0_keeps_the_computer_awake_while_it_asks
+power_done
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

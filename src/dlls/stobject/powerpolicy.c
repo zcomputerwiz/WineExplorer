@@ -133,14 +133,22 @@ static void look_for_sleep(void)
     /* the computer slept in between (the X server does not count that time), or the clock was set */
     if (last_look && (now < last_look || now - last_look > 4 * LOOK_INTERVAL)) awake_since = now;
     last_look = now;
-    if (!sleep_time || WexIdleGet(&idle, NULL) || idle < limit || now - awake_since < limit) return;
+    if (!sleep_time || WexIdleGet(&idle, NULL) || idle < LOOK_INTERVAL) return;
 
-    /* From here the time starts again whatever the answer: as on Windows a program that kept the computer awake leaves
-     * it the full time afterwards, and a sleep that fails is not tried every half minute. */
+    /* A program that kept the computer awake leaves it the full time afterwards. So logind is asked at every look while nobody
+     * uses the computer, not only at the end of the time: a service may have asked once in the middle (wexpower). */
+    if ((requests.state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED)) ||
+        WexPowerInfoGet(&info) || info.sleep_blocked)
+    {
+        awake_since = now;
+        return;
+    }
+    if (idle < limit || now - awake_since < limit) return;
+
+    /* From here the time starts again whatever the answer: a sleep that fails is not tried every half minute. */
     awake_since = now;
-    if ((requests.state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED)) || sound_plays()) return;
     /* another user's session is on the screen (Switch User): that one decides */
-    if (WexPowerInfoGet(&info) || !info.session_active || info.sleep_blocked) return;
+    if (sound_plays() || !info.session_active) return;
     if (!can_do(sleep_action)) return;
     if ((err = WexPowerDo(NULL, sleep_action))) WARN("no standby, error %lu\n", err);
 }
@@ -186,8 +194,7 @@ void powerpolicy_apply(void)
 
     TRACE("scheme %s: monitor %lu s, %s %lu s, lock %d\n", debugstr_w(scheme->name), monitor_time,
           sleep_action == WEX_POWER_HIBERNATE ? "hibernate" : "standby", sleep_time, lock_on_sleep);
-    if (monitor_time || sleep_time) SetTimer(timer_window, timer, LOOK_INTERVAL, NULL);
-    else KillTimer(timer_window, timer);
+    SetTimer(timer_window, timer, LOOK_INTERVAL, NULL);   /* without a time too: a lock that logind refused is tried again */
 }
 
 void powerpolicy_set_source(BOOL battery)

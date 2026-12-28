@@ -103,14 +103,17 @@ a change; `powerpolicy.c` waits for it and passes them on, at most once a second
 | one call without `ES_CONTINUOUS` | the time without input starts again (display: `WexIdleReset`, which does not switch on a monitor that is off) |
 
 A service on an installed computer runs under session 0's own wineserver. There the service `Power` (`src/programs/wexpower`, in
-session 0 only) holds the same lock while a service asks for the system; a request for the display counts for nothing there (Windows was
-not measured). logind gives this lock to every account without a question, also when nobody is logged on, and takes it back when
+session 0 only, as `LocalService`) holds the same lock while a service asks for the system; a request for the display counts for nothing there (Windows was
+not measured). A single call of a service holds it for two minutes. The shell looks
+for the lock every half minute while nobody uses the computer, and standby waits its full time from the last look that found one.
+logind gives this lock to every account without a question, also when nobody is logged on, and takes it back when
 the process ends (looked at on Debian 13, systemd 257). In a Wayland session monitor, standby and hibernation
 are gray: `wexcomp` has the protocols (`ext-idle-notify-v1`, `wlr-output-power-management-v1`), `wexhost` no client yet.
 
 Test of both: `scripts/audio-power-check.sh` (a PulseAudio of its own, Xorg with the dummy driver, and
 `scripts/power-fake-bus.py` for logind, UPower, power-profiles-daemon and LightDM). What programs ask for:
-`scripts/wexbuild-root/x11-power-requests.sh`.
+`scripts/wexbuild-root/x11-power-requests.sh`; the service in a session 0 of its own: section `s0_power` of
+`scripts/test_sysrun_server.sh`.
 
 ## User Accounts, Change Password, Windows Security (2026-12-23)
 

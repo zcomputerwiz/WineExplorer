@@ -3,11 +3,11 @@
 # Copyright 2026 WineExplorer contributors
 # x11-power-requests.sh: Windows programs and services that keep the monitor or the computer awake (SetThreadExecutionState,
 # PowerSetRequest): what the shell and the service "Power" tell the X server and logind. X server without a VM; logind is
-# power-fake-bus.py on a system bus of the test's own. A minute and a half; part "sleep" takes five minutes more.
+# power-fake-bus.py on a system bus of the test's own. A minute and a half; part "sleep" takes seven minutes more.
 #   service  the service Power holds logind's lock for a service, and gives it back; killed, it is given back too
 #   shell    the same for programs; the monitor (the X server's screen saver stands for DPMS, which Xvfb lacks)
 #   sleep    no standby while a program asks, one afterwards; Stand by by hand works meanwhile
-# Not covered: a real logind, session 0 as a server of its own (an installed computer), DPMS, Wayland.
+# Not covered: a real logind, DPMS, Wayland. A session 0 of its own: section s0_power of ../test_sysrun_server.sh.
 # W: the Wine build. BITS=32: 32-bit programs ask. PARTS (default "service shell"). OUT, WINEPREFIX (made new, removed at the end).
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -22,7 +22,7 @@ cc=x86_64-w64-mingw32-gcc; [ "$BITS" != 32 ] || cc=i686-w64-mingw32-gcc
 need_tools Xvfb import xset xdotool dbus-daemon dbus-send python3 x86_64-w64-mingw32-gcc $cc
 PARTS=${PARTS:-service shell}
 mkdir -p "$OUT/run"; rm -f "${OUT:?}/display" "${OUT:?}"/*.log "${OUT:?}/run"/*
-$cc -O2 -o "$OUT/ask.exe" "$SELF_DIR/power-requests-probe.c" || exit 2
+$cc -O2 -o "$OUT/ask.exe" "$SELF_DIR/power-requests-probe.c" -ladvapi32 || exit 2
 x86_64-w64-mingw32-gcc -municode -o "$OUT/hand.exe" "$SELF_DIR/../audio-power-check.c" -luser32 >"$OUT/build.log" 2>&1 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$OUT/run/system-bus XDG_SEAT_PATH=/org/freedesktop/DisplayManager/Seat0 XDG_SESSION_ID=test
@@ -111,4 +111,10 @@ sleep 1; hand choose "$SHEET" 1001 Presentation; hand choose "$SHEET" 1008 "Afte
 : >"$LOG"; hand click "$SHEET" 1; ask hold 1 110; xdotool mousemove 440 440; sleep 105
 ok "no standby while a program asks" '! grep -q "^suspend" "$LOG"'
 wait $asker; ok "a standby afterwards" 'till 600 "grep -q ^awake \"\$LOG\""'
+# a service that called once, in the middle of the minute; the lock is gone at its end
+sleep 2; : >"$LOG"; xdotool mousemove 450 450; sleep 15
+fake() { dbus-send --bus="$DBUS_SYSTEM_BUS_ADDRESS" --print-reply --dest=org.wineexplorer.Test1 /test "org.wineexplorer.Test1.$@" >/dev/null; }
+fake Blocked string:idle; sleep 46; fake Blocked string:; sleep 27
+ok "a lock in the middle of the time: no standby at its end" '! grep -q "^suspend" "$LOG"'
+ok "but after the full time" 'till 600 "grep -q ^suspend \"\$LOG\""'
 end

@@ -41,8 +41,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexpower);
 #define SERVICE_NAME L"Power"
 #define PAUSE        1000     /* ms; some programs ask again and again */
 #define RETRY       30000     /* logind did not answer */
-#define ONE_CALL   120000     /* a call without ES_CONTINUOUS starts the idle time again. The shells look at the lock every half
-                               * minute and give the full time when they find it. */
+#define ONE_CALL   120000     /* a call without ES_CONTINUOUS starts the idle time again. The shells look for the lock every
+                               * half minute while nobody uses the computer, and give the full time from then. */
 
 static SERVICE_STATUS_HANDLE status_handle;
 static HANDLE stop_event;
