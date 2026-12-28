@@ -13907,3 +13907,9 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+2026-12-28 (UWP, Wine branch `claude/staged-packages`, B427, `tests/uwp/staged`, `docs/uwp/PACKAGE_UPDATES.md`):
+- `server/uwp_context.c`, `server/uwp_context.h` (`find_package`, `pick_version`, new): of several registered packages of a family the one counts that no other one replaces (`x-replaces` in the record), at most eight are looked at; else STATUS_OBJECT_NAME_COLLISION as before. No protocol change.
+- `include/wine/wex_appx_record.h`: the line `x-replaces`, `wex_record_same_family`, `wex_record_replaces`, `wex_record_pick`; `wex_record_check_with` takes its working memory from the caller.
+- `dlls/kernelbase/version.c`: the records are judged by `wine/wex_appx_record.h`, no longer by a reader of its own, and a record that is corrupt for the server is no package; a replaced version is left out of a family; `GetStagedPackagePathByFullName` also finds a package that is only staged.
+- `dlls/appxdeploymentclient` (`stage.c`, `package.c`, `private.h`): `IPackageManager2::RegisterPackageByFullNameAsync` (`wexappx register`); a staged application package is no longer the installed one.
