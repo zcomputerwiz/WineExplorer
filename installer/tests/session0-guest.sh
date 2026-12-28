@@ -188,7 +188,9 @@ session_services() {   # USER: a line for each fault, and "seen N" for the proce
         case "$line" in *msiexec.exe*) case "$line" in *'/V'*) ;; *) continue ;; esac ;; esac
         seen=$((seen + 1))
         [ "$(stat -c %U "/proc/$p/mem" 2>/dev/null)" = root ] || echo "$image ($p) of $1 is open to the user"
-        awk -v g="$SYS_GID" '/^Gid:/ { exit !($4 == g) }' "/proc/$p/status" 2>/dev/null || echo "$image ($p) of $1 has no saved system group"
+        # (not svchost.exe: on an installed machine another maker's service may share one as LocalService, which has no group by design)
+        [ "$image" = svchost ] || awk -v g="$SYS_GID" '/^Gid:/ { exit !($4 == g) }' "/proc/$p/status" 2>/dev/null ||
+            echo "$image ($p) of $1 has no saved system group"
         if awk -v g="$SYS_GID" '/^Gid:/ { exit !($3 == g || $5 == g) }' "/proc/$p/status" 2>/dev/null; then
             case "$image" in
                 services|wexelevate) ;;
