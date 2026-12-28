@@ -13422,6 +13422,14 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/comctl32/listview.c` (`LISTVIEW_DrawGroupHeaders`, ours): on a dark window the headings of the groups are in the text color of the list, and their line fades to the window's color, not to white.
 - Test: `dlls/comctl32/tests/rebar.c` (`test_colors`), `dlls/comctl32/tests/listview.c` (`test_group_header_color`), `scripts/wexbuild-root/x11-open-window-colors.sh`.
 
+## comctl32: month calendar and pager follow the system colors (BINT-152, Wine branch `claude/calendar-colors`, 2026-12-27)
+
+- `dlls/comctl32/monthcal.c`: both controls kept the system's colors from their creation. At WM_SYSCOLORCHANGE a month calendar of version 6 takes the new ones, unless the program
+  has set one of its colors; version 5 keeps the old ones, as on Windows 11. The calendar of a date picker is a window of its own and gets the message too.
+- `dlls/comctl32/pager.c`: the same for the background, in both versions, unless the program has set it.
+- Different from Windows: there a date picker makes its calendar at each opening, here once, together with the picker.
+- Tests: `dlls/comctl32/tests/monthcal.c`, `pager.c` (`test_system_colors`).
+
 ## comctl32: a tooltip follows the system colors (BINT-149, Wine branch `claude/tooltip-colors`, 2026-12-27)
 
 - `dlls/comctl32/tooltips.c`: a tooltip took the system's colors when it was made and with WM_SETTINGCHANGE only. It takes them at WM_SYSCOLORCHANGE and WM_THEMECHANGED too, and colors that the program
