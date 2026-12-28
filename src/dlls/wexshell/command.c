@@ -40,24 +40,21 @@ typedef struct parametersTAG {
     WCHAR   selection[MAX_PATH];
 } parameters_struct;
 
+/* Copy a path of the command line to target, MAX_PATH characters. A longer one counts as none: cut off it would be the name of
+ * something else. Returns where the command line goes on. */
 static WCHAR *copy_path_string(WCHAR *target, WCHAR *source)
 {
-    INT i = 0;
+    WCHAR end = ',', *start;
 
     while (iswspace(*source)) source++;
+    if (*source == '\"') end = *source++;
 
-    if (*source == '\"')
-    {
-        source ++;
-        while (*source && *source != '\"') target[i++] = *source++;
-        target[i] = 0;
-        if (*source) source++;
-    }
-    else
-    {
-        while (*source && *source != ',') target[i++] = *source++;
-        target[i] = 0;
-    }
+    start = source;
+    while (*source && *source != end) source++;
+    if (source - start < MAX_PATH) lstrcpynW(target, start, source - start + 1);
+    else target[0] = 0;
+
+    if (*source && end == '\"') source++;
     PathRemoveBackslashW(target);
     return source;
 }
