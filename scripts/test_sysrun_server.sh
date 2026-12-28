@@ -11374,7 +11374,16 @@ mkdir -p "$RV" && cp "$ROOT/probes/b284probe64.exe" "$ROOT/probes/b284probe32.ex
     fail "s0_reverse: cannot place the probe in ProgramData"
 RVP="$RV/b284probe64.exe"
 RVKEY='HKLM\System\WineExplorer\Session0LrpcNames'
-rv_s0() { s0_wine "$RV/b284probe${RVB:-64}.exe" "$@" | tr -d '\r'; }   # a program of session 0 (LocalSystem)
+# a program of session 0 (LocalSystem). Once it said nothing at all (batch 1277, not seen again in 60 rounds), and nothing told
+# why: so its errors and its status are kept, and rv_expect shows them
+rv_s0()
+{
+    local rc=0
+    (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=err+all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+        "$RV/b284probe${RVB:-64}.exe" "$@" </dev/null 2>"$ROOT/b284-s0.err") > "$ROOT/b284-s0.out.$BASHPID" || rc=$?
+    echo "$(date +%T) $* (${RVB:-64} bit): status $rc" > "$ROOT/b284-s0.rc"
+    tr -d '\r' < "$ROOT/b284-s0.out.$BASHPID"; rm -f "$ROOT/b284-s0.out.$BASHPID"
+}
 rv_user() { local u="$1"; shift; wine_as "$u" "$RVP" "$@" 2>/dev/null | tr -d '\r'; }
 rv_serve()   # user kind name secs [sddl]: the user's endpoint in the background, until it reports serving
 {
@@ -11391,7 +11400,8 @@ rv_log()
 WEX_EL_LOG="$ROOT/b284-el.log"   # the users' servers' stderr (el_up), for their side of a refusal
 rv_expect()   # check-name want-regex output
 {
-    grep -Eq "$2" <<<"$3" || { echo "$3" >&2; rv_log; fail "$1"; }
+    grep -Eq "$2" <<<"$3" ||
+        { echo "$3" >&2; cat "$ROOT/b284-s0.rc" >&2; tail -30 "$ROOT/b284-s0.err" | sed 's/^/its stderr: /' >&2; rv_log; fail "$1"; }
     ok "$1"
 }
 rv_names() { s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -c 'REG_SZ' || true; }
