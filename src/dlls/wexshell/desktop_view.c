@@ -998,9 +998,23 @@ void desktop_view_expect_files(IDataObject *data, POINT pt)
     }
     for (i = 0; i < count; i++)
     {
+        SHFILEINFOW info;
+
         DragQueryFileW(medium.hGlobal, i, expected.names[i], MAX_PATH);
-        PathStripPathW(expected.names[i]);
-        PathRemoveExtensionW(expected.names[i]);
+        if (PathIsRootW(expected.names[i]) && SHGetFileInfoW(expected.names[i], 0, &info, sizeof(info), SHGFI_DISPLAYNAME))
+        {
+            /* a drive: only a shortcut is made of it, "Shortcut to Local Disk (E)" */
+            WCHAR *to = expected.names[i];
+            const WCHAR *from;
+
+            for (from = info.szDisplayName; *from; from++) if (!wcschr(L"\\/:*?\"<>|", *from)) *to++ = *from;
+            *to = 0;
+        }
+        else
+        {
+            PathStripPathW(expected.names[i]);
+            PathRemoveExtensionW(expected.names[i]);
+        }
         /* one below the other, when the program does not say more */
         expected.places[i].x = pt.x - g_desktop_view.grid_cx / 2;
         expected.places[i].y = pt.y - g_desktop_view.icon_size / 2 + i * g_desktop_view.grid_cy;

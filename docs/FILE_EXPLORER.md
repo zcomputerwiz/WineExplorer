@@ -52,10 +52,14 @@ Ctrl, Shift or both, with the right button and its menu, and from other programs
 - A document under the mouse is as good as an empty place, in the window and on the desktop. A folder or the Recycle Bin is marked.
 - The Recycle Bin asks nothing. With Shift the files are gone for good, and it does not ask then either.
 - The pointer stays the arrow for a move; copy and shortcut have their signs.
+- A whole drive is never moved or thrown away: the Recycle Bin refuses it, also with Shift and among other files; without a key it becomes
+  "Shortcut to Local Disk (E)".
+- When a program lets its files only be copied (browsers do), they are copied, also within one drive.
 - The work is done on a thread of its own: neither window waits for a large copy or for its questions, and it goes on when the window
-  or the program that the files came from is closed.
+  or the program that the files came from is closed. Undo knows each of several that run at once for itself.
 
-Missing (OS-202): a file dropped on a program or a shortcut to one opens with it on XP, here nothing happens; My Computer and the other
+Missing (OS-202): a file dropped on a program or a shortcut to one opens with it on XP, here nothing happens; a drive dragged with Ctrl or
+the right button can be copied as a folder on XP, here it only becomes a shortcut (Z: is the whole Linux file system); My Computer and the other
 special folders cannot be dragged into a window (XP makes a shortcut); XP leaves the icon where it is and shows a pale picture of it under
 the mouse, here the icon itself moves on the desktop, and in windows only the pointer does.
 

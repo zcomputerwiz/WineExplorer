@@ -121,11 +121,12 @@ static void drag_at(DWORD keys, POINTL ptl, DWORD *effect)
     const DESKTOP_ITEM *item = desktop_view_drop_item(pt);
     BOOL own = drag.own && drag.data == drag.own;
     const WCHAR *path;
-    BOOL entered = FALSE;
+    BOOL entered = FALSE, over_item;
 
     /* any icon that is no folder is an empty place for the desktop's own */
     if (item && (own ? item->type != DESKTOP_ITEM_FOLDER && item->type != DESKTOP_ITEM_NAMESPACE : drop_passes_item(item))) item = NULL;
     path = item ? item->target_path : L"";
+    over_item = item != NULL;
     if (!drag.known || wcscmp(path, drag.item))
     {
         leave_target();
@@ -133,6 +134,7 @@ static void drag_at(DWORD keys, POINTL ptl, DWORD *effect)
         drag.target = get_target(hwnd, item);
         drag.known = entered = TRUE;
     }
+    /* the program that drags is asked for its files now, and the icons can be made anew meanwhile: "item" is not used below */
 
     if (drag.target)
     {
@@ -143,13 +145,13 @@ static void drag_at(DWORD keys, POINTL ptl, DWORD *effect)
         if (hr != S_OK) *effect = DROPEFFECT_NONE;
     }
     else *effect = DROPEFFECT_NONE;
-    desktop_view_mark_drop_item(item && *effect ? path : NULL);
+    desktop_view_mark_drop_item(over_item && *effect ? drag.item : NULL);
 
     if (!own) return;
     /* without a target there, such as over My Computer, it is a move about, too */
-    drag.moving = (!item || !drag.target) && !(keys & (MK_CONTROL | MK_ALT)) && !(!item && (keys & MK_RBUTTON));
+    drag.moving = (!over_item || !drag.target) && !(keys & (MK_CONTROL | MK_ALT)) && !(!over_item && (keys & MK_RBUTTON));
     if (drag.moving) *effect = DROPEFFECT_MOVE;
-    if (drag.moving || (!item && (keys & MK_RBUTTON))) desktop_view_move_dragged(pt);
+    if (drag.moving || (!over_item && (keys & MK_RBUTTON))) desktop_view_move_dragged(pt);
     else desktop_view_return_dragged();
 }
 
@@ -209,14 +211,16 @@ static HRESULT WINAPI target_DragLeave(IDropTarget *iface)
 
 static HRESULT WINAPI target_Drop(IDropTarget *iface, IDataObject *data, DWORD keys, POINTL ptl, DWORD *effect)
 {
-    BOOL own = drag.own && drag.data == drag.own, moving = drag.moving;
+    BOOL own = drag.own && drag.data == drag.own, moving = drag.moving, over_item = drag.item[0] != 0;
     IDropTarget *target = drag.target;
     POINT pt = { ptl.x, ptl.y };
     HRESULT hr = S_OK;
 
     if (!effect) return E_INVALIDARG;
-    drag.target = NULL;   /* the menu and the questions of the folder take their time: another drag can come meanwhile */
+    /* the menu and the copy of the folder take their time: another drag can come meanwhile, and all in "drag" is that one's then */
+    drag.target = NULL;
     drag.moving = FALSE;
+    end_drag();
     if (moving)
     {
         desktop_view_put_dragged();
@@ -226,9 +230,9 @@ static HRESULT WINAPI target_Drop(IDropTarget *iface, IDataObject *data, DWORD k
     else if (target)
     {
         if (own) desktop_view_return_dragged();
-        if (!drag.item[0]) desktop_view_expect_files(data, pt);
+        if (!over_item) desktop_view_expect_files(data, pt);
         hr = IDropTarget_Drop(target, data, keys, ptl, effect);
-        if (own && !drag.item[0] && moved_in_place(data))
+        if (own && !over_item && moved_in_place(data))
         {
             desktop_view_move_dragged(pt);
             desktop_view_put_dragged();
@@ -236,7 +240,6 @@ static HRESULT WINAPI target_Drop(IDropTarget *iface, IDataObject *data, DWORD k
     }
     else *effect = DROPEFFECT_NONE;
     if (target) IDropTarget_Release(target);
-    end_drag();
     return hr;
 }
 

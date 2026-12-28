@@ -9,6 +9,7 @@
  *   dialogs                      the titles and texts of the dialogs that are open, one line each
  *   press ID                     presses that button in each of them
  *   alive                        do the desktop and the taskbar answer within a second?
+ *   start                        is the Start menu open?
  *   close                        closes the folder window
  *   item NAME                    the middle of that item's picture in the folder window, on the screen (a probe of the shell's own size) */
 #define COBJMACROS
@@ -212,6 +213,7 @@ static int print_item( const WCHAR *name )
 
 int wmain( int argc, WCHAR **argv )
 {
+    SetProcessDPIAware();
     if (argc > 5 && !wcscmp( argv[1], L"source" ))
     {
         effects = _wtoi( argv[4] );
@@ -222,8 +224,9 @@ int wmain( int argc, WCHAR **argv )
     if (argc == 2 && !wcscmp( argv[1], L"dialogs" )) return !EnumWindows( each_dialog, 0 );
     if (argc == 3 && !wcscmp( argv[1], L"press" )) return !EnumWindows( each_dialog, _wtoi( argv[2] ) );
     if (argc == 2 && !wcscmp( argv[1], L"alive" )) return answers( L"SHELLDLL_DefView" ) | answers( L"Shell_TrayWnd" );
+    if (argc == 2 && !wcscmp( argv[1], L"start" )) return !IsWindowVisible( FindWindowW( L"WineStartMenuWnd", NULL ) );
     if (argc == 2 && !wcscmp( argv[1], L"close" )) return !EnumWindows( close_folder_window, 0 );
     if (argc == 3 && !wcscmp( argv[1], L"item" )) return print_item( argv[2] );
-    fprintf( stderr, "usage: desktop-drag-probe source X Y EFFECTS FILE... | dialogs | press ID | alive | close | item NAME\n" );
+    fprintf( stderr, "usage: desktop-drag-probe source X Y EFFECTS FILE... | dialogs | press ID | alive | start | close | item NAME\n" );
     return 2;
 }
