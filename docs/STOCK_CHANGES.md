@@ -13916,3 +13916,12 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   waits for this wineboot, so all of them see the new value; when `Volatile Environment` is there the user is logged on already and nothing is
   changed. winecfg still writes LogPixels at once, as stock Wine does.
 - Test: `scripts/wexbuild-root/x11-shell-dpi.sh`.
+
+## taskmgr: its measures follow the DPI, and the kernel times are the kernel's (BINT-162, BINT-165, Wine branch `claude/taskmgr-dpi`, 2026-12-28)
+
+- `programs/taskmgr/taskmgr.c` (`TaskManager_Scale`): the place of the pages, the first widths of the columns and of the status bar's parts, and the bars
+  of the two meters (`graph.c`) are measures for 96 DPI that are scaled; the icons have the system's sizes. At 96 DPI nothing changes; the bars were
+  compared in 73809 cases with a copy of the old and the new drawing.
+- `enlarge_saved_rect`: a saved window size that is too small for the pages at the DPI in use is made larger, and the window stays in the work area.
+- `perfdata.c`: the idle time is taken off the kernel time.
+- No automatic test; looked at in pictures.

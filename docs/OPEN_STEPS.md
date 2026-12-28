@@ -96,8 +96,6 @@ nobody looks again. This page is the one list of those later steps. It is for th
 | OS-55 | No Windows 8 and Windows 10 styles, no Aero Basic, no icon packs for Vista, 7 and Classic | Luna, Classic, Aero, Fluent, high contrast | `WIN8_FRAME_STYLE_DESIGN.md`, `THEMES.md`, "Open icon packs" | M each | who wants that look | after | |
 | OS-56 | Start menu skins that ask for glass are drawn solid | Five skins | `START_SKINS.md` | S to M | users of such skins | after | |
 | OS-181 | At 120 and 144 DPI a skin of the Start menu keeps the size it has at 96, so its pictures and rows are small beside the text | The texts follow; the menu without a skin follows whole | Draw the skin at the DPI: its measures times the scale, its pictures enlarged smoothly (`START_SKINS.md`) | M | users of skins with a large DPI | after | BINT-143 |
-| OS-182 | The sample window on the Themes and Appearance pages of Display Properties keeps its size in pixels at 120 and 144 DPI | The pages themselves follow | Its measures through `wexres_scale()` | S | who changes the look with a large DPI, once | after | BINT-143 |
-| OS-183 | The borders and gaps in Task Manager do not follow the DPI | Its texts and lists do | Its measures through `wexres_scale()` | S | users of a large DPI; hardly seen | after | BINT-143 |
 | OS-57 | Finishing of the materials: noise in acrylic, blur regions of several parts, pictures of a window's inside only | Mica, acrylic and blur as measured | `MATERIAL_BLEND_PLAN.md`, "Later items"; `DWM_ARCHITECTURE.md` section 11 | S each | hardly seen | after | B151 |
 
 ## 4. Packaged applications and the Microsoft Store

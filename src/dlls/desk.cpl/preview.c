@@ -30,6 +30,7 @@
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include "wexres.h"
 #include "preview.h"
 #include "resource.h"
 
@@ -244,10 +245,13 @@ static void draw_wallpaper(HDC dc, const RECT *rc, PREVIEW_STATE *s)
     RestoreDC(dc,-1); SelectObject(mem,old); DeleteDC(mem);
 }
 
-static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title, BOOL active, BOOL dialog)
+/* dpi: S() makes a measure for 96 DPI one for the DPI of the page */
+#define S(pixels) wexres_scale(pixels, dpi)
+
+static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title, BOOL active, BOOL dialog, UINT dpi)
 {
     RECT cap=rc, client=rc, part, text;
-    int border=s->window ? 3 : 4, caption=26+s->data.font_size*3, state=active ? CS_ACTIVE : CS_INACTIVE;
+    int border=S(s->window ? 3 : 4), caption=S(26+s->data.font_size*3), state=active ? CS_ACTIVE : CS_INACTIVE;
     HFONT font, old; LOGFONTW lf={0};
     fill_color(dc,&rc,dialog ? s->data.cr_btn_face : s->data.cr_window);
     cap.bottom=rc.top+caption;
@@ -264,35 +268,35 @@ static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title,
         InflateRect(&cap,-border,-border); cap.bottom=cap.top+caption-border;
         fill_color(dc,&cap,active ? s->data.cr_active_caption : s->data.cr_inactive_caption);
     }
-    lf.lfHeight=-(s->window ? 13 : 11)-s->data.font_size*2; lf.lfWeight=FW_BOLD;
+    lf.lfHeight=-S((s->window ? 13 : 11)+s->data.font_size*2); lf.lfWeight=FW_BOLD;
     lstrcpyW(lf.lfFaceName,s->window ? L"Trebuchet MS" : L"Tahoma");
     if(s->window) GetThemeSysFont(s->window,TMT_CAPTIONFONT,&lf);
     font=CreateFontIndirectW(&lf); old=SelectObject(dc,font);
     SetBkMode(dc,TRANSPARENT); SetTextColor(dc,active ? s->data.cr_active_text : s->data.cr_inactive_text);
-    text=cap; text.left+=7; text.right-=dialog ? 25 : 69;
+    text=cap; text.left+=S(7); text.right-=S(dialog ? 25 : 69);
     DrawTextW(dc,title,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     SelectObject(dc,old); DeleteObject(font);
-    part=cap; part.top+=4; part.bottom=part.top+21; part.right-=4; part.left=part.right-21;
+    part=cap; part.top+=S(4); part.bottom=part.top+S(21); part.right-=S(4); part.left=part.right-S(21);
     if (s->window) DrawThemeBackground(s->window,dc,WP_CLOSEBUTTON,active ? CBS_NORMAL : CBS_DISABLED,&part,NULL);
     else DrawFrameControl(dc,&part,DFC_CAPTION,DFCS_CAPTIONCLOSE);
     if (!dialog)
     {
-        OffsetRect(&part,-23,0);
+        OffsetRect(&part,-S(23),0);
         if(s->window) DrawThemeBackground(s->window,dc,WP_MAXBUTTON,active ? MAXBS_NORMAL : MAXBS_DISABLED,&part,NULL);
         else DrawFrameControl(dc,&part,DFC_CAPTION,DFCS_CAPTIONMAX);
-        OffsetRect(&part,-23,0);
+        OffsetRect(&part,-S(23),0);
         if(s->window) DrawThemeBackground(s->window,dc,WP_MINBUTTON,active ? MINBS_NORMAL : MINBS_DISABLED,&part,NULL);
         else DrawFrameControl(dc,&part,DFC_CAPTION,DFCS_CAPTIONMIN);
     }
     client.left+=border; client.right-=border; client.top=cap.bottom; client.bottom-=border;
-    lf.lfHeight=-11-s->data.font_size*2; lf.lfWeight=FW_NORMAL; lstrcpyW(lf.lfFaceName,L"Tahoma");
+    lf.lfHeight=-S(11+s->data.font_size*2); lf.lfWeight=FW_NORMAL; lstrcpyW(lf.lfFaceName,L"Tahoma");
     if(s->window) GetThemeSysFont(s->window,TMT_MSGBOXFONT,&lf);
     font=CreateFontIndirectW(&lf); old=SelectObject(dc,font);
     SetTextColor(dc,s->data.cr_window_text);
     if (dialog)
     {
-        part=client; part.left=client.left+(client.right-client.left-76)/2;
-        part.right=part.left+76; part.top=client.top+(client.bottom-client.top-25)/2; part.bottom=part.top+25;
+        part=client; part.left=client.left+(client.right-client.left-S(76))/2;
+        part.right=part.left+S(76); part.top=client.top+(client.bottom-client.top-S(25))/2; part.bottom=part.top+S(25);
         if(s->button) DrawThemeBackground(s->button,dc,BP_PUSHBUTTON,PBS_NORMAL,&part,NULL);
         else { fill_color(dc,&part,s->data.cr_btn_face); DrawEdge(dc,&part,EDGE_RAISED,BF_RECT); }
         SetTextColor(dc,s->data.cr_btn_text); DrawTextW(dc,L"OK",-1,&part,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -301,42 +305,66 @@ static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title,
     {
         text=client; text.left+=1;
         DrawTextW(dc,L"Window Text",-1,&text,DT_LEFT|DT_TOP);
-        part=client; part.left=part.right-17; fill_color(dc,&part,s->data.cr_btn_face);
+        part=client; part.left=part.right-S(17); fill_color(dc,&part,s->data.cr_btn_face);
         if(s->scrollbar) DrawThemeBackground(s->scrollbar,dc,SBP_LOWERTRACKVERT,SCRBS_NORMAL,&part,NULL);
-        text=part; text.bottom=text.top+17;
+        text=part; text.bottom=text.top+S(17);
         if(s->scrollbar) DrawThemeBackground(s->scrollbar,dc,SBP_ARROWBTN,ABS_UPNORMAL,&text,NULL);
         else DrawFrameControl(dc,&text,DFC_SCROLL,DFCS_SCROLLUP);
-        text.top=part.bottom-17; text.bottom=part.bottom;
+        text.top=part.bottom-S(17); text.bottom=part.bottom;
         if(s->scrollbar) DrawThemeBackground(s->scrollbar,dc,SBP_ARROWBTN,ABS_DOWNNORMAL,&text,NULL);
         else DrawFrameControl(dc,&text,DFC_SCROLL,DFCS_SCROLLDOWN);
-        text.top=part.top+17; text.bottom=text.top+17;
+        text.top=part.top+S(17); text.bottom=text.top+S(17);
         if(s->scrollbar) DrawThemeBackground(s->scrollbar,dc,SBP_THUMBBTNVERT,SCRBS_NORMAL,&text,NULL);
         else DrawEdge(dc,&text,EDGE_RAISED,BF_RECT);
     }
     SelectObject(dc,old); DeleteObject(font);
 }
 
+/* The monitor's picture at w x h; its background colour (the bottom-left pixel) is transparent. Through an icon, which user32 scales smoothly */
+static void draw_monitor(HDC dc,int x,int y,int w,int h,HDC mem,const BITMAP *bm)
+{
+    COLORREF back=GetPixel(mem,0,bm->bmHeight-1);
+    BITMAPINFO bmi={{sizeof(bmi.bmiHeader),bm->bmWidth,-bm->bmHeight,1,32}}; DWORD *bits; ICONINFO info={TRUE};
+    HICON icon=NULL,scaled=NULL; HGDIOBJ old; HDC to; int i,n=bm->bmWidth*bm->bmHeight;
+    if(w!=bm->bmWidth && (info.hbmColor=CreateDIBSection(dc,&bmi,DIB_RGB_COLORS,(void **)&bits,NULL,0)))
+    {
+        to=CreateCompatibleDC(dc); old=SelectObject(to,info.hbmColor);
+        BitBlt(to,0,0,bm->bmWidth,bm->bmHeight,mem,0,0,SRCCOPY); SelectObject(to,old); DeleteDC(to);
+        for(i=0;i<n;i++)
+        {
+            bits[i]&=0xffffff;
+            bits[i]=bits[i]==RGB(GetBValue(back),GetGValue(back),GetRValue(back)) ? 0 : bits[i]|0xff000000;
+        }
+        info.hbmMask=CreateBitmap(bm->bmWidth,bm->bmHeight,1,1,NULL);
+        icon=CreateIconIndirect(&info); DeleteObject(info.hbmMask); DeleteObject(info.hbmColor);
+        if(icon) { scaled=CopyImage(icon,IMAGE_ICON,w,h,0); DestroyIcon(icon); }
+    }
+    if(scaled) { DrawIconEx(dc,x,y,scaled,w,h,0,NULL,DI_NORMAL); DestroyIcon(scaled); }
+    else GdiTransparentBlt(dc,x,y,w,h,mem,0,0,bm->bmWidth,bm->bmHeight,back);
+}
+
 static void draw_sample(HWND hwnd,HDC dc,const RECT *rc,PREVIEW_STATE *s)
 {
+    UINT dpi=wexres_dpi(hwnd);
     RECT r; int w=rc->right,h=rc->bottom,id=GetDlgCtrlID(hwnd);
     if(id==IDC_SET_MONITOR_IMG && settings_draw_monitors(dc,rc)) return;
     if(id==IDC_BG_PREVIEW || id==IDC_SET_MONITOR_IMG)
     {
         HBITMAP monitor=LoadBitmapW((HINSTANCE)GetWindowLongPtrW(hwnd,GWLP_HINSTANCE),MAKEINTRESOURCEW(126));
         BITMAP bm; HDC mem; HBITMAP old; int x,y;
-        FillRect(dc,rc,GetSysColorBrush(COLOR_BTNFACE));
+        /* the monitor stands on the page */
+        FillRect(dc,rc,GetSysColorBrush(COLOR_BTNFACE)); DrawThemeParentBackground(hwnd,dc,NULL);
         if (!monitor) return;
-        GetObjectW(monitor,sizeof(bm),&bm); x=(w-bm.bmWidth)/2; y=(h-bm.bmHeight)/2;
+        GetObjectW(monitor,sizeof(bm),&bm); x=(w-S(bm.bmWidth))/2; y=(h-S(bm.bmHeight))/2;
         mem=CreateCompatibleDC(dc); old=SelectObject(mem,monitor);
-        /* the picture's background colour (its bottom-left pixel) is transparent */
-        GdiTransparentBlt(dc,x,y,bm.bmWidth,bm.bmHeight,mem,0,0,bm.bmWidth,bm.bmHeight,GetPixel(mem,0,bm.bmHeight-1));
+        draw_monitor(dc,x,y,S(bm.bmWidth),S(bm.bmHeight),mem,&bm);
         /* the screen inside the monitor picture: Windows XP's (185 x 163), else ReactOS's (160 x 120) */
-        if(bm.bmWidth==185) SetRect(&r,x+16,y+17,x+168,y+129);
-        else SetRect(&r,x+19,y+7,x+141,y+93);
+        if(bm.bmWidth==185) SetRect(&r,x+S(16),y+S(17),x+S(168),y+S(129));
+        else SetRect(&r,x+S(19),y+S(7),x+S(141),y+S(93));
         draw_wallpaper(dc,&r,s);
         if(id==IDC_SET_MONITOR_IMG)
         {
-            HFONT font=CreateFontW(-68,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Arial");
+            HFONT font=CreateFontW(-S(68),0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Arial");
             HFONT previous=SelectObject(dc,font);
             fill_color(dc,&r,RGB(0,78,152)); SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(255,255,255));
             DrawTextW(dc,L"1",-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -347,14 +375,14 @@ static void draw_sample(HWND hwnd,HDC dc,const RECT *rc,PREVIEW_STATE *s)
     else if(id==IDC_THEME_PREVIEW)
     {
         draw_wallpaper(dc,rc,s);
-        SetRect(&r,32,33,min(w-24,248),min(h-30,159));
-        sample_window(dc,s,r,L"Active Window",TRUE,FALSE);
+        SetRect(&r,S(32),S(33),min(w-S(24),S(248)),min(h-S(30),S(159)));
+        sample_window(dc,s,r,L"Active Window",TRUE,FALSE,dpi);
         {
             PIDLIST_ABSOLUTE pidl; SHFILEINFOW info;
             if(SUCCEEDED(SHParseDisplayName(L"::{645FF040-5081-101B-9F08-00AA002F954E}",NULL,&pidl,0,NULL)))
             {
                 if(SHGetFileInfoW((LPCWSTR)pidl,0,&info,sizeof(info),SHGFI_PIDL|SHGFI_ICON|SHGFI_LARGEICON))
-                { DrawIconEx(dc,w-52,h-40,info.hIcon,32,32,0,NULL,DI_NORMAL); DestroyIcon(info.hIcon); }
+                { shellres_draw_icon(dc,w-S(52),h-S(40),info.hIcon,S(32)); DestroyIcon(info.hIcon); }
                 CoTaskMemFree(pidl);
             }
         }
@@ -362,9 +390,9 @@ static void draw_sample(HWND hwnd,HDC dc,const RECT *rc,PREVIEW_STATE *s)
     else
     {
         fill_color(dc,rc,s->data.cr_desktop);
-        SetRect(&r,8,10,w-33,h-41); sample_window(dc,s,r,L"Inactive Window",FALSE,FALSE);
-        SetRect(&r,18,32,w-8,h-20); sample_window(dc,s,r,L"Active Window",TRUE,FALSE);
-        SetRect(&r,(w-148)/2,60,(w+148)/2,min(h-26,158)); sample_window(dc,s,r,L"Message Box",TRUE,TRUE);
+        SetRect(&r,S(8),S(10),w-S(33),h-S(41)); sample_window(dc,s,r,L"Inactive Window",FALSE,FALSE,dpi);
+        SetRect(&r,S(18),S(32),w-S(8),h-S(20)); sample_window(dc,s,r,L"Active Window",TRUE,FALSE,dpi);
+        SetRect(&r,(w-S(148))/2,S(60),(w+S(148))/2,min(h-S(26),S(158))); sample_window(dc,s,r,L"Message Box",TRUE,TRUE,dpi);
     }
 }
 
