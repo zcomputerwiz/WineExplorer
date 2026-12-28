@@ -45,26 +45,6 @@ sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/Aero
 (timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\AeroOpen.theme' >/dev/null 2>&1 &); sleep 10
 (timeout 60 ./wine "$OUT/menu-glass.exe" 30 >/dev/null 2>&1 &); sleep 5
 import -window root "$OUT/menu.png"
-python3 - "$OUT/menu.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB"); bad = 0
-def check(what, ok, value):
-    global bad
-    print(f"{'PASS' if ok else 'FAIL'} {what} ({value})"); bad |= not ok
-def pixels(x0, y0, x1, y1): return [im.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
-def green(p): return sum(1 for r, g, b in p if g > r + 24 and g > b + 10)
-check("the green window is there", im.getpixel((350, 330)) == (0, 255, 0), im.getpixel((350, 330)))
-check("the caption is glass", green(pixels(600, 215, 700, 222)) > 500, green(pixels(600, 215, 700, 222)))
-menu = pixels(406, 231, 790, 247)       # the frame is 4 px, the caption ends at 230
-check("the menu bar has no holes", green(menu) == 0, f"{green(menu)} green pixels")
-check("its text is dark", sum(1 for p in menu if max(p) < 90) > 40, f"{sum(1 for p in menu if max(p) < 90)} dark pixels")
-for name, box in (("vertical", (780, 251, 795, 438)), ("horizontal", (406, 440, 777, 455))):
-    p = pixels(*box); black = sum(1 for q in p if max(q) < 24)
-    check(f"the {name} scroll bar has no holes", green(p) == 0 and black == 0, f"{green(p)} green, {black} black pixels")
-clock = pixels(1215, 772, 1278, 798)
-check("the clock is light on the dark taskbar", sum(1 for p in clock if min(p) > 200) > 30, f"{sum(1 for p in clock if min(p) > 200)} light pixels")
-sys.exit(bad)
-PY
+python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/menu.png" clock
 [ $? = 0 ] && { echo "PASS x11 menu-glass"; exit 0; }
 echo "FAIL x11 menu-glass"; exit 1
