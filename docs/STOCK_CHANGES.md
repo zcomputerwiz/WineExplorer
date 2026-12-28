@@ -14450,3 +14450,12 @@ takes a path from its caller could be talked into writing where the caller may n
   one, as on Windows (documented), and each product of the property gets a command of its own. The exit code is logged when it is not 0; the installation goes on as before.
 - `dlls/msi/upgrade.c` (`ITERATE_FindRelatedProducts`): the length is set again before each `RegEnumValueW`; the second product of an upgrade code gave `ERROR_MORE_DATA`.
 - Test: `dlls/msi/tests/action.c` (`test_upgrade_products`).
+
+## wineboot: a DPI chosen in Display Properties comes into force at the logon (BINT-143, branch `claude/shell-dpi-1276`, 2026-12-26)
+
+- `programs/wineboot/wineboot.c` (`apply_new_dpi`, with `--init` only): `NewLogPixels` in `HKCU\Software\WineExplorer\Shell`, written by desk.cpl,
+  becomes `LogPixels` in `HKCU\Control Panel\Desktop`. Every process reads LogPixels when it starts (win32u), so a value written at once would
+  give the programs started from then on another size than the desktop. On Windows the DPI belongs to the logon as well. The first program of a session
+  waits for this wineboot, so all of them see the new value; when `Volatile Environment` is there the user is logged on already and nothing is
+  changed. winecfg still writes LogPixels at once, as stock Wine does.
+- Test: `scripts/wexbuild-root/x11-shell-dpi.sh`.

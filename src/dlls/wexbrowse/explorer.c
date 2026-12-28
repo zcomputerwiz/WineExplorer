@@ -737,10 +737,8 @@ static void make_explorer_window(parameters_struct *params)
     BOOL search_window = FALSE;
     IShellWindows *sw;
     ITEMIDLIST *pidl;
-    UINT dpix, dpiy;
     DWORD size;
     LONG hwnd;
-    HDC hdc;
     MSG msg;
 
     CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
@@ -808,12 +806,8 @@ static void make_explorer_window(parameters_struct *params)
     LoadStringW(WexResModule(),IDS_EXPLORER_TITLE,explorer_title, ARRAY_SIZE( explorer_title ));
     LoadStringW(WexResModule(),IDS_PATHBOX_LABEL,pathbox_label, ARRAY_SIZE( pathbox_label ));
 
-    hdc = GetDC(0);
-    dpix = GetDeviceCaps(hdc, LOGPIXELSX);
-    dpiy = GetDeviceCaps(hdc, LOGPIXELSY);
-    ReleaseDC(0, hdc);
-    default_width = MulDiv(DEFAULT_WIDTH, dpix, USER_DEFAULT_SCREEN_DPI);
-    default_height = MulDiv(DEFAULT_HEIGHT, dpiy, USER_DEFAULT_SCREEN_DPI);
+    default_width = wexres_scale(DEFAULT_WIDTH, wexres_dpi(NULL));
+    default_height = wexres_scale(DEFAULT_HEIGHT, wexres_dpi(NULL));
 
     info = calloc( 1, sizeof(explorer_info) );
     if(!info)

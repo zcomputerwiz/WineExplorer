@@ -133,8 +133,42 @@ BEGIN
     GROUPBOX        "Color quality", IDC_STATIC, 130, 147, 115, 57
     /* Disabled: the host compositor/graphics driver decides the color depth */
     COMBOBOX        IDC_SET_BPP_COMBO, 138, 168, 98, 50, CBS_DROPDOWNLIST | WS_TABSTOP | WS_DISABLED
-    /* Disabled: adapter, monitor, color management and troubleshoot belong to the host driver/compositor */
-    PUSHBUTTON      "Ad&vanced", IDC_SET_ADVANCED, 185, 205, 60, 14, WS_DISABLED
+    /* General only: adapter, monitor, color management and troubleshoot belong to the host driver/compositor */
+    PUSHBUTTON      "Ad&vanced", IDC_SET_ADVANCED, 185, 203, 60, 14
+END
+
+/* Settings > Advanced > General */
+IDD_DPI_GENERAL DIALOGEX 0, 0, 252, 218
+STYLE WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "General"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "Display", IDC_STATIC, 7, 7, 238, 106
+    LTEXT           "If things on the screen are too small to read comfortably at this screen resolution, choose a higher DPI. To change the size of the fonts only, click Cancel and use the Appearance tab.", IDC_STATIC, 15, 19, 222, 27
+    LTEXT           "&DPI setting:", IDC_STATIC, 15, 50, 222, 9
+    COMBOBOX        IDC_DPI_SIZE, 15, 60, 222, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    LTEXT           "", IDC_DPI_TEXT, 15, 78, 222, 10
+    LTEXT           "The new setting takes effect the next time you log on.", IDC_DPI_NOTE, 15, 92, 222, 10, NOT WS_VISIBLE
+    GROUPBOX        "Compatibility", IDC_STATIC, 7, 119, 238, 78
+    /* Disabled: display settings never need a restart here */
+    LTEXT           "After I change display settings:", IDC_STATIC, 15, 133, 222, 10, WS_DISABLED
+    AUTORADIOBUTTON "&Restart the computer before applying the new display settings", IDC_DPI_COMPAT_RESTART, 15, 146, 222, 12, WS_DISABLED | WS_GROUP
+    AUTORADIOBUTTON "&Apply the new display settings without restarting", IDC_DPI_COMPAT_APPLY, 15, 161, 222, 12, WS_DISABLED
+    AUTORADIOBUTTON "As&k me before applying the new display settings", IDC_DPI_COMPAT_ASK, 15, 176, 222, 12, WS_DISABLED
+END
+
+IDD_DPI_CUSTOM DIALOGEX 0, 0, 236, 150
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER
+CAPTION "Custom DPI Setting"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Choose a percentage from the list, or drag the ruler with the mouse.", IDC_STATIC, 7, 7, 222, 10
+    LTEXT           "&Scale to this percentage of normal size:", IDC_STATIC, 7, 25, 150, 10
+    COMBOBOX        IDC_DPI_PERCENT, 165, 23, 64, 100, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "", IDC_DPI_RULER, "DeskCplDpiRuler", WS_BORDER, 7, 43, 222, 30
+    LTEXT           "", IDC_DPI_SAMPLE, 7, 80, 222, 40, SS_NOPREFIX
+    DEFPUSHBUTTON   "OK", IDOK, 125, 129, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 179, 129, 50, 14
 END
 
 /* Virtual Desktop Page (Legacy Wine Settings) */

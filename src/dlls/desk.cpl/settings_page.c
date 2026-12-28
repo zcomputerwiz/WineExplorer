@@ -27,6 +27,7 @@
 #include <wexhost.h>
 #include "resource.h"
 #include "preview.h"
+#include "desk_private.h"
 
 static WEX_DISPLAY host;
 static BOOL native,dirty,applying;
@@ -399,6 +400,15 @@ INT_PTR CALLBACK settings_page_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     case WM_COMMAND:
         if(LOWORD(wp)==IDC_SET_DISPLAY_COMBO && HIWORD(wp)==CBN_SELCHANGE)
         { select_screen(hwnd,SendMessageW((HWND)lp,CB_GETCURSEL,0,0)); return TRUE; }
+        if(LOWORD(wp)==IDC_SET_ADVANCED && HIWORD(wp)==BN_CLICKED)
+        {
+            WCHAR text[300],*name;
+            GetDlgItemTextW(hwnd,IDC_SET_DISPLAY_LBL,text,300);
+            name=wcsstr(text,L". "); name=name?name+2:text; /* "1. Name" */
+            /* the setting is one for all monitors */
+            display_advanced(GetParent(hwnd),screen_count>1?L"(Multiple Monitors)":name);
+            return TRUE;
+        }
         break;
     case WM_HSCROLL:
         if((HWND)lp==GetDlgItem(hwnd,IDC_SET_RES_SLIDER))

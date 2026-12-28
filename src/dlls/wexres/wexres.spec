@@ -24,5 +24,8 @@
 @ cdecl shellfolder_link_media_folders()
 @ stdcall WexResIconModule()
 @ stdcall WexResIconPath(ptr long)
+@ cdecl wexres_dpi(ptr)
+@ cdecl wexres_scale(long long)
+@ cdecl wexres_metric(long long)
 @ cdecl wexres_account_picture(wstr long)
 @ cdecl wexres_unix_account_picture(str long)

@@ -21,6 +21,7 @@
 #include <wchar.h>
 #include <wctype.h>
 
+#include "shell_dpi.h"
 #include "startskin.h"
 
 #define MAX_OP_STACK  32
@@ -1707,8 +1708,7 @@ struct start_skin *startskin_get_active(enum start_skin_type preferred_type)
     WCHAR opts_val[256] = {0};
     WCHAR full_path[MAX_PATH] = {0};
     DWORD type, size;
-    int dpi = 96;
-    HDC hdc;
+    int dpi = shell_dpi();
     enum start_skin_type actual_type;
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\StartMenu", 0, KEY_READ, &hkey) == ERROR_SUCCESS)
@@ -1736,15 +1736,6 @@ struct start_skin *startskin_get_active(enum start_skin_type preferred_type)
         startskin_invalidate_active();
         return NULL;
     }
-
-    /* Screen DPI */
-    hdc = GetDC(NULL);
-    if (hdc)
-    {
-        dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-        ReleaseDC(NULL, hdc);
-    }
-    if (dpi <= 0) dpi = 96;
 
     {
         const WCHAR *ext = wcsrchr(full_path, L'.');
