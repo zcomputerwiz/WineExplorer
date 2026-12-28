@@ -68,6 +68,14 @@ static int measure( const char *what, DWORD ex_style, BOOL active, const WCHAR *
     width = min( rect.right, mon.rcMonitor.right ) - rect.left - left;
     height = client.top - rect.top - top;
 
+    fprintf( out, "%s: window (%ld,%ld)-(%ld,%ld), client (%ld,%ld)-(%ld,%ld), style %lx\n", what, rect.left, rect.top, rect.right,
+             rect.bottom, client.left, client.top, client.right, client.bottom, GetWindowLongW( hwnd, GWL_STYLE ) );
+    fflush( out );
+    if (width <= 0 || height <= 0)
+    {
+        fprintf( out, "%s: no title bar, FAIL\n", what );
+        return 1;
+    }
     info.bmiHeader.biWidth = width;
     info.bmiHeader.biHeight = -height;
     info.bmiHeader.biPlanes = 1;

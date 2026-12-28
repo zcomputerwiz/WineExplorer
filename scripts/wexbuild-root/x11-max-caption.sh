@@ -43,9 +43,11 @@ for t in luna:Luna aero:Aero; do
     for dpi in 96 144; do
         lab_step "reg-dpi-$dpi" ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $dpi /f
         timeout 30 ./server/wineserver -w
-        timeout 60 ./wine "$OUT/rows.exe" "Z:$OUT/$src-$dpi.log" "Z:$OUT/$src-$dpi.bmp" "Z:$OUT/$src-$dpi-tool.bmp" >/dev/null 2>&1
+        s=$SECONDS
+        WINEDEBUG=err+all,fixme-all timeout 60 ./wine "$OUT/rows.exe" "Z:$OUT/$src-$dpi.log" "Z:$OUT/$src-$dpi.bmp" "Z:$OUT/$src-$dpi-tool.bmp" >"$OUT/$src-$dpi.said" 2>&1
+        rc=$?
         tr -d '\r' <"$OUT/$src-$dpi.log" >"$OUT/$src-$dpi.txt"
-        if [ "$(tail -1 "$OUT/$src-$dpi.txt")" = PASS ]; then echo "PASS $name, $dpi DPI"; else echo "FAIL $name, $dpi DPI"; bad=1; fi
+        if [ "$(tail -1 "$OUT/$src-$dpi.txt")" = PASS ]; then echo "PASS $name, $dpi DPI"; else echo "FAIL $name, $dpi DPI (rows.exe ended with $rc after $((SECONDS - s)) s: $(tail -1 "$OUT/$src-$dpi.said" | cut -c1-160))"; bad=1; fi
         sed 's/^/    /;$d' "$OUT/$src-$dpi.txt"
     done
 done
