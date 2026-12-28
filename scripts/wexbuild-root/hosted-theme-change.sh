@@ -84,10 +84,11 @@ b = mask.getbbox(); print(*b) if b else print("none")
 PY
 )
     STATE=$(ctl state); c=$(sed 's/.* client \([-0-9]* [-0-9]* [-0-9]* [-0-9]*\) .*/\1/' <<<"$STATE")
-    [ "$BOX" = "$c" ] && echo "PASS $n $1: the program fills its frame ($STATE)" || { RC=1; echo "FAIL $n $1: the program at $BOX, $STATE"; }
+    # "none" in "none" is no program in no frame: it has ended
+    [ "$BOX" != none ] && [ "$BOX" = "$c" ] && echo "PASS $n $1: the program fills its frame ($STATE)" || { RC=1; echo "FAIL $n $1: the program at $BOX, $STATE"; }
 }
 size() { set -- $BOX; echo "$(($3 - $1))x$(($4 - $2))"; }
-same() { [ "$2" = "$3" ] && echo "PASS $n $1: $2" || { RC=1; echo "FAIL $n $1: $2, expected $3"; }; }
+same() { [[ $2 != *none* ]] && [ "$2" = "$3" ] && echo "PASS $n $1: $2" || { RC=1; echo "FAIL $n $1: $2, expected $3"; }; }
 look "at first"; first=$(size)
 for t in $THEMES; do theme $t; look "$t"; same "$t, the program's size" "$(size)" "$first"; done
 ctl max >/dev/null; sleep 3; look "maximized"
