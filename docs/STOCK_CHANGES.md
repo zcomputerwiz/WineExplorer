@@ -13439,6 +13439,9 @@ Jobs that several of our programs did each in their own way, with one owner now.
   before one that has it, and it does not spread to the next one.
 - `server/window.c` (`get_desktop_window`): the data of the desktop's and the message windows' parent are cleared as a whole. `sizeof(info)` was the size of a pointer, so `GWLP_USERDATA` of
   such a window was 0x55555555 when no `explorer.exe` had set it.
+- `dlls/user32/combo.c`, `dlls/comctl32_v6/combo.c`: the list of a combo box is asked for without `WS_EX_TOPMOST` and becomes topmost when it is dropped for the first time, as on Windows 11 (the
+  same for a second combo box while the first list is open, and in a topmost window; the window itself never gets the mark). The bit was without effect while the list was a child window, and Wine
+  dropped it at `SetParent( list, HWND_DESKTOP )`; now it stays there, as on Windows, so a list had it before it was ever dropped.
 - Not changed: a window that is directly behind a topmost one already stays as it is (Wine's own test expects that; Windows 11 marks a visible one), `HWND_BOTTOM`, and a popup behind another
   program's window (BINT-147), and `HWND_NOTOPMOST` for a popup without the mark, which on Windows 11 can take it from the popup beside it.
-- Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
+- Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone. The list of a combo box: `test_combo_listbox_styles` in user32's and comctl32's `combo.c`.
