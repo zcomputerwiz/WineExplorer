@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# wayland-menu-glass.sh: under Aero in the Wayland session the menu bar and the scroll bars have no holes, as x11-menu-glass.sh has it for
+# wayland-menu-glass.sh: under Aero and Fluent in the Wayland session the menu bar and the scroll bars have no holes, as x11-menu-glass.sh has it for
 # X11. Headless wexcomp, explorer /shell, menu-glass.c. COMP and W: the compositor and the Wine build under test. BITS=32: a 32-bit
-# program. WLR_RENDERER: pixman (default). OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. Under a minute.
+# program. WLR_RENDERER: pixman (default). OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. A minute and a half.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlmenuglass-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wlmenuglass-pfx}
@@ -46,10 +46,20 @@ python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero
     { echo "FAIL the Aero style does not build"; exit 1; }
 sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
 timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\AeroOpen.theme' >/dev/null 2>&1; sleep 4
+fluent=$(ls -d "$dir"/[Ff]luent 2>/dev/null | head -1); [ -n "$fluent" ] || mkdir -p "${fluent:=$dir/Fluent}"
+python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$fluent/Fluent.msstyles" >"$OUT/build-fluent.log" 2>&1 ||
+    { echo "FAIL the Fluent style does not build"; exit 1; }
+sed 's/^FrameStyle=.*/FrameStyle=modern/; s/Themes.Aero.Aero.msstyles/Themes\\Fluent\\Fluent.msstyles/' "$themes/AeroOpen.theme" >"$dir/FluentTest.theme"
 (timeout 60 ./wine "$OUT/menu-glass.exe" 7 >/dev/null 2>&1; timeout 60 ./wine "$OUT/menu-glass.exe" 30 late >/dev/null 2>&1) & sleep 5
 grim -o HEADLESS-1 "$OUT/menu.png"; sleep 12
 grim -o HEADLESS-1 "$OUT/late.png"
 python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/menu.png"; bad=$?
 echo "the menu bar and the scroll bars taken away and given back:"
-python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/late.png" && [ $bad = 0 ] && { echo "PASS wayland menu-glass"; exit 0; }
+python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/late.png" || bad=1
+echo "Fluent:"; sleep 14
+timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\FluentTest.theme' >/dev/null 2>&1; sleep 4
+(timeout 60 ./wine "$OUT/menu-glass.exe" 30 >/dev/null 2>&1 &); sleep 5
+grim -o HEADLESS-1 "$OUT/fluent.png"
+python3 "$SELF_DIR/../menu-glass-check.py" "$OUT/fluent.png" fluent || bad=1
+[ $bad = 0 ] && { echo "PASS wayland menu-glass"; exit 0; }
 echo "FAIL wayland menu-glass (picture in $OUT)"; exit 1
