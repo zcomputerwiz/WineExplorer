@@ -127,13 +127,13 @@ check() {
     picture
     xdotool mousemove $((l + 150 - ox)) $((t + 180 - oy)) click 1; sleep 1; ask
     same "$tag: a click on it" "$(get click)" "$((l + 150)),$((t + 180))"
-    # the primary's pixels next to the second monitor, on the left or the right: nothing of a window that covers the second.
-    # Without composition the frame of a maximized window is seen there (BINT-82).
+    # the primary's pixels next to the second monitor, on the left or the right: nothing of a window that covers the second,
+    # nor of a maximized one, whose frame reaches over the edge (BINT-82), with composition and without.
     beside=; [ $l = 1280 ] && beside=40x500+1240+100; [ $r = 0 ] && beside=40x500+$((0 - ox))+100
     strip() { import -window root -crop $beside +repage -depth 8 rgb:- | sha256sum; }
     tell move $((l + 300)) $((t + 200)) 300 200; [ ! "$beside" ] || clean=$(strip)
     tell max; ask
-    [ ! "$beside" ] || [[ $tag != composition* ]] || same "$tag: maximized, nothing of it on the primary" "$(strip)" "$clean"
+    [ ! "$beside" ] || same "$tag: maximized, nothing of it on the primary" "$(strip)" "$clean"
     same "$tag: maximized" "$(get zoomed)" 1
     # a maximized window's frame lies outside the work area, equally on each side
     same "$tag: over the second monitor's work area" "$(get window | awk -F, -v l=$l -v t=$t -v r=$r -v b=$b \
@@ -218,18 +218,29 @@ if [[ " $PARTS " = *" metrics "* ]]; then
 fi
 if [[ " $PARTS " = *" plug "* ]]; then
     # from one monitor to two and back, while a window is maximized or full screen on the first
+    # colours in the 40 pixels from that Win32 x on: one where there is only the desktop
+    edge() { import -window root -crop 40x500+$(($1 - ox))+100 +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l; }
     for x in max full; do
         layout 0x0 off; ox=0; oy=0; tell normal; tell move 100 100 300 200; tell $x; tag=plug-$x; ask; before=$(get window)
         layout 0x0 big2 1280x0; ask; picture
         same "$tag: two monitors, the window as before" "$(get monitors) $(get window)" "2 $before"
         same "$tag: the second shows the desktop" "$(pixel 1792 384)" '#00FF00'
+        same "$tag: and at its edge too, nothing of the window" "$(edge 1280)" 1
         layout 1024x0 big2 0x0; ox=-1024; ask
         same "$tag: the second one on the left, the window as before" "$(get window)" "$before"
         same "$tag: seen in its middle" "$(pixel 640 400)" '#FF00FF'
         same "$tag: the second shows the desktop there" "$(pixel -512 384)" '#00FF00'
+        same "$tag: and at its edge too, nothing of the window" "$(edge -40)" 1
         layout 0x0 off; ox=0; ask; same "$tag: one monitor again" "$(get monitors) $(get window)" "1 $before"
         tell normal; tell move 100 100 300 200
     done
+    # a program that asks to be maximized over both monitors (WM_GETMINMAXINFO) is seen on both
+    layout 0x0 big2 1280x0; tag=max-both; tell both; ask; picture
+    same "$tag: maximized" "$(get zoomed)" 1
+    get window | awk -F, '{ exit !($1 <= 0 && $3 >= 2304) }' && ok "$tag: over both ($(get window))" || bad "$tag: not over both ($(get window))"
+    same "$tag: seen on the primary" "$(pixel 640 400)" '#FF00FF'
+    same "$tag: seen on the second" "$(pixel 1792 384)" '#FF00FF'
+    tell normal; tell move 100 100 300 200
 fi
 if [[ " $PARTS " = *" icons "* ]]; then
     layout 1024x0 big2 0x0; ox=-1024; oy=0; tell normal; tell move 700 500 300 200; tag=icons; picture

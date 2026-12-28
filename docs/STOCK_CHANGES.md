@@ -14572,3 +14572,10 @@ takes a path from its caller could be talked into writing where the caller may n
 - Test: `scripts/wexbuild-root/copy-skip.sh`.
 
 
+## win32u: a maximized window is not seen on the monitor beside it (BINT-82, Wine branch `claude/x11-maximized-edge`, 2026-12-24)
+- `dlls/win32u/window.c`, `get_maximized_shape`: the visible part of a maximized top-level window that reaches onto another monitor by its frame
+  is cut at its own monitor's edge, through the shape of its window surface, as Windows does without composition. The window's rectangle, its region
+  and hit testing are unchanged. A window region is cut as well: uxtheme gives every window with a themed caption one, of the whole window. With one
+  monitor, and for a frame that the compositor draws (`__wine_dwm_frame`), nothing changes. A window that reaches further than a sizing frame is
+  not cut: a program can ask to be maximized over several monitors (WM_GETMINMAXINFO).
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, rows "maximized, nothing of it on the primary".

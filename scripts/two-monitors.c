@@ -10,6 +10,7 @@
 #include <stdio.h>
 
 static POINT click = { -99999, -99999 };
+static BOOL over_both;
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
@@ -19,6 +20,13 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         click.x = (short)LOWORD( lp );
         click.y = (short)HIWORD( lp );
         ClientToScreen( hwnd, &click );
+    }
+    if (msg == WM_GETMINMAXINFO && over_both)
+    {
+        /* the frame outside, as DefWindowProc has it */
+        MINMAXINFO *info = (MINMAXINFO *)lp;
+        info->ptMaxSize.x += GetSystemMetrics( SM_CXVIRTUALSCREEN ) - GetSystemMetrics( SM_CXSCREEN );
+        info->ptMaxTrackSize.x = max( info->ptMaxTrackSize.x, info->ptMaxSize.x );
     }
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
@@ -164,6 +172,12 @@ int wmain( int argc, WCHAR **argv )
         DeleteFileW( argv[1] );
         if (sscanf( line, "move %d %d %d %d", &x, &y, &w, &h ) == 4) SetWindowPos( hwnd, HWND_TOP, x, y, w, h, 0 );
         else if (!strncmp( line, "max", 3 )) ShowWindow( hwnd, SW_MAXIMIZE );
+        else if (!strncmp( line, "both", 4 ))   /* maximized over both monitors, side by side, the primary on the left */
+        {
+            over_both = TRUE;
+            ShowWindow( hwnd, SW_MAXIMIZE );
+            over_both = FALSE;
+        }
         else if (!strncmp( line, "normal", 6 ))
         {
             if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_POPUP) SetWindowLongW( hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE );
