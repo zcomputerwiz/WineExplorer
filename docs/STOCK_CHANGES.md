@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winhttp: why a certificate is refused (B432, Wine branch `claude/winhttp-certificate-reason`)
+
+* `dlls/winhttp/net.c`: `netconn_verify_cert()` returns all reasons, each looked at on its own; one that the program ignores no longer stands for the others. A failed
+  revocation check is left out when the certificate is damaged, as on Windows. The chain of a refused certificate is freed.
+* `dlls/winhttp/request.c`: `WINHTTP_CALLBACK_STATUS_SECURE_FAILURE` with these reasons, then `ERROR_WINHTTP_SECURE_FAILURE`. `IWinHttpRequest` has no such callback; it gives
+  the error of one reason: damaged, revoked, revocation not known, usage, issuer, name, date.
+* A server that closes the connection during the handshake is `ERROR_WINHTTP_CANNOT_CONNECT`, one that resets it `ERROR_WINHTTP_CONNECTION_ERROR`, one that says nothing
+  `ERROR_WINHTTP_TIMEOUT`. All were `ERROR_WINHTTP_SECURE_CHANNEL_ERROR`.
+* Test: `dlls/winhttp/tests/certificate.c` (new), a TLS server of its own on this computer. The key that it makes is deleted at the end.
+* Not changed: after the failure Windows still gives the refused certificate to a program that asks for it, ours does not; `CONNECTED_TO_SERVER` comes after the
+  handshake, on Windows before it; a certificate whose only key usage is to sign others ends the handshake in GnuTLS, Windows takes it as a server's.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
