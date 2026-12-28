@@ -114,7 +114,7 @@ Windows 10 19045, 1920x1080, buttons with labels (files on `claude/win10-taskbar
 | Active program | 60 % | 20 % |
 
 - The line under a program is 0078D7 (dark 76B9ED), FF7200 for one that wants attention. Flashing goes back and forth between the bar's colour and F7A663 about once a second (dark AD6020) and stays at F4B37F at the end.
-- Not measured: the clock under the mouse (the program looked for a button, but it is a pane there), a bar with two rows, the width of the Start menu's list.
+- Not measured: the clock under the mouse (the program looked for a button, but it is a pane there), a bar with two rows, the width of the Start menu's list (the whole menu, with the tiles of that machine: 648, at 150 % 972).
 - For us: everything but the labelled button grows with the scale, as planned in section 3. The notification area keeps Windows 11's 32 for an icon, which leaves room for the round plate; 24 is the width to fall back on
   where the bar has no room. The see-through values are a start for step 5.
 
@@ -220,7 +220,7 @@ The sizes are estimates of changed lines, without pictures and tests.
 |---|---|---|---|
 | 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked. At 125 % the rounding is compared with today's, not with an ideal |
 | 2 | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button; "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
-| 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners, its largest height | Style 150, shell 250 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before; 1024x768 at 150 % with a full list |
+| 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners, its largest height. [FLUENT_START_MENU.md](FLUENT_START_MENU.md) replaces this row: five steps, the first without need of step 2 | Style 150, shell 250 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before; 1024x768 at 150 % with a full list |
 | 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
 | 5 | The rest, each on its own: the bar at the other three edges, a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
 
