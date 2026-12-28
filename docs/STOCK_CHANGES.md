@@ -13933,3 +13933,13 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## crypt32: RSASSA-PSS signatures and all usual kinds of ECDSA (B434, Wine branch `claude/crypt32-rsa-pss`, 2026-12-28)
+
+- `dlls/crypt32/cert.c` (`CNG_GetPssPadding()`, new; `CNG_VerifySignature()`, `CNG_ImportPubKey()`): RSASSA-PSS signatures are checked with bcrypt. As on Windows 11 the hash is SHA-1, SHA-256, SHA-384 or
+  SHA-512, the mask has to be made with the same hash, the salt has the length that is given, the trailer is 1, and a key that is meant for RSASSA-PSS alone is taken as an RSA key (its own limits are not
+  looked at, and it may sign with PKCS #1 too). Keys on P-521 are imported.
+- `CNG_PrepareSignatureECC()`: the two numbers of an ECDSA signature get the length of the key, not that of the longer one.
+- `dlls/crypt32/oid.c`: RSASSA-PSS as a kind of key and of signature, `sha1ECDSA`, `sha512ECDSA`. `decode.c`: `PKCS_RSA_SSA_PSS_PARAMETERS` (75) and `szOID_RSA_SSA_PSS`; not encoded.
+  `CERT_SIGN_HASH_CNG_ALG_PROP_ID` names all of them. `include/wincrypt.h`: the constants and structures.
+- Test: `dlls/crypt32/tests/cert.c` (`test_cng_signatures`, `test_pss_parameters`, new; pass on Windows 11 in 64 and 32 bit).
