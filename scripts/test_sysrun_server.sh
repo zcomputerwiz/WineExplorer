@@ -8997,7 +8997,15 @@ for s in $SG_START; do
 done
 sg_back() { local e; for e in $SG_OLD; do s0_run reg.exe add "$SG_KEY\\${e%=*}" /v Start /t REG_DWORD /d "${e#*=}" /f >/dev/null; done; }
 sg_fail() { sg_back; fail "svcgroup: $*"; }
-sg_pids() { pgrep -u "$1" -f "^C:.windows.system32.$2"; }
+# Only programs of the server that runs now, by the time of their start: a section before this one can have left programs of a server that
+# was killed (reg_elev_switch does it, with the elevation switch off, where every service of a session keeps the group)
+sg_start() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+sg_pids() {
+    local q s t r=1
+    s="$(sg_start "$(server_pid "$1")")"; [ -n "$s" ] || return 1
+    for q in $(pgrep -u "$1" -f "^C:.windows.system32.$2"); do t="$(sg_start "$q")"; [ -z "$t" ] || [ "$t" -lt "$s" ] || { echo "$q"; r=0; }; done
+    return $r
+}
 sg_holds() { awk -v g="$SG_GID" '/^Gid:/ { exit !($3 == g || $5 == g) }' "/proc/$1/status"; }   # effective or file system group: access to files
 sg_saved() { awk -v g="$SG_GID" '/^Gid:/ { exit !($2 != g && $4 == g) }' "/proc/$1/status"; }   # the saved group, the real one the user's
 for u in "$STD" "$ADM"; do
