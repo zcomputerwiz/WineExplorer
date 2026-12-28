@@ -120,7 +120,7 @@ if [ -n "${S:-}" ] && [ -n "${SIGNED:-}" ]; then
       is "$(tr -d '\r' < "$run/api.log") $(tr -d '\r' < "$run/list.log" | sed -n 's/^WineExplorer\.UpdApp_\([0-9]\)\.0\.0\.0_\([a-z0-9]*\)__.*/\1 \2/p' | sort | tr '\n' ';')" "$2 $3" "$a: $4"; }
     full2=$(tr -d '\r' < "$run/list.log" | grep '^WineExplorer\.UpdApp_2')
     call add 0x40000 a1 00000000 "1 x64;" "version 1 again"
-    register 0 80073cf1 "1 x64;" "the registration of version 2, which is not staged"
+    register 0 80070002 "1 x64;" "the registration of version 2, which is not staged"
     call stage 0 a2 00000000 "1 x64;" "it is staged"
     w "$run/start.log" start "shell:AppsFolder\\$(sed 's/_.*__/_/' <<< "$full2")!App"; sleep 3
     register 0 80073d02 "1 x64;" "the registration while version 1 runs"

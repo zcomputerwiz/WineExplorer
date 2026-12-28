@@ -1788,13 +1788,17 @@ static BOOL package_replaces( const WCHAR *catalog, const WCHAR *full_name, cons
     return ret;
 }
 
-/* the test build stops at these places, as a power cut would (tests/uwp/staged) */
+/* the test build stops at these places, as a power cut would, or waits until C:\staged\go is there (tests/uwp/staged) */
 #ifdef WEXAPPX_TEST_STOP
 static void step( int number )
 {
-    const WCHAR *stop = _wgetenv( L"WEXAPPX_STOP" );
+    const WCHAR *stop = _wgetenv( L"WEXAPPX_STOP" ), *wait = _wgetenv( L"WEXAPPX_WAIT" );
+    int i;
 
     if (stop && _wtoi( stop ) == number) TerminateProcess( GetCurrentProcess(), 99 );
+    if (!wait || _wtoi( wait ) != number) return;
+    CloseHandle( CreateFileW( L"C:\\staged\\waiting", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL ) );
+    for (i = 0; i < 600 && GetFileAttributesW( L"C:\\staged\\go" ) == INVALID_FILE_ATTRIBUTES; i++) Sleep( 100 );
 }
 #else
 #define step( number )
@@ -2265,7 +2269,7 @@ static void finish_updates( BOOL machine, const WCHAR *full_name )
     {
         BOOL end = full_name && same_family( names[i], full_name );
 
-        if (has_record( catalog, names[i], TRUE )) delete_staged_record( catalog, names[i] );
+        if (has_record( catalog, names[i], TRUE )) delete_staged_record( catalog, names[i] );   /* it is the registered one */
         for (j = 0; j < count; j++)
         {
             if (j == i || !same_family( names[i], names[j] ) || !has_record( catalog, names[j], FALSE )) continue;
@@ -2274,6 +2278,43 @@ static void finish_updates( BOOL machine, const WCHAR *full_name )
         }
     }
     free( names );
+}
+
+/* Takes away the staged versions of the family of a package, except one (or NULL). There is one at most: a newer one takes
+ * its place, and it goes when a version is registered or the installed one is removed (measured on Windows 10 22H2). */
+static void remove_staged( const WCHAR *catalog, const WCHAR *store, const WCHAR *family_of, const WCHAR *except )
+{
+    WCHAR target[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count; i++)
+    {
+        if (!same_family( names[i], family_of ) || (except && !wcsicmp( names[i], except ))) continue;
+        delete_staged_record( catalog, names[i] );
+        if (!has_record( catalog, names[i], FALSE ) && swprintf( target, ARRAY_SIZE(target), L"%s%s", store, names[i] ) >= 0)
+            remove_tree( target );
+    }
+    free( names );
+}
+
+/* the staged version of the family that is higher than this one */
+static BOOL higher_is_staged( const WCHAR *catalog, const WCHAR *full_name, ULONGLONG number, WCHAR *found )
+{
+    BYTE buffer[sizeof(PACKAGE_ID) + sizeof(WCHAR) * (PACKAGE_FULL_NAME_MAX_LENGTH + 32)];
+    WCHAR (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+    BOOL ret = FALSE;
+
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count && !ret; i++)
+    {
+        ret = same_family( names[i], full_name ) && parse_full_name( names[i], buffer, sizeof(buffer) ) &&
+              ((const PACKAGE_ID *)buffer)->version.Version > number;
+        if (ret) wcscpy( found, names[i] );
+    }
+    free( names );
+    return ret;
 }
 
 /* may the package with this version take the place of the others? 0, or the error of the deployment */
@@ -2357,13 +2398,20 @@ enum install_flags
     INSTALL_BESIDE       = 0x10,   /* an application's package is staged only; other versions stay and may run (StagePackageAsync) */
 };
 
-/* the versions whose place another one has taken; what is not gone after this goes with a later run (finish_updates) */
-static void remove_versions( const struct version *versions, unsigned int count, BOOL machine )
+/* The versions whose place another one has taken. What is not gone after this goes with a later run (finish_updates): so does a
+ * version of which a program was started after the last look and before the step that counts, when nobody has asked for the end
+ * of the programs. */
+static void remove_versions( const struct version *versions, unsigned int count, BOOL machine, BOOL end_programs )
 {
     unsigned int i;
 
     for (i = 0; i < count; i++)
     {
+        if (!end_programs && package_is_running( versions[i].full_name ))
+        {
+            wprintf( L"%s is running and goes later\n", versions[i].full_name );
+            continue;
+        }
         if (uninstall( versions[i].full_name, machine )) fail( L"%s is still there beside it", versions[i].full_name );
         step( 5 );
     }
@@ -2461,6 +2509,11 @@ static int install( const WCHAR *package, unsigned int flags )
             return 0;
         }
         version_count = 0;
+        if (higher_is_staged( catalog, full_name, number, versions[0].full_name ))
+        {
+            wprintf( L"%s is not kept: %s is staged\n", full_name, versions[0].full_name );
+            return 0;
+        }
     }
     /* now, and not after a large package was written */
     if ((ret = check_versions( versions, version_count, number, !!(flags & INSTALL_ANY_VERSION), end_programs ))) return ret;
@@ -2608,7 +2661,7 @@ static int install( const WCHAR *package, unsigned int flags )
             goto done;
         }
     }
-    /* they can have been started since; one that starts from here on ends with its package (uninstall) */
+    /* they can have been started since; one that starts from here on goes on (remove_versions) */
     for (i = 0; i < version_count; i++)
     {
         if (!(ret = close_programs( versions[i].full_name, end_programs ))) continue;
@@ -2631,6 +2684,7 @@ static int install( const WCHAR *package, unsigned int flags )
     }
     if (stage_only)
     {
+        remove_staged( catalog, store, full_name, full_name );
         wprintf( L"Staged %s\n%s\n", full_name, signature_note );
         ret = 0;
         goto done;
@@ -2638,9 +2692,10 @@ static int install( const WCHAR *package, unsigned int flags )
 
     print_installed( full_name, &manifest );
 replace:
-    delete_staged_record( catalog, full_name );
+    if (manifest.framework) delete_staged_record( catalog, full_name );
+    else remove_staged( catalog, store, full_name, NULL );
     step( 4 );
-    remove_versions( versions, version_count, machine );
+    remove_versions( versions, version_count, machine, end_programs );
     ret = 0;
     goto done;
 
@@ -2747,11 +2802,11 @@ static int register_package( const WCHAR *name, unsigned int flags )
         ret = fail( L"cannot write the catalog record (error %lu)", GetLastError() );
         goto done;
     }
-    delete_staged_record( catalog, full_name );
+    remove_staged( catalog, store, full_name, NULL );
     step( 4 );
     signature_note = L"The signature was checked when the package was staged.";
     print_installed( full_name, &manifest );
-    remove_versions( versions, version_count, FALSE );
+    remove_versions( versions, version_count, FALSE, end_programs );
 
 done:
     free( text );
@@ -2786,7 +2841,11 @@ static int remove_package( const WCHAR *full_name, BOOL machine )
             package_replaces( catalog, full_name, names[i] ) && !package_replaces( catalog, names[i], full_name ))
             uninstall( names[i], machine );
     free( names );
-    if (!(ret = uninstall( full_name, machine ))) delete_staged_record( catalog, full_name );
+    if (!(ret = uninstall( full_name, machine )))
+    {
+        /* a framework has other versions beside it, and none is only staged; what is staged of an application goes with it */
+        remove_staged( catalog, store, full_name, NULL );
+    }
     return ret;
 }
 

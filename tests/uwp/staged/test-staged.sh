@@ -7,8 +7,8 @@
 #
 #   test-staged.sh WINE_BUILD_DIR WEXAPPX_EXE WEXAPPX_STOP_EXE RUN_DIR
 #
-# WEXAPPX_STOP_EXE is wexappx built with WEXAPPX_TEST_STOP, which ends at the step that the variable WEXAPPX_STOP names. RUN_DIR must
-# not exist; its fresh prefix is the only one touched. Needs the MinGW compilers.
+# WEXAPPX_STOP_EXE is wexappx built with WEXAPPX_TEST_STOP, which ends at the step that the variable WEXAPPX_STOP names, or waits at the
+# one that WEXAPPX_WAIT names. RUN_DIR must not exist; its fresh prefix is the only one touched. Needs the MinGW compilers.
 # STAGED_OLD_SERVER=1: the Wine server does not know the rule for two registered packages; what needs it is left out.
 if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
   exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
@@ -114,8 +114,17 @@ want 'one that is not staged is' $((15601 & 255)) register "$three"
 want 'staging an older one is no error' 0 put --beside v1
 want 'and it is not kept' '2|2' eval 'echo "$(versions)|$(folders)"'
 want 'staging version 3' 0 put --beside v3
-want 'registering the family takes the highest one' 0 register "$fam"
+want 'registering the family' 0 register "$fam"
 want 'version 3' '3|3' eval 'echo "$(versions)|$(folders)"'
+fresh; put v1 > /dev/null; put --beside v2 > /dev/null; put --beside v3 > /dev/null
+want 'one version is staged at most, the newest' '1 (3)|1 3' eval 'echo "$(versions)|$(folders)"'
+want 'an older one is no error' 0 put --beside v2
+want 'and is not kept' '1 (3)|1 3' eval 'echo "$(versions)|$(folders)"'
+want 'an update from a file to another version than the staged one' 0 put v2
+want 'and nothing is staged any more' '2|2' eval 'echo "$(versions)|$(folders)"'
+fresh; put v1 > /dev/null; put --beside v2 > /dev/null
+want 'the installed version is removed' 0 drop "$one"
+want 'and the staged one goes with it' '|' eval 'echo "$(versions)|$(folders)"'
 
 note '== other ways out of the staged state'
 fresh; put v1 > /dev/null; put --beside v2 > /dev/null
@@ -172,6 +181,50 @@ if [ -z "${STAGED_OLD_SERVER:-}" ]; then
   want 'version 2 starts' 'start 2' start
   let_go; menu
   want 'the next run takes it away' '2|2' eval 'echo "$(versions)|$(folders)"'
+fi
+
+note '== the application is started while its new version is being registered, or an update is being installed'
+if [ -z "${STAGED_OLD_SERVER:-}" ]; then
+  flags="$WINEPREFIX/drive_c/staged"
+  for what in register install; do
+    for s in 1:1 2:1 3:2 4:2 5:2; do
+      IFS=: read -r n version <<< "$s"
+      fresh; rm -f "$flags/go" "$flags/waiting"; put v1 > /dev/null; touch "$hold"
+      if [ $what = register ]; then
+        put --beside v2 > /dev/null; WEXAPPX_WAIT=$n wine wexappx-stop register "$two" > "$run/last.txt" & job=$!
+      else
+        WEXAPPX_WAIT=$n wine wexappx-stop install --development "Z:$run/v2.appx" > "$run/last.txt" & job=$!
+      fi
+      for _ in $(seq 200); do [ -e "$flags/waiting" ] && break; sleep 0.1; done
+      want "$what, step $n: what starts there" "start $version" start
+      touch "$flags/go"; wait $job; want "$what, step $n: it succeeds" 0 echo $?
+      want "$what, step $n: the program goes on" 1 running
+      want "$what, step $n: the next start" 'start 2' start
+      menu
+      # a program of version 1 still runs in the first two cases: its version stays as long as that
+      [ $version = 1 ] && left='1 2' || left=2
+      want "$what, step $n: the records" "$left" versions
+      let_go; menu
+      want "$what, step $n: when it has ended" '2|2' eval 'echo "$(versions)|$(folders)"'
+    done
+  done
+  # and at any time: one of the two versions runs, and nothing ends it; at the end only version 2 is left
+  first=0; second=0; refused=0; bad=0
+  for pause in 0 0.05 0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.5 0.6 0.8; do
+    fresh; put v1 > /dev/null; put --beside v2 > /dev/null; touch "$hold"
+    register "$two" > "$run/code.txt" & registration=$!
+    sleep $pause; got=$(start); wait $registration; code=$(cat "$run/code.txt")
+    case "$got/$code" in
+      'start 1/0') first=$((first+1));;                        # it was started before the step that counts, and goes on
+      'start 2/0') second=$((second+1));;
+      "start 1/$((15618 & 255))") refused=$((refused+1));;     # it was running already: the registration says so
+      *) bad=$((bad+1)); note "     $pause s: $got, registration $code";;
+    esac
+    [ "$(running)" = 1 ] || { bad=$((bad+1)); note "     $pause s: $got, registration $code, then $(running) programs"; }
+    let_go; register "$two" > /dev/null; menu
+    [ "$(versions)|$(folders)" = '2|2' ] || { bad=$((bad+1)); note "     $pause s: at the end $(versions)|$(folders)"; }
+  done
+  want "version 1 $first times, version 2 $second times, in use $refused times, anything else" 0 echo $bad
 fi
 
 note '== back to an older version (--any-version)'
