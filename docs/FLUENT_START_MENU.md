@@ -291,13 +291,11 @@ Branch `claude/fluent-start`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluen
 - **The user's picture** is a circle, as on Windows 11. Without a picture there is the icon for users.
 - **Width.** The longest name, "Set Program Access and Defaults", needs 276 for its column with the test's font, so the menu is 596 wide there. It counts only while that entry is shown.
 - **The scroll bar** is there as long as a column scrolls, with its own ground (step 1's way), not only while the mouse is over it.
+- **Larger text.** The font is the one for messages, as it is set now (`shell_nonclient_metrics()`). A row is as high as its lines with 8 more, when that is higher than its own height. The clock of the bar leaves the date out when two lines do not fit.
 - **The preview** in "Taskbar and Start Menu Properties" still shows the menu of Windows XP.
 
 `x11-fluent-start.sh` passes at 100, 125 and 150 % in the X11 session, and at 100 and 150 % in the Wayland session. Pictures of the shell before and after (`x11-shell-pictures.sh`, at 100 and 150 %) are the same with Classic, Luna, Aero and High Contrast Black; with Fluent only those of the menu differ.
 
-### Tests
-
-- **Step 1:**
 ### Tests
 
 - **Step 1:** a program that reads the menu, 64 and 32 bit: every entry with name, kind, place and state, compared with the settings, through MSAA. Through UI Automation only what Wine's bridge gives (section 3): name, kind, place, enabled,
@@ -326,7 +324,7 @@ Branch `claude/fluent-start`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluen
 
 ## 6. Open
 
-1. The width of 576 is ours. Checked in step 2 with all thirteen places and on narrow screens; not yet with larger text or with a translation.
+1. The width of 576 is ours. Checked in step 2 with all thirteen places, on narrow screens and with text of 19 and 26 pixels (at 100 %); not yet with a translation. With 26 the longest program's name in the left column is cut.
 2. Windows XP: answered on 2026-12-28, see "Height and scrolling" and "Letters" in section 3.
 3. Windows 10: the numbers of section 7, before step 3.
 4. The see-through surface and the shadow on a machine with 3D graphics, before step 5.

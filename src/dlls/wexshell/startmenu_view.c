@@ -2173,7 +2173,7 @@ static int column_begin(struct panel_column *col, RECT *c, int height)
 
 static int panel_row_height(int row, int lines)
 {
-    return max(panel_scale(row), lines * g_text_height);
+    return max(panel_scale(row), lines * g_text_height + (g_text_height ? panel_scale(8) : 0));
 }
 
 /* The entries of the places that open a menu beside them */
@@ -2396,7 +2396,7 @@ static void panel_layout(void)
     grow = max(fixed_h + sep_h + mfu * row - (hp - mp.cyTopHeight - mp.cyBottomHeight), places_h - (hpl - mpl.cyTopHeight - mpl.cyBottomHeight));
     grow = max(grow, 0);
     room = max(g_panel_room - START_SIZE(gap) - START_SIZE(room_above), 0);
-    if (room) grow = min(grow, room - hu - hl - hpl);
+    if (g_panel_room) grow = min(grow, room - hu - hl - hpl);
     grow = max(grow, PANEL_PINNED_H - min(hp, hpl));    /* a screen for ants still gets a row */
     hp += grow;
     hpl += grow;

@@ -12316,9 +12316,6 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
 - `server/queue.c`, `queue_mouse_message`, `server/user.h`, `server/winstation.c` (`press_win`): a button held without a capture. X and
   Wayland name the window where it was pressed until the release; once the mouse has left what was under it at the press, the message goes
   to the window under it, as on Windows. Without this the program would drop the moves and the release (BINT-77).
-- `dlls/winewayland.drv/wayland_pointer.c`, `waylanddrv.h` (`buttons_held`): the driver keeps a position inside the window that has the pointer,
-  except while a button is held (BINT-79). Until then a program with a capture was never told a place outside its window, and the server
-  did not learn that the mouse had left it.
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered

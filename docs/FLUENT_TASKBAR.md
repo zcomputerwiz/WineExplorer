@@ -245,7 +245,7 @@ Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-
   area's own tint was missing under it. It is painted into a buffer now, and its ground is that of the area around it.
   That is a side effect of the buffer and was not planned; how Windows 7 looks there was not compared. The box was a fault of ours, not a part of the style: nothing in the style draws it.
 
-`x11-fluent-taskbar.sh` passes in the Wayland session too (`WAYLAND=1`, 100 and 150 %), with two things that are not the style's: a program's own icon does not reach the bar there (BINT-176), and the bar could not be made higher with the mouse until the driver's fix for BINT-79. The programs' left end is dragged by the test, in both sessions.
+`x11-fluent-taskbar.sh` passes in the Wayland session too (`WAYLAND=1`, 100 and 150 %), with two things that are not the style's: a program's own icon does not reach the bar there (BINT-176), and the bar can be made higher with the mouse only with the driver's fix for BINT-79 (Wine `claude/input-and-theme`, ee14308e). The programs' left end is dragged by the test, in both sessions.
 
 - Step 1 ships alone: it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
 - No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.

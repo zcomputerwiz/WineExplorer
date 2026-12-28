@@ -4,7 +4,7 @@
 # x11-fluent-start.sh: the Start menu with Fluent in the X11 session, without a VM (OS-41, step 2): the places of all its parts, their
 # colours, and its states, compared with the tables of docs/FLUENT_START_MENU.md (sections 1 and 3). The mouse on one entry and the
 # keyboard's frame on another, both on one, an entry held down, the lower part, the submenu across the gap, a click into the gap,
-# all thirteen places, a screen that is too narrow.
+# all thirteen places, larger text, a screen that is too narrow.
 # WAYLAND=1: the same in the Wayland session (COMP, WEXCOMP_SRC: see lib-session.sh).
 # W: the Wine build under test. BITS=32: the probe is a 32-bit program. DPIS (default "96 120 144"), about a minute each. OUT,
 # WINEPREFIX (made new, removed at the end). The pictures *.png are for looking at. The last line is PASS or FAIL.
@@ -70,6 +70,29 @@ def number(name, got, expected, off=0):
 def entry(name):
     return next(e for e in entries if e[4] == name)
 
+
+if what == "text":      # SIZE COUNT PICTURE: larger text, SIZE pixels high. A row has room for its lines, and no letter touches its edge
+    size, a = int(args[0]), entry("All Programs")
+    line = (a[3] - a[1] - px(8)) // 2
+    if not size * 1.1 < line < size * 1.5: wrong.append(f"a line of {line} for text of {size}")
+    for part, tall in ((left, 40), (right, 36)):
+        for before, e in zip([None] + part, part):
+            if before: number(f"{e[4]}: top", e[1], before[3])
+            if e[4] == "-": continue
+            number(f"{e[4]}: height", e[3] - e[1], max(px(tall), line * (2 if e[4] in ("Internet", "E-mail") else 1) + px(8)))
+    number("All Programs' lower edge", a[3], y + h - px(64) - px(8)); number("places", len([e for e in right if e[4] != "-"]), int(args[1]))
+    number("menu's lower edge", y + h, sh - px(48) - px(12))
+    if y < px(50): wrong.append(f"{y} above the menu")
+    im = Image.open(args[2]).convert("RGB")
+    ink = lambda i, j: max(im.getpixel((i, j))[:3]) < 0x90
+    for l, t, r, b, title in left + right + [a, entry("Log Off"), entry("Turn Off Computer")]:
+        if title == "-": continue
+        for j in (t, b - 1):
+            if any(ink(i, j) for i in range(l, r)): wrong.append(f"{title} is cut at row {j - t}")
+        if any(ink(r - 2, j) for j in range(t, b)): wrong.append(f"{title} reaches the right edge")
+    if any(ink(i, j) for i in range(sw * 2 // 3, sw) for j in (sh - 1, sh - px(48) + 2 * thick)): wrong.append("the clock is cut")
+    print("; ".join(wrong) or "as designed")
+    sys.exit()
 
 if what == "places":    # COUNT of the entries in the right column, lines not counted
     number("menu's left", x, px(12)); number("menu's lower edge", y + h, sh - px(48) - px(12))
@@ -209,6 +232,18 @@ for dpi in $DPIS; do
     check "all thirteen places" "$(look places 13)" "as designed"
     read -r _ _ _ tall <"$OUT/rects.txt"; check "the menu's height with them" "$tall" $((13 * $(px 36) + 2 * $(px 9) + 2 * $(px 8) + $(px 64)))
     closed; column=$(right_column)
+    # text of 19 (Windows XP's extra large) and of 26: the rows grow with it. The style comes with its own font, so this is set after it
+    metrics='HKCU\Control Panel\Desktop\WindowMetrics'
+    font=$(timeout 30 ./wine reg query "$metrics" /v MessageFont 2>/dev/null | tr -d '\r' | awk '/REG_BINARY/ { print $NF }')
+    for size in 19 26; do
+        reg "$metrics" MessageFont REG_BINARY "$(python3 -c '
+import struct, sys
+print((struct.pack("<5i8B", -int(sys.argv[1]), 0, 0, 0, 400, *[0] * 8) + "Tahoma".encode("utf-16-le").ljust(64, b"\0")).hex())' "$size")"
+        timeout 20 ./server/wineserver -k; timeout 20 ./server/wineserver -w; session_shell $w $h; sleep 12
+        opened; rects; shot "text-$size"; cp "$OUT/rects.txt" "$OUT/$dpi-text-$size.txt"
+        check "text of $size" "$(look text "$(px $size)" 13 "$OUT/$dpi-text-$size.png")" "as designed"; closed
+    done
+    [ ${#font} = 184 ]; check "the style's own font is set again" $? 0; reg "$metrics" MessageFont REG_BINARY "$font"
     # a screen without room for both columns: the left one gives way, the longest name stays whole; the columns scroll
     case $dpi in 120) shell 640 480;; 144) shell 800 600;; *) continue;; esac     # no mode is narrow enough at 96
     opened; rects; shot narrow; read -r x y wide tall <"$OUT/rects.txt"

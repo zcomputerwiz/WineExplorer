@@ -33,25 +33,29 @@ int shell_metric(int index)
     return wexres_metric(index, monitor_dpi);
 }
 
+/* The font for messages as it is set now, by the style or by the user.  Fonts are kept for 96 DPI, or in points. */
+static BOOL read_message_font(LOGFONTW *font)
+{
+    DWORD size = sizeof(*font);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"MessageFont", RRF_RT_REG_BINARY, NULL, font, &size) ||
+        size != sizeof(*font) || !font->lfHeight || !font->lfFaceName[0]) return FALSE;
+    font->lfFaceName[LF_FACESIZE - 1] = 0;
+    font->lfCharSet = DEFAULT_CHARSET;
+    font->lfHeight = font->lfHeight > 0 ? -MulDiv(font->lfHeight, shell_dpi(), 72) : MulDiv(font->lfHeight, shell_dpi(), USER_DEFAULT_SCREEN_DPI);
+    return TRUE;
+}
+
 BOOL shell_nonclient_metrics(NONCLIENTMETRICSW *metrics)
 {
     BOOL ret;
-    HTHEME theme;
     LOGFONTW font;
 
     metrics->cbSize = sizeof(*metrics);
     ret = monitor_dpi ? SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0, monitor_dpi)
                       : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(*metrics), metrics, 0);
-    /* these stay those of the style the program was started with (BINT-173); the modern bar asks the style itself */
-    if (ret && theme_taskbar_sizes()->tray_icon && (theme = theme_open(NULL, L"TaskBar")))
-    {
-        if (SUCCEEDED(GetThemeSysFont(theme, TMT_MSGBOXFONT, &font)))
-        {
-            font.lfHeight = MulDiv(font.lfHeight, shell_dpi(), GetDpiForSystem());
-            metrics->lfMessageFont = metrics->lfStatusFont = font;
-        }
-        CloseThemeData(theme);
-    }
+    /* these stay those the program was started with (BINT-173); the modern bar has other fonts than most styles and reads the setting */
+    if (ret && theme_taskbar_sizes()->tray_icon && read_message_font(&font)) metrics->lfMessageFont = metrics->lfStatusFont = font;
     return ret;
 }
 

@@ -166,8 +166,12 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             line_h = tm.tmHeight;
             if (with_date && rc.bottom - rc.top <= TASKBAR_SIZE(first_row))
             {
-                GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, lines[1], ARRAY_SIZE(lines[1]));
-                count = 2;
+                /* with larger text one line may be all that fits */
+                if (rc.bottom - rc.top >= 2 * line_h)
+                {
+                    GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, lines[1], ARRAY_SIZE(lines[1]));
+                    count = 2;
+                }
             }
             else if (rc.bottom - rc.top >= 3 * line_h)
             {
