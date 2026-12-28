@@ -1963,11 +1963,10 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
  * In high contrast they also stand on the desktop colour, for a wallpaper set there. */
 static BOOL label_has_shadow(COLORREF *text, BOOL *box)
 {
-    HIGHCONTRASTW contrast = { sizeof(contrast) };
     COLORREF desk = GetSysColor(COLOR_DESKTOP);
     BOOL light = GetRValue(desk) * 299 + GetGValue(desk) * 587 + GetBValue(desk) * 114 > 160 * 1000;
 
-    *box = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    *box = theme_is_high_contrast();
     if (wex_safe_mode()) *box = light = FALSE;
     *text = light && (*box || !g_desktop_view.hbm_wallpaper) ? RGB(0, 0, 0) : RGB(255, 255, 255);
     return !*box && *text;

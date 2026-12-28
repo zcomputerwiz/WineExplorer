@@ -4,7 +4,7 @@
 # user-accounts-check.sh: User Accounts (nusrmgr.cpl), Change Password and Windows Security through their dialogs, without a VM.
 #   User Accounts as an administrator: create, password, name, type, picture, remove the password, delete with and without
 #   the files; the only administrator, the own account and a user who is logged on; an account that goes away while its page is open; a computer
-#   without blank passwords; the Welcome screen's switch. As a limited user: the own password and picture only.
+#   without blank passwords; the Welcome screen's switch; its colours with a dark theme and in high contrast. As a limited user: the own password and picture only.
 #   Change Password: a wrong old password, and passwd(1) getting both passwords.
 #   Removing the own password: the order of the calls (passwd, wex-protect-blank, the accounts service) and what is asked, when
 #   each of them fails, and after "No".
@@ -114,6 +114,39 @@ till 160 'grep -qx ready "$OUT/service.log" 2>/dev/null' || { echo "FAIL the acc
 (timeout 300 ./wine control.exe nusrmgr.cpl >/dev/null 2>&1 &)
 till 80 'xdotool search --onlyvisible --name "^User Accounts$" >/dev/null 2>&1'; sleep 1; import -window root "$OUT/home.png"
 drive "the applet shows the tasks and the accounts" "$UA" has:1010 has:1011 has:1012 has:1030 none:1001 shows:"Pick a task" close gone
+
+# the tasks can be read with every theme, also when it changes while the window is there: Windows XP's blue on white, the theme's own
+# colour for links in high contrast, the colour of the text on a dark window whose link colour is dark too
+dir=$(ls -d "$WINEPREFIX"/drive_c/windows/[Rr]esources/[Tt]hemes | head -1); themes=$SELF_DIR/../src/resources/themes
+cp "$themes/Classic.theme" "$themes/HighContrastBlack.theme" "$themes/HighContrastWhite.theme" "$dir/"
+sed 's/^Window=.*/Window=0 0 0/; s/^WindowText=.*/WindowText=255 255 255\nHotTrackingColor=0 0 128/' "$themes/Classic.theme" >"$dir/Dark.theme"
+theme() { timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1; sleep 2; }
+theme Classic; accounts 0
+till 80 'xdotool search --onlyvisible --name "^User Accounts$" >/dev/null 2>&1'; sleep 1
+for t in Classic HighContrastBlack HighContrastWhite Dark; do
+    [ $t = Classic ] || theme $t
+    import -window "$(xdotool search --onlyvisible --name '^User Accounts$' | tail -1)" "$OUT/colors-$t.png"
+done
+theme Classic; drive "the overview, to close it" "$UA" has:1011 close gone
+python3 - "$OUT" "$dir" <<'PY' || FAIL=1
+import re, sys
+from PIL import Image
+out, themes = sys.argv[1:]; bad = 0
+def check(what, ok, value):
+    global bad
+    print(f"{'PASS' if ok else 'FAIL'} {what} ({value})"); bad |= not ok
+def colour(theme, name): return tuple(int(v) for v in re.search(rf"^{name}=(\d+) (\d+) (\d+)", open(f"{themes}/{theme}.theme", errors="replace").read(), re.M | re.I).groups())
+blue, green = (0, 51, 153), (60, 150, 60)
+for theme in ("Classic", "HighContrastBlack", "HighContrastWhite", "Dark"):
+    window, contrast = colour(theme, "Window"), theme.startswith("High")
+    link = blue if theme == "Classic" else colour(theme, "HotTrackingColor" if contrast else "WindowText")
+    im = Image.open(f"{out}/colors-{theme}.png").convert("RGB"); seen = {c: n for n, c in im.getcolors(1 << 24)}
+    check(f"{theme}: the window's colour", seen.get(window, 0) * 3 > im.width * im.height, f"{seen.get(window, 0)} pixels")
+    check(f"{theme}: the tasks' colour", seen.get(link, 0) > 100, f"{seen.get(link, 0)} pixels of {link}")
+    if theme != "Classic": check(f"{theme}: no dark blue", seen.get(blue, 0) == 0, f"{seen.get(blue, 0)} pixels")
+    if contrast: check(f"{theme}: no green", seen.get(green, 0) == 0, f"{seen.get(green, 0)} pixels")
+sys.exit(bad)
+PY
 
 accounts 0
 drive "a new account" "$UA" click:1011 has:1041 text:1040="Dora Doe" shows:doradoe click:1 has:1051 checked:1050 click:1051 checked:1051 click:1 has:1012 close gone
