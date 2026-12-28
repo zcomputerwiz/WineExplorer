@@ -210,8 +210,9 @@ if want static; then
             "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$f" > "$P/old-${f##*/}" || fail "no $f in the Wine of $BASE"
             "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$f" > "$P/new-${f##*/}" || fail "no $f in the Wine of $REV"
         done
-        ( cd "$P" && python3 check.py server old-protocol.def new-protocol.def old-server_protocol.h new-server_protocol.h ) ||
+        ( cd "$P" && python3 check.py server old-protocol.def new-protocol.def old-server_protocol.h new-server_protocol.h > server.out ) ||
             fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
+        cat "$P/server.out"; while IFS= read -r n; do note "protocol.def: ${n#NOTE }"; done < <(grep '^NOTE ' "$P/server.out")   # (for the summary)
         ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
             fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
         # the compositor's protocol is one file in three places (scripts/check-wex-protocol-xml.sh wants them checked out)

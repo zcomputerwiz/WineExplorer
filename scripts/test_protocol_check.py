@@ -113,7 +113,18 @@ class ProtocolCheck(unittest.TestCase):
         ok, out = self.server(self.change('/* a field */', '/* a field: 1 one, 2 the other */', DEF) + MORE, ['first', 'second', 'third'], 7)
         self.assertTrue(ok, out)
         self.assertIn('NOTE a comment changed', out)
+        self.assertIn('first, unsigned int a;', out)
         self.assertNotIn('NOTE', self.server(DEF + MORE, ['first', 'second', 'third'], 7)[1])
+        # a field that had none gets one; the same words stand elsewhere too
+        ok, out = self.server(self.change('    int            c;', '    int            c;    /* a field */', DEF), ['first', 'second'], 7)
+        self.assertTrue(ok, out)
+        self.assertIn('second, int c;', out)
+        two = self.change('    int            c;', '    int            c;    /* a field */', DEF)
+        ok, out = self.run_check('server', two, self.change('int            c;    /* a field */', 'int            c;    /* a field, 2 all */', two),
+                                 header(['first', 'second'], 7), header(['first', 'second'], 7))
+        self.assertTrue(ok, out)
+        self.assertIn('second, int c; /* a field, 2 all */', out)
+        self.assertNotIn('first, ', out)
 
     def padded(self, new_def, reply, old_reply='    obj_handle_t   b;\n    char __pad_12[4];\n', more=''):
         """the reply of "first" is 4 bytes, so that padding follows"""

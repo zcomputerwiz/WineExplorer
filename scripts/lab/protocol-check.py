@@ -78,10 +78,17 @@ def define(unit):
 
 
 def definitions(text):
-    """protocol.def without comments and empty lines"""
-    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
-    text = re.sub(r'//[^\n]*', ' ', text)
-    return [line for line in (' '.join(l.split()) for l in text.split('\n')) if line]
+    """protocol.def's lines without the empty ones, each with its comment: the one beside it and those above it"""
+    out, code, comments = [], '', []
+    for piece in re.findall(r'/\*.*?\*/|//[^\n]*|\n|[^/\n]+|/', text + '\n', re.S):
+        if piece.startswith(('/*', '//')):
+            comments.append(' '.join(piece.split()))
+        elif piece != '\n':
+            code += piece
+        elif code.strip():
+            out.append((' '.join(code.split()), ' '.join(comments)))
+            code, comments = '', []
+    return out
 
 
 def structure(header, name):
@@ -100,30 +107,30 @@ def fills_the_padding(request, old_header, new_header):
 def server_added_only(old_def, new_def, old_header, new_header):
     """what is wrong with keeping the number, or None"""
     old, new = definitions(old_def), definitions(new_def)
-    i, request, part, filled = 0, '', '', []
-    for line in new:
+    i, request, part, filled, notes = 0, '', '', [], []
+    for line, comment in new:
         if i == len(old):
             break
-        if line == old[i]:
+        if line == old[i][0]:
+            if comment != old[i][1]:
+                notes.append((line if line.startswith('@REQ') else '%s, %s' % (request, line), comment))
             i += 1
             m = re.match(r'@REQ\((\w+)\)', line)
             if m:
                 request, part = m.group(1), 'request'
             elif line.startswith('@'):
                 part = {'@REPLY': 'reply'}.get(line, '')
-        elif part == 'reply' and old[i] == '@END' and request not in filled and fills_the_padding(request, old_header, new_header):
+        elif part == 'reply' and old[i][0] == '@END' and request not in filled and fills_the_padding(request, old_header, new_header):
             filled.append(request)
             print('NOTE the reply of %s has a new last field where padding was: %s An older server sends 0 there: 0 has to mean "as before"'
                   % (request, line))
         else:
             break
     if i < len(old):
-        return 'something that existed was changed, moved or removed, or a request was added before the end: ' + old[i][:100]
-    comments = [[' '.join(c.split()) for c in re.findall(r'/\*.*?\*/', text, re.S)] for text in (old_def, new_def)]
-    for comment in comments[0]:
-        if comment not in comments[1]:
-            print('NOTE a comment changed: if a field has a new value with a new meaning, look at what an older side does with it: '
-                  + comment[:100])
+        return 'something that existed was changed, moved or removed, or a request was added before the end: ' + old[i][0][:100]
+    for where, comment in notes:
+        print('NOTE a comment changed: if the field has a new value with a new meaning, look at what an older side does with it: %s %s'
+              % (where, comment[:160]))
     old, new = requests(old_header), requests(new_header)
     if new[:len(old)] != old:
         return 'the numbers of existing requests changed (the generated list)'
