@@ -50,6 +50,9 @@ The skin description text uses an `INI`-like declarative syntax:
 
 ### 3.1 Data Types
 - **Numbers:** Decimal integers (`1`, `20`, `-10`).
+- **Numbers in pixels at a larger DPI:** Open-Shell leaves them as they are. Here paddings, positions, sizes, pictures and their slices follow the DPI, because most skins have
+  pictures for 96 DPI only. What comes from a section for the DPI in use (`[HIGH_DPI]`, `[144_DPI]`) stays as the skin gives it.
+  A percentage behind several numbers is meant for all of them.
 - **Scaled Numbers:** `value, 100%` or `value, 150%`. Scaled linearly based on the current screen DPI relative to 96 DPI:
   $$	ext{scaled} = rac{	ext{val} 	imes (9600 + (DPI - 96) 	imes 	ext{scale})}{9600}$$
 - **Slices Tuples:**
@@ -69,6 +72,7 @@ The skin description text uses an `INI`-like declarative syntax:
 - **Fonts:**
   `"Font Name", [normal | bold | italic], point_size`
   Example: `Main_font = "Segoe UI", normal, 10`
+  The size is in points and follows the DPI. A negative size is that of the characters, a positive one that of the whole line.
 - **Masks and Tints:**
   Bitmaps can specify a mask (`<name>_mask = <res_id> | #RRGGBB`) and tint colors (`<name>_tint1`, `<name>_tint2`, `<name>_tint3`). The Red, Green, and Blue channels of the mask blend with tint 1, 2, and 3 respectively.
 
@@ -120,6 +124,8 @@ Skins expose configurable features shown in the properties GUI:
 ---
 
 ## 4. Property to Layout Mapping in WineExplorer
+
+The column "Status" is from the first version and promises too much: see BINT-169 in `KNOWN_BUGS.md`.
 
 WineExplorer's Start menu is rendered in [`src/dlls/wexshell/startmenu_view.c`](../src/dlls/wexshell/startmenu_view.c). The new skin subsystem (`startskin.c` / `startskin.h`) parses and caches these properties in a `struct start_skin`:
 
