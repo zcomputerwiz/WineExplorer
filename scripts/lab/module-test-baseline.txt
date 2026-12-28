@@ -286,6 +286,7 @@ xmllite:writer                   0    0
 propsys:propsys                         0    0
 schedsvc:atsvcapi                       0    0
 schedsvc:rpcapi                         0    0
+taskschd:scheduler                      0    0
 vccorlib140:vccorlib                    0    0
 windows.devices.sensors:sensors         0    0
 windows.media.devices:devices           2    2
