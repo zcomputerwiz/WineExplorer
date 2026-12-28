@@ -2827,9 +2827,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_MOUSEMOVE:
         track_tray_mouse(hwnd);
         {
-            RECT chev = get_tray_chevron_rect();
+            /* only a style that has a plate for it: asking for the place opens the style's data */
+            RECT chev = { 0 };
             POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
-            chevron_plate( chevron_visible() && PtInRect( &chev, pt ) );
+            if (theme_taskbar_sizes()->tray_icon && chevron_visible()) chev = get_tray_chevron_rect();
+            chevron_plate( PtInRect( &chev, pt ) );
         }
         if (sizing_rows && GetCapture() == hwnd)
         {

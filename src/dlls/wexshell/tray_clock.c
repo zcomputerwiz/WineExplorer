@@ -66,8 +66,9 @@ static BOOL clock_font(LOGFONTW *lf)
 void tray_clock_measure(void)
 {
     const THEME_TASKBAR_SIZES *sizes = theme_taskbar_sizes();
-    SYSTEMTIME day = { 2026, 12, 3, 30, 22, 58, 58 };
-    WCHAR text[2][64];
+    /* the word for the morning can be longer than the one for the evening */
+    SYSTEMTIME day = { 2026, 12, 3, 30, 22, 58, 58 }, morning = { 2026, 12, 3, 30, 10, 58, 58 };
+    WCHAR text[3][64];
     HFONT font, old;
     LOGFONTW lf;
     HDC hdc;
@@ -79,7 +80,8 @@ void tray_clock_measure(void)
     old = SelectObject(hdc, font);
     if (!GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &day, NULL, text[0], ARRAY_SIZE(text[0]))) text[0][0] = 0;
     if (!GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, NULL, text[1], ARRAY_SIZE(text[1]))) text[1][0] = 0;
-    for (i = 0; i < 2; i++)
+    if (!GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &morning, NULL, text[2], ARRAY_SIZE(text[2]))) text[2][0] = 0;
+    for (i = 0; i < ARRAY_SIZE(text); i++)
     {
         SIZE size;
         if (GetTextExtentPoint32W(hdc, text[i], lstrlenW(text[i]), &size)) g_clock_width = max(g_clock_width, size.cx + 2 * CLOCK_MARGIN);

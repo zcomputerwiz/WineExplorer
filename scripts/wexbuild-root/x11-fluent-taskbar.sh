@@ -266,11 +266,18 @@ for dpi in $DPIS; do
     shot attention; check "a program that wants attention" "$(look attention program attention attention $(button 1))" "as designed"
     middle $(button 1); shot attention-hot; check "the same under the mouse" "$(look attention-hot program attention-hot attention $(button 1))" "as designed"
     xdotool click 1; sleep 1; rest; shot answered; check "the same after a click" "$(look answered program active active $(button 1))" "as designed"
+    # one button for all windows of a program: one of them is active and another wants attention
+    for p in Delta Epsilon Zeta Eta Theta; do (timeout 900 ./wine "$OUT/bar.exe" program $p >/dev/null 2>&1 &); sleep 1.5; done
+    reg "$explorer\\Advanced" TaskbarGlomming REG_DWORD 1; bar settings; sleep 2; rest; shot group
+    check "a group with the active program" "$(look group program active active $(button 1))" "as designed"
+    bar flash Beta; sleep 9; shot group-attention; check "a group in which another program wants attention" "$(look group-attention program attention attention $(button 1))" "as designed"
+    middle $(button 1); shot group-hot; check "the same under the mouse" "$(look group-hot program attention-hot attention $(button 1))" "as designed"
+    rest; reg "$explorer\\Advanced" TaskbarGlomming REG_DWORD 0; bar settings; sleep 2
     # a second row: the taskbar unlocked and its upper edge dragged
     reg "$explorer\\Advanced" TaskbarSizeMove REG_DWORD 1; bar settings; sleep 2
     y=$((h - $(px 48) + 1)); xdotool mousemove $((w / 2)) $y mousedown 1; sleep 0.5
     for i in 1 2 3 4; do xdotool mousemove $((w / 2)) $((y - i * $(px 11))); sleep 0.3; done; xdotool mouseup 1; sleep 1
-    for p in Delta Epsilon Zeta Eta Theta; do (timeout 900 ./wine "$OUT/bar.exe" program $p >/dev/null 2>&1 &); sleep 1.5; done; rest; sleep 1
+    rest; sleep 1
     bar places >"$OUT/places.txt"; cp "$OUT/places.txt" "$OUT/$dpi-places2.txt"; band=$(place MSTaskListWClass); shot rows
     read -r l t r b <<<"$(place Shell_TrayWnd)"; check "height of two rows" $((b - t)) $(($(px 48) + $(px 44)))
     [ "$(button 7 | cut -d' ' -f2)" -gt "$t" ]; check "the last button is in the second row" $? 0
@@ -278,6 +285,17 @@ for dpi in $DPIS; do
     bar maximize Delta; bar maximize Epsilon; sleep 2; before=$(bar area); maximized "two rows"
     for t in Classic Fluent; do bar busy Epsilon; theme $t; sleep 7; shot "maximized-$t"; maximized "after the change to $t"; done
     check "the work area is as before" "$(bar area)" "$before"
+    # a bar that hides itself: away from the mouse two pixels are left of it, and it takes nothing from the work area
+    rest; reg "$explorer\\Taskbar" AutoHide REG_DWORD 1; bar settings; sleep 3; bar places >"$OUT/places.txt"; shot hidden
+    check "hidden: its place" "$(place Shell_TrayWnd | cut -d' ' -f2)" $((h - 2))
+    check "hidden: the work area" "$(bar area)" $h
+    xdotool mousemove $((w * 3 / 5)) $((h - 1)); sleep 2; bar places >"$OUT/places.txt"; shot shown
+    check "shown again: its place" "$(place Shell_TrayWnd | cut -d' ' -f2)" $((h - $(px 48) - $(px 44)))
+    check "shown again: the last button" "$(look shown program active active $(button 7))" "as designed"
+    xdotool mousemove $(px 20) $((h - $(px 48) - $(px 20))) click 1; sleep 2; rest; sleep 1; bar places >"$OUT/places.txt"
+    check "it stays while the Start menu is open" "$(place Shell_TrayWnd | cut -d' ' -f2)" $((h - $(px 48) - $(px 44)))
+    closed; sleep 2; bar places >"$OUT/places.txt"; check "and hides after it" "$(place Shell_TrayWnd | cut -d' ' -f2)" $((h - 2))
+    reg "$explorer\\Taskbar" AutoHide REG_DWORD 0
     timeout 20 ./server/wineserver -k; timeout 20 ./server/wineserver -w
 done
 if [ $fails = 0 ]; then echo "PASS x11 fluent-taskbar"; else echo "FAIL x11 fluent-taskbar: $fails (pictures in $OUT)"; exit 1; fi

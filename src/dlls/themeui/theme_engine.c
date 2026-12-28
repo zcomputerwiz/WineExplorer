@@ -782,7 +782,7 @@ static THEME_TASKBAR_SIZES modern_sizes =
 static const THEME_TASKBAR_SIZES *taskbar_sizes;
 
 /* the height of the bar in pixels at 96 DPI, 0 when the style does not name it */
-static int style_bar_height(void)
+int theme_bar_height(void)
 {
     HTHEME theme = theme_open(NULL, L"TaskBar");
     int height = 0;
@@ -803,7 +803,7 @@ static BOOL style_has_start_panel(void)
 
 static void update_taskbar_sizes(void)
 {
-    int height = style_bar_height();
+    int height = theme_bar_height();
 
     if (height)
     {

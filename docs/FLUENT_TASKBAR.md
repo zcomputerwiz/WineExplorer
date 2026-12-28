@@ -247,8 +247,7 @@ Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-
 
 In the Wayland session the bar was looked at once, at 100 %, with one program and the mouse away from it; its other states are not tested there. Not tested either: toolbars dragged at their left end.
 
-- Step 1 ships alone:
- it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
+- Step 1 ships alone: it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
 - No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.
 - Step 1 starts from 1276, which changes `appbar.c` and `startmenu_view.c`. Several changes for 1277 touch `systray.c` or the menu as well; which of them are in is settled at the start.
 - The new picture for Start comes before step 1, on its own branch. It shows in Luna and Classic too, so step 1's pictures "before" are taken with it.

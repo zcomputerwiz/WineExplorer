@@ -12,6 +12,7 @@
 @ cdecl theme_set_start_menu_style(long)
 @ cdecl theme_refresh_wallpaper()
 @ cdecl theme_is_visual_styles_active()
+@ cdecl theme_bar_height()
 @ cdecl theme_taskbar_sizes()
 @ cdecl theme_open(ptr wstr)
 @ cdecl theme_play_sound(wstr)

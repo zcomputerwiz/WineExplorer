@@ -9,7 +9,8 @@
 # second monitor stays there when a folder option changes (shell-setting.c).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
 # session script has it. PARTS: default "layouts place metrics plug icons restart start settings one dock dark"; "composition"
-# (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
+# (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. FLUENT=1: with the Fluent
+# style and its taskbar. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11two-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11two-pfx}
@@ -104,6 +105,13 @@ pixel() { import -window root -crop 1x1+$(($1 - ox))+$(($2 - oy)) -depth 8 txt:-
 picture() { import -window root "$OUT/$tag.png"; }
 session() { (timeout 1500 ./wine explorer.exe /desktop=Default,${DESK:-2304x800} ${SHELL_ARGS:-/shell /monitors} >>"$OUT/shell.log" 2>&1 &)
     till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* ${WIDE:-1280}x[2-9][0-9]+"' || bad "no taskbar"; sleep 4; }
+if [ "${FLUENT:-0}" = 1 ]; then
+    themes=$SELF_DIR/../../src/resources/themes; dir=$(ls -d "$C"/windows/[Rr]esources/[Tt]hemes | head -1); mkdir -p "$dir/Fluent"
+    python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$dir/Fluent/Fluent.msstyles" >"$OUT/build.log" 2>&1 || { echo "FAIL the style does not build"; exit 1; }
+    tr -d '\r' <"$themes/fluent-open/Fluent.theme" | sed 's/^Wallpaper=.*/Wallpaper=C:\\paper.bmp/; s/^WallpaperStyle=.*/WallpaperStyle=0/' >"$dir/Fluent.theme"
+    eval "plain_$(declare -f session)"
+    session() { plain_session; timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\Fluent.theme' >/dev/null 2>&1; sleep 5; }
+fi
 probe() { (timeout 1500 ./wine 'C:\two-monitors.exe' 'C:\cmd.txt' 'C:\answer.txt' >/dev/null 2>&1 &); sleep 3; }
 # check TAG L T R B: the second monitor's rectangle in Win32 coordinates; the primary is always 0,0-1280,800
 check() {

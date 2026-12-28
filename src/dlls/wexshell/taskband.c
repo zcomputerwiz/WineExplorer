@@ -778,6 +778,8 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
         /* TaskBand::Toolbar button states: 1 normal, 5 checked (the active window); TaskBand flash button when flashing */
         int part = flashing && lit ? TDP_FLASHBUTTON : TP_BUTTON;
 
+        /* attention has no picture for "checked", and a group can have one active window and another that wants attention */
+        if (part == TDP_FLASHBUTTON) state = item->pressed ? 3 : item->hot ? 2 : 1;
         DrawThemeBackground(theme, hdc, part, state, &rc, NULL);
         GetThemeColor(theme, part, state, TMT_TEXTCOLOR, &text_color);
         if (!flashing && !active) GetThemeColor(theme, part, state, TMT_GLYPHTEXTCOLOR, &mark_color);

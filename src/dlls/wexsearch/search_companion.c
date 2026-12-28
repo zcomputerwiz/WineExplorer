@@ -41,6 +41,7 @@
 #include "agent_char.h"
 #include "search_ui.h"
 #include "wexres.h"
+#include "wextheme.h"
 
 #include "module.h"
 
@@ -214,13 +215,7 @@ static void draw_link_picture(SEARCH_UI *ui, HDC hdc, const ITEM *it, int x, int
  * the modern bar (Fluent), whose height the style names */
 static BOOL themed(void)
 {
-    HTHEME theme = IsThemeActive() ? OpenThemeData(NULL, L"TaskBar") : NULL;
-    int height;
-    BOOL ret = theme && IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0) &&
-               FAILED(GetThemeMetric(theme, NULL, TBP_BACKGROUNDBOTTOM, 0, TMT_HEIGHT, &height));
-
-    if (theme) CloseThemeData(theme);
-    return ret;
+    return theme_is_visual_styles_active() && !theme_bar_height();
 }
 
 static COLORREF balloon_color(void)

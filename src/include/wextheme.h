@@ -142,6 +142,7 @@ typedef struct
     BOOL clock_date;            /* the date under the time in the first row already, both at the right */
 } THEME_TASKBAR_SIZES;
 const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void);   /* the present style's, up to date after theme_reload() */
+int theme_bar_height(void);     /* of a style with the modern bar (Fluent), asked anew each time; 0 with all others */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */
 void theme_play_sound(const WCHAR *event_name);
 
