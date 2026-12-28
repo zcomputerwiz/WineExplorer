@@ -11374,15 +11374,15 @@ mkdir -p "$RV" && cp "$ROOT/probes/b284probe64.exe" "$ROOT/probes/b284probe32.ex
     fail "s0_reverse: cannot place the probe in ProgramData"
 RVP="$RV/b284probe64.exe"
 RVKEY='HKLM\System\WineExplorer\Session0LrpcNames'
-# a program of session 0 (LocalSystem). Once it said nothing at all (batch 1277, not seen again in 60 rounds), and nothing told
-# why: so its errors and its status are kept, and rv_expect shows them
+# a program of session 0 (LocalSystem). Its errors and its status are kept, and rv_expect shows them: when it could not be
+# started, only silence was seen
 rv_s0()
 {
-    local rc=0
+    local rc=0 out="$ROOT/b284-s0.out.$BASHPID"   # (inside the parentheses BASHPID is another one)
     (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=err+all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
-        "$RV/b284probe${RV_WIDTH:-64}.exe" "$@" </dev/null 2>"$ROOT/b284-s0.err") > "$ROOT/b284-s0.out.$BASHPID" || rc=$?
+        "$RV/b284probe${RV_WIDTH:-64}.exe" "$@" </dev/null 2>"$ROOT/b284-s0.err") > "$out" || rc=$?
     echo "$(date +%T) $* (${RV_WIDTH:-64} bit): status $rc" > "$ROOT/b284-s0.rc"
-    tr -d '\r' < "$ROOT/b284-s0.out.$BASHPID"; rm -f "$ROOT/b284-s0.out.$BASHPID"
+    tr -d '\r' < "$out"; rm -f "$out"
 }
 rv_user() { local u="$1"; shift; wine_as "$u" "$RVP" "$@" 2>/dev/null | tr -d '\r'; }
 rv_serve()   # user kind name secs [sddl]: the user's endpoint in the background, until it reports serving
