@@ -35,6 +35,7 @@ Mapping between X and Win32:
 | X / ICCCM / EWMH | Host |
 |---|---|
 | MapRequest (normal, dialog, utility, splash) | Create the host, then `WexWmManage` (reparent, save set, `WM_STATE` Normal, `_NET_FRAME_EXTENTS`, synthetic ConfigureNotify). Docks, desktops, menus, tooltips and notifications are mapped unmanaged. |
+| The frame's X window is made again (a theme with desktop effects comes or goes: its visual changes) | winex11 moves the program's window into the new one before it destroys the old one, and marks the new one with `_WEX_REMADE_FRAME`. wexhost sees the UnmapNotify or ReparentNotify, finds the window in a marked parent, takes that for the frame (`follow_parent`: redirection, focus) and sends `WEX_WM_REHOSTED`; the shell places the program's window again. Without the mark it is a window that another program took, and is released. |
 | `WM_TRANSIENT_FOR` | Owner window: no taskbar button, centered on the owner |
 | Automatic dialog placement / ConfigureRequest | Fit the full themed frame to the owner's monitor work area. Resizable dialogs shrink when their minimum size permits; oversized fixed-size dialogs retain their size with the caption on screen. Valid explicit positions remain unchanged. User dragging is unrestricted. |
 | `_MOTIF_WM_HINTS` without decorations (GTK/Steam client-side decorations) | `WS_POPUP` + `WS_EX_APPWINDOW` |

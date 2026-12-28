@@ -41,6 +41,47 @@ say() {
     if [ "${WEX_SETUP_STATUS_FD:-}" = 3 ]; then echo "$1" >&3 || true; fi
 }
 
+# Setup over an old WineExplorer keeps the boot storage partition, and vintner install refuses one that holds an installed system. Its
+# manifests name that system's root partition: when Setup installs to that very partition, or when it is gone from this computer, nothing
+# can start from these files any more, and they are removed. When either manifest names another partition that is there, all stays, and
+# vintner install says so. The manifests go last: after a power cut Setup finds them again and removes the rest. Only names that Vintner
+# Boot makes.
+BY_PARTUUID=/dev/disk/by-partuuid
+clear_old_installation() {   # BOOT_STORAGE_DIR ROOT_PARTUUID
+    old=
+    for f in "$1/vintner/state/manifest-a" "$1/vintner/state/manifest-b"; do
+        [ -f "$f" ] || continue
+        root=$(sed -n 's/^.*"root":{"partuuid":"\([0-9A-Fa-f-]*\)".*$/\1/p' "$f" | tr 'A-F' 'a-f')
+        [ -n "$root" ] || continue
+        if [ "$root" != "$(echo "$2" | tr 'A-F' 'a-f')" ] &&
+           { [ -e "$BY_PARTUUID/$root" ] || [ -n "$(blkid -t "PARTUUID=$root" -o device)" ]; }; then
+            echo "--- the boot storage belongs to an installation on another partition, PARTUUID $root: left as it is"
+            return 0
+        fi
+        old=$root
+    done
+    [ -n "$old" ] || return 0
+    echo "--- the boot storage has the start-up files of the old system, root PARTUUID $old: removed"
+    rm -rf "$1/EFI/vintner" "$1"/EFI/Linux/vintner-* "$1"/loader/entries/vintner* "$1/grub" "$1/vintner/bios"
+    sync -f "$1"
+    rm -rf "$1/vintner"
+    sync -f "$1"
+}
+
+# vintner install takes an ESP only without a loader.conf or with its own, byte for byte. "Time to display list of operating systems" in
+# System Properties changes that file, and another version of Vintner Boot may have other words in it.
+take_over_loader_conf() {   # ESP_DIR PAYLOAD_LOADER_CONF
+    conf=$1/loader/loader.conf
+    [ -f "$conf" ] || return 0
+    grep -q '^default vintner-\*' "$conf" || return 0   # another boot manager's: vintner install refuses it
+    if cmp -s "$conf" "$2"; then return 0; fi
+    echo "--- loader.conf is an older one of Vintner Boot's, or its menu time was changed: replaced"
+    cp "$2" "$conf.new"
+    sync -f "$1"
+    mv "$conf.new" "$conf"
+    sync -f "$1"
+}
+
 ESP_MOUNTED=false
 EFIVARS_MOUNTED=false
 cleanup() {
@@ -117,6 +158,7 @@ in_target update-initramfs -u -k all
 #    bind of /sys does not carry the live system's efivarfs mount).
 mkdir -p "$TARGET$BS_DIR"
 mount -t vfat "$BS_PART" "$TARGET$BS_DIR"
+clear_old_installation "$TARGET$BS_DIR" "$ROOT_PARTUUID"
 if [ -n "$ESP_PART" ] && ! mountpoint -q "$TARGET/boot/efi"; then
     mkdir -p "$TARGET/boot/efi"
     mount -t vfat "$ESP_PART" "$TARGET/boot/efi"
@@ -126,6 +168,9 @@ if [ -d /sys/firmware/efi ] && [ -d "$TARGET/sys/firmware/efi/efivars" ] && \
    ! mountpoint -q "$TARGET/sys/firmware/efi/efivars"; then
     mount -t efivarfs efivarfs "$TARGET/sys/firmware/efi/efivars"
     EFIVARS_MOUNTED=true
+fi
+if [ -n "$ESP_PART" ]; then
+    take_over_loader_conf "$TARGET/boot/efi" "$TARGET$WORK/platform/usr/lib/vintner/payloads/uefi/loader.conf"
 fi
 
 # 6. vintner install: stage, publish generation 1, take booting over, remove the stock loader, verify.
