@@ -13246,7 +13246,7 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 
 ## win32u: a window that Wine enlarges is painted up to its edge (BINT-111, Wine branch `claude/scaled-window-edge`, 2026-12-25)
 
-- `dlls/win32u/dce.c` (`struct scaled_surface`, `scaled_surface_set_clip`, new `window_surface_set_content_size` and `extend_window_edge`): the driver's
+- `dlls/win32u/dce.c` (`struct scaled_surface`, `scaled_surface_set_clip`, new `extend_window_edge`; `window_surface_set_clip` takes the size): the driver's
   window is as large as its scaled edges are apart, which can be a pixel more than the scaled size. The part of the clip region that reaches the
   window's right or lower edge goes a pixel further. Before the picture is scaled, the column and the row after the edge get the edge's colours;
   they were white, and smooth scaling mixed them in. `create_window_surface` gives the driver's bitmap that pixel too.
@@ -13942,8 +13942,14 @@ A window surface is drawn with `IncludeInferiors`, so only its clip keeps the ar
 
 - `dlls/win32u/window.c` (`apply_surface_region`): the clip is set before the shape. Setting the shape flushes the surface, and that drew the whole frame with the clip of the old border.
 - `dlls/winex11.drv/bitblt.c` (`x11drv_surface_set_clip`): one `XSync` after a clip with a hole is set. The program's window is moved by the window manager on another connection, and the X
-  server keeps no order between two connections: what was drawn with the old clip could be done after that move. It costs one round trip when such a window changes its border or size;
-  windows without a hole have none.
+  server keeps no order between two connections: what was drawn with the old clip could be done after that move. It costs one round trip when such a window changes its border or size.
+- `include/wine/gdi_driver.h` (new `clip_hole` in `struct window_surface`): whether the clip leaves out a window inside. The server gives a region for every window, also for one
+  without a hole; `get_surface_region` compares it with the whole window or its shape. Windows without a hole do not wait.
+- `dlls/win32u/dce.c` (`window_surface_set_clip`): sets the clip, `clip_hole` and the size of a scaled surface in one step, so there is one wait and not two. The driver's `set_clip`
+  is called without the lock of all GDI objects, because it can wait for the X server.
+- Time for one step of a resize (medians of 200 steps; six runs before, three with the change). Local X server: a plain or OpenGL window 4.6 to 5.0 ms before and 4.7 to 5.1 now,
+  xterm in its frame 3.8 to 4.1 and 3.9 to 4.2. X server 2 ms away in each direction: a plain window 4.7 to 4.8 ms in both, an OpenGL window 4.8 ms before and 13.5 to 13.6 now
+  (its clip is set twice in a step, so it waits twice).
 - Stripes in 48 looks at Classic with the X server held up: 7 to 11 before (six runs), 3 and 6 with the first half alone, none with the second alone (two runs), none with both
   (four runs). So the `XSync` is what cures it in this test; the order in `apply_surface_region` keeps the frame from being drawn with an outdated clip at all.
 - Wine's `user32:win` and `user32:dce` tests give the same result as before, 64 and 32 bit.
