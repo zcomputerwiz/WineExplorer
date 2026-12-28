@@ -183,6 +183,25 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
+/* The window itself has no use for the keyboard: the control that had it last gets it back, or else the files */
+static void give_focus(explorer_info *info)
+{
+    HWND hwnd = info->last_focus;
+
+    if (!hwnd || !IsChild(info->main_window, hwnd) || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) hwnd = info->view_window;
+    if (hwnd && IsWindowVisible(hwnd)) SetFocus(hwnd);
+}
+
+/* The control with the keyboard was destroyed, as the files of the folder before: the new ones get it.
+ * Not when another window is active: SetFocus() would bring this one to the front */
+void browser_check_focus(explorer_info *info)
+{
+    HWND focus = GetFocus();
+
+    if (GetActiveWindow() != info->main_window || (focus && focus != info->main_window)) return;
+    if (info->view_window && IsWindowVisible(info->view_window)) SetFocus(info->view_window);
+}
+
 static void watch_view(explorer_info *info, IShellView *view)
 {
     HWND hwnd;
@@ -191,6 +210,7 @@ static void watch_view(explorer_info *info, IShellView *view)
     if (info->view_window && info->view_window != hwnd)
         RemoveWindowSubclass(info->view_window, view_notify_proc, 1);
     info->view_window = SetWindowSubclass(hwnd, view_notify_proc, 1, (DWORD_PTR)info) ? hwnd : NULL;
+    browser_check_focus(info);
     browser_queue_update(info);
 }
 
@@ -1163,6 +1183,18 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (info) show_title(info);
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    case WM_ACTIVATE:
+        if (!info) return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+        if (LOWORD(wParam) == WA_INACTIVE)
+        {
+            HWND focus = GetFocus();
+            if (focus && IsChild(hwnd, focus)) info->last_focus = focus;
+        }
+        else if (!HIWORD(wParam)) give_focus(info);     /* not minimized */
+        break;
+    case WM_SETFOCUS:
+        if (info) give_focus(info);
+        break;
     case WM_COPYDATA:
         return handle_copydata(info, (const COPYDATASTRUCT *)lParam);
     default:

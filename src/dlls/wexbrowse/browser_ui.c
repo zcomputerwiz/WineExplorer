@@ -1136,6 +1136,13 @@ static void toggle_folders(explorer_info *info)
     info->show_folders = !info->show_folders;
     IExplorerBrowser_SetOptions(info->browser, info->show_folders ? EBO_SHOWFRAMES : EBO_NONE);
     relayout(info);
+    if (!info->show_folders && info->view_window)
+    {
+        /* the closed tree is only laid out behind the files, and would keep the keyboard */
+        HWND focus = GetFocus();
+        if (IsChild(GetParent(info->view_window), focus) && !IsChild(info->view_window, focus)) SetFocus(info->view_window);
+        info->last_focus = NULL;
+    }
     browser_update_ui(info);
 }
 

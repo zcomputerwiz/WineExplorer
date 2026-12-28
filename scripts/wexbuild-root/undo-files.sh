@@ -87,6 +87,10 @@ a backslash after the target | s/x/a=1 s/x/in/c=3 d/ | copy | s/x | d/x// | | | 
 = yn/ | d/ s/ s/x/ s/x/a=1 s/x/in/ s/x/in/c=3 | x/ x/a=1 x/in/ x/in/c=3
 move, two of one name | s/1/f=1 s/2/f=2 d/ | move | s/1/f s/2/f | d | y | |
 = undo: | d/ s/ s/1/ s/2/ s/2/f=2 |
+move, files in the way, No and Yes | s/a=1 s/b=2 d/ | move | s/a s/b | d | | s/a=mine s/b=mine | ny
+= undo:yn/yn/ | d/ d/b=2 s/ s/a=1 s/b=mine |
+move, files in the way, closed | s/a=1 s/b=2 d/ | move | s/a s/b | d | | s/a=mine s/b=mine | c
+= undo:yn/ | d/ d/a=1 d/b=2 s/ s/a=mine s/b=mine |
 no Recycle Bin | s/a=1 s/b=2 d/ | copy | s/a s/b | d | | -bin | yyn
 = yn/yn/yn/ | d/ d/b=2 s/ s/a=1 s/b=2 |
 many files | s/x/f#3000=1 d/x/z=old | copy | s/x | d | y | | y

@@ -13918,6 +13918,12 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   is there again, the files go back into it, no longer into a folder in it.
 - `dlls/shell32/recyclebin.c` (`trash_file`): when the record beside a deleted file cannot be written (the Recycle Bin's folder is gone, the name is too long with
   its ending) the file stayed where it was, and the caller was told that it was deleted. Now the shell asks whether to delete it for good, as for a file that cannot be moved there.
+- Measured on XP by the Orchestrator, 2026-12-28. Ours differs on purpose, please do not "correct" it: each difference loses less than XP does.
+  - Undo Copy deletes for good on XP, not to the Recycle Bin. Ours: to the Recycle Bin.
+  - A file that was added to the copied folder since is deleted with it on XP ("... remove the folder 'x' and all its contents?"). Ours: it stays, and so does its folder.
+  - A folder copied or moved over one of the same name cannot be undone on XP: "&Undo	Ctrl+Z" is gray then. Ours takes back the files that were made.
+  - The same on both: a replaced file does not come back, without a word; a file that was moved over another goes back without a question; after "No" to one file, Undo Copy
+    takes back the other only.
 - Left as it was: a file that a copy replaced does not come back; a folder on another file system cannot go to the Recycle Bin, a second question says so.
 - The list costs two paths for each file, for ten operations, as long as the program runs (some hundred thousand files are about 100 MB). There is no limit yet.
 - Test: `scripts/wexbuild-root/undo-files.sh`.
