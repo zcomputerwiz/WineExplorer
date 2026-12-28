@@ -2114,7 +2114,8 @@ static const RIGHT_ITEM g_right_items[] =
 
 static PANEL_ITEM g_panel[PANEL_MAX_ITEMS];
 static int g_panel_n;
-static int g_panel_hot = -1;
+static int g_panel_focus = -1;   /* the item of the keyboard, which has the mark of the style; a mouse that moves takes it along */
+static int g_panel_mouse = -1;   /* the item under the mouse */
 static RECT g_zone[ZONE_COUNT];
 static SIZE g_panel_size = { 380, 440 };
 
@@ -2646,7 +2647,7 @@ static void panel_paint(HDC hdc)
     for (i = 0; i < g_panel_n; i++)
     {
         const PANEL_ITEM *item = &g_panel[i];
-        BOOL hot = (i == g_panel_hot);
+        BOOL hot = (i == g_panel_focus);
         int part = item->zone == ZONE_PROG ? SPP_PROGLIST : item->zone == ZONE_MORE ? SPP_MOREPROGRAMS :
                    item->zone == ZONE_PLACES ? SPP_PLACESLIST : SPP_LOGOFF;
         COLORREF text = theme_color(theme, part, TMT_TEXTCOLOR, item->zone == ZONE_PLACES ? COLOR_MENUTEXT :
@@ -2853,6 +2854,25 @@ static void panel_paint(HDC hdc)
 
 static BOOL g_panel_menu_open;
 static int g_panel_press = -1;
+static POINT g_panel_mouse_pos;       /* of the screen, where the mouse was last seen over the panel */
+static BOOL g_panel_mouse_known;
+
+/* A window also gets WM_MOUSEMOVE when something changes under a mouse at rest.  That must not take the focus from the keyboard. */
+static BOOL panel_mouse_moved(POINT screen)
+{
+    BOOL moved = !g_panel_mouse_known || screen.x != g_panel_mouse_pos.x || screen.y != g_panel_mouse_pos.y;
+
+    g_panel_mouse_pos = screen;
+    g_panel_mouse_known = TRUE;
+    return moved;
+}
+
+static void panel_set_focus(HWND hwnd, int idx)
+{
+    if (idx == g_panel_focus) return;
+    g_panel_focus = idx;
+    InvalidateRect(hwnd, NULL, FALSE);
+}
 
 static void show_programs_popup_menu(HWND parent, int x, int y)
 {
@@ -3091,7 +3111,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
 /* The arrow keys, Tab, in the Start panel: items of the two columns in reading order, the footer buttons last */
 static void panel_key_move(HWND hwnd, WPARAM key)
 {
-    int i, n = g_panel_n, cur = g_panel_hot, next = cur;
+    int i, n = g_panel_n, cur = g_panel_focus, next = cur;
     int zone = cur >= 0 ? g_panel[cur].zone : ZONE_PROG;
 
     if (zone == ZONE_MORE) zone = ZONE_PROG;   /* All Programs belongs to the programs column */
@@ -3129,11 +3149,7 @@ static void panel_key_move(HWND hwnd, WPARAM key)
             if (best >= 0) next = best;
         }
     }
-    if (next != g_panel_hot)
-    {
-        g_panel_hot = next;
-        InvalidateRect(hwnd, NULL, FALSE);
-    }
+    panel_set_focus(hwnd, next);
 }
 
 /* the info tips of the Start panel items (strings of the Windows shell) */
@@ -3180,7 +3196,8 @@ static void panel_tip_create(HWND hwnd)
 
 #define TIMER_HOVER_SUBMENU 201
 
-static int g_panel_sub = -1;   /* the item whose submenu is open */
+static int g_panel_sub = -1;        /* the item whose submenu is open */
+static BOOL g_panel_sub_left;       /* and the mouse has gone on to another item since */
 
 /* the time the mouse has to rest on an item before its submenu opens, or the open one closes */
 static void start_hover_timer(HWND hwnd)
@@ -3210,20 +3227,25 @@ static void panel_menu_mouse_move(const MSG *msg)
     if (g_panel_sub < 0 || !g_startmenu_open || !g_start.hover_open) return;
     if (WindowFromPoint(pt) == g_startmenu_wnd)
     {
+        if (!panel_mouse_moved(pt)) return;
         ScreenToClient(g_startmenu_wnd, &pt);
         hit = panel_hit_test(pt.x, pt.y);
     }
+    else g_panel_mouse_known = FALSE;
     if (hit < 0) hit = g_panel_sub;
-    if (hit == g_panel_hot) return;
-    g_panel_hot = hit;
-    InvalidateRect(g_startmenu_wnd, NULL, FALSE);
-    if (hit == g_panel_sub) KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+    if (hit == g_panel_mouse && hit == g_panel_focus) return;
+    g_panel_mouse = hit;
+    panel_set_focus(g_startmenu_wnd, hit);
+    g_panel_sub_left = hit != g_panel_sub;
+    if (!g_panel_sub_left) KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
     else start_hover_timer(g_startmenu_wnd);
 }
 
 static void open_panel_submenu(HWND hwnd, int idx)
 {
     g_panel_sub = idx;
+    g_panel_sub_left = FALSE;
+    panel_set_focus(hwnd, idx);
     if (g_panel[idx].cmd == CMD_ALL_PROGRAMS)
     {
         RECT wnd_rc;
@@ -3238,8 +3260,8 @@ static void open_panel_submenu(HWND hwnd, int idx)
     g_panel_sub = -1;
     KillTimer(hwnd, TIMER_HOVER_SUBMENU);
     /* closed because the mouse rests on another one */
-    if (g_startmenu_open && g_start.hover_open && g_panel_hot >= 0 && g_panel_hot != idx &&
-        is_panel_submenu_item(&g_panel[g_panel_hot])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
+    if (g_startmenu_open && g_start.hover_open && g_panel_sub_left && g_panel_mouse >= 0 &&
+        is_panel_submenu_item(&g_panel[g_panel_mouse])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
 }
 
 /* Two-column Start panel window procedure */
@@ -3271,7 +3293,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         if (((NMHDR *)lparam)->hwndFrom == g_panel_tip && ((NMHDR *)lparam)->code == TTN_GETDISPINFOW)
         {
             NMTTDISPINFOW *info = (NMTTDISPINFOW *)lparam;
-            const WCHAR *text = g_panel_hot >= 0 ? panel_tip_text(g_panel[g_panel_hot].cmd) : NULL;
+            const WCHAR *text = g_panel_mouse >= 0 ? panel_tip_text(g_panel[g_panel_mouse].cmd) : NULL;
             if (text) lstrcpynW(info->szText, text, ARRAY_SIZE(info->szText));
             else info->szText[0] = 0;
             return 0;
@@ -3280,17 +3302,19 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
 
     case WM_MOUSEMOVE:
     {
-        int hot = panel_hit_test((short)LOWORD(lparam), (short)HIWORD(lparam));
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        int hit = panel_hit_test(pt.x, pt.y);
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
 
         panel_tip_create(hwnd);
-        if (hot != g_panel_hot)
+        ClientToScreen(hwnd, &pt);
+        if (panel_mouse_moved(pt) && (hit != g_panel_mouse || hit != g_panel_focus))
         {
             KillTimer(hwnd, TIMER_HOVER_SUBMENU);
-            g_panel_hot = hot;
+            g_panel_mouse = hit;
+            panel_set_focus(hwnd, hit);
             SendMessageW(g_panel_tip, TTM_POP, 0, 0);
-            InvalidateRect(hwnd, NULL, FALSE);
-            if (g_start.hover_open && hot >= 0 && is_panel_submenu_item(&g_panel[hot])) start_hover_timer(hwnd);
+            if (g_start.hover_open && hit >= 0 && is_panel_submenu_item(&g_panel[hit])) start_hover_timer(hwnd);
         }
         TrackMouseEvent(&tme);
         return 0;
@@ -3302,11 +3326,11 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
             KillTimer(hwnd, TIMER_HOVER_SUBMENU);
             if (g_panel_sub >= 0)
             {
-                if (g_panel_hot != g_panel_sub) EndMenu();
+                if (g_panel_sub_left) EndMenu();
             }
-            else if (g_startmenu_open && !g_panel_menu_open && g_panel_hot >= 0 &&
-                is_panel_submenu_item(&g_panel[g_panel_hot]))
-                open_panel_submenu(hwnd, g_panel_hot);
+            else if (g_startmenu_open && !g_panel_menu_open && g_panel_mouse >= 0 &&
+                is_panel_submenu_item(&g_panel[g_panel_mouse]))
+                open_panel_submenu(hwnd, g_panel_mouse);
             return 0;
         }
         break;
@@ -3318,8 +3342,9 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
     case WM_MOUSELEAVE:
         if (g_panel_sub >= 0) return 0;   /* the submenu has taken the mouse */
         KillTimer(hwnd, TIMER_HOVER_SUBMENU);
-        g_panel_hot = -1;
-        InvalidateRect(hwnd, NULL, FALSE);
+        g_panel_mouse = -1;
+        g_panel_mouse_known = FALSE;
+        panel_set_focus(hwnd, -1);
         return 0;
 
     case WM_LBUTTONDBLCLK:
@@ -3389,12 +3414,12 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         }
         if (wparam == VK_RETURN || wparam == VK_SPACE)
         {
-            if (g_panel_hot >= 0)
+            if (g_panel_focus >= 0)
             {
-                if (is_panel_submenu_item(&g_panel[g_panel_hot]))
-                    open_panel_submenu(hwnd, g_panel_hot);
+                if (is_panel_submenu_item(&g_panel[g_panel_focus]))
+                    open_panel_submenu(hwnd, g_panel_focus);
                 else
-                    execute_startmenu_command(g_panel[g_panel_hot].cmd);
+                    execute_startmenu_command(g_panel[g_panel_focus].cmd);
             }
             return 0;
         }
@@ -3472,7 +3497,8 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
         struct start_skin *skin = startskin_get_active(STARTSKIN_TYPE_CLASSIC2);
 
         panel_layout();
-        g_panel_hot = -1;
+        g_panel_focus = g_panel_mouse = -1;
+        g_panel_mouse_known = FALSE;
         width = g_panel_size.cx;
         height = g_panel_size.cy;
         x = btn_rect->left;
