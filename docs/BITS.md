@@ -354,8 +354,21 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
 **Not tried:** a computer that loses its power (only the order was looked at: the content is flushed before the store tells of it), an installed image, a real program that
 updates itself, and how Windows behaves over a restart of its service, which needs administrator rights.
 
-**Open:** `SetSecurityFlags` is kept and stored, but not applied. A job that allows a fault of the certificate gets an error all the same, and one that asks for the check of
-revoked certificates runs without it. On Windows both work (measured).
+**`SetSecurityFlags`** (Wine branch `claude/bits-security-flags`, measured on Windows 11, 26300): the flags of a job allow a fault of the certificate, ask whether
+it is revoked, and say what happens with redirects.
+
+* The first reason in this order is the error of the job: unknown issuer (0x80072f0d), name (0x80072f06), date (0x80072f05), revoked (0x80072f8a), not known whether it is
+  revoked (0x80072f19), usage. This is not the order of the `WinHttpRequest` object, which has the usage first.
+* A certificate whose only fault is the usage ends in an error here. On Windows such a job stayed QUEUED or CONNECTING without an error for as long as we watched (110 seconds).
+* Who asks for revoked certificates and allows an unknown issuer gets 0x80072f19, unless the certificate signed itself: nobody trustworthy could say it.
+* Redirects are followed, except from `https:` to `http:`, which is an error (0x8019012e for a 302) that is tried again later. A job that refuses all redirects ends with the same code at once.
+  Too many of them: 0x80072f7c, tried again later.
+* A job that wants to be told of redirects has the new address as its `RemoteName`, also when the server there answers with an error or not at all.
+  **Meant difference:** Windows notes the address also when it has just refused to go from `https:` to `http:`, and the next attempt takes the file from there. We keep the old one.
+* Flags that Windows does not know are refused with E_NOTIMPL, and a finished job with BG_E_INVALID_STATE.
+
+**Open:** a server that does not tell the size in its answer to HEAD (seen with example.com). Windows asks for the file all the same and takes the size from that answer; here
+the job ends with 0x80200013.
 
 ### On an installed machine
 

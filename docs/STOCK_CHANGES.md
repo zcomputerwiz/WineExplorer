@@ -6,6 +6,14 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## qmgr: the security flags of a job; winhttp: no answer about a revoked certificate without its issuer (Wine branch `claude/bits-security-flags`, 2026-12-28)
+
+* `dlls/qmgr/job.c`, `file.c`: `SetSecurityFlags` checks its value, and the flags reach WinHTTP: faults of the certificate, the question whether it is revoked, the policy for
+  redirects. `RemoteName` follows a redirect when the job asks for it. The rules and one meant difference are in `BITS.md`.
+* `dlls/winhttp/net.c`: when the program asks whether the certificate is revoked and its issuer is missing, the reason is "not known", also when the program ignores an unknown issuer.
+* `include/bits2_5.idl`: the names of the flags.
+* Tests: `dlls/qmgr/tests/https.c` (new, with its own server) and `dlls/winhttp/tests/certificate.c`. Run on Windows 11 and here, 64 and 32 bit.
+
 ## qmgr: jobs survive the service; rpcss forgets dead servers (Wine branch `claude/bits-step3`, step 3 of `BITS.md`)
 
 * `dlls/qmgr/store.c` (new): one file for each job in `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`, our own format; who may own that folder; the lock
