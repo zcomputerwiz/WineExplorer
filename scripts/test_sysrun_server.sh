@@ -6766,8 +6766,11 @@ mkuser()   # name version arch(x86|x64) guid-tag: one file, a file type; a later
 </Wix>
 EOF
     wixl -a "$arch" -o "$MS/$name.msi" "$MS/$name.wxs" 2>"$MS/$name.wixl" || { cat "$MS/$name.wixl" >&2; fail "B407: cannot make $name.msi"; }
-    msibuild "$MS/$name.msi" -q "CREATE TABLE \`Upgrade\` (\`UpgradeCode\` CHAR(38) NOT NULL, \`VersionMin\` CHAR(20), \`VersionMax\` CHAR(20), \`Language\` CHAR(255), \`Attributes\` LONG NOT NULL, \`Remove\` CHAR(255), \`ActionProperty\` CHAR(72) NOT NULL PRIMARY KEY \`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Language\`, \`Attributes\`)" \
-        -q "INSERT INTO \`Upgrade\` (\`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Attributes\`, \`ActionProperty\`) VALUES ('{6D3A3F0E-5A49-4A41-9A3E-0C5D2B7B1B0$tag}', '0.0.1', '$version', 256, 'OLDER')" \
+    # wixl 0.106 writes an empty Upgrade table itself, older ones none
+    msiinfo tables "$MS/$name.msi" | tr -d '\r' | grep -qx Upgrade ||
+        msibuild "$MS/$name.msi" -q "CREATE TABLE \`Upgrade\` (\`UpgradeCode\` CHAR(38) NOT NULL, \`VersionMin\` CHAR(20), \`VersionMax\` CHAR(20), \`Language\` CHAR(255), \`Attributes\` LONG NOT NULL, \`Remove\` CHAR(255), \`ActionProperty\` CHAR(72) NOT NULL PRIMARY KEY \`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Language\`, \`Attributes\`)" ||
+        fail "B407: cannot add an Upgrade table to $name.msi"
+    msibuild "$MS/$name.msi" -q "INSERT INTO \`Upgrade\` (\`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Attributes\`, \`ActionProperty\`) VALUES ('{6D3A3F0E-5A49-4A41-9A3E-0C5D2B7B1B0$tag}', '0.0.1', '$version', 256, 'OLDER')" \
         -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('SecureCustomProperties', 'OLDER')" \
         -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('FindRelatedProducts', 25)" \
         -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('RemoveExistingProducts', 1450)" \
