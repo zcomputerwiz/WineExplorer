@@ -368,6 +368,7 @@ it is revoked, and say what happens with redirects.
   **Meant difference, on the strict side:** only for a job with this flag Windows notes the address also when it has just refused to go from `https:` to `http:`. The job is in the state of an error that passes (0x8019012e), and its next attempt, by itself after the retry delay or by `Resume`, takes the file from the `http:` address, without the flag that allows this step (measured; without the flag for the notice every attempt asks the `https:` address and fails). We keep the old address, because by Microsoft's documentation the program has to allow the step. So a job that asks to be told of redirects, doesn't allow `http:` and is sent there anyway gets its file on Windows with the second attempt, and here not before the server stops doing that.
 * Flags that an earlier version stored without looking at them are dropped when a job is loaded, and headers and credentials can be changed while the job connects.
 * Flags that Windows does not know are refused with E_NOTIMPL, and a finished job with BG_E_INVALID_STATE.
+* Of several kinds of credentials Windows takes the first in the server's order that the job has, ours takes the strongest.
 
 **A server that does not tell the size in its answer to HEAD** (B436, seen with example.com; measured on Windows 11, then written). The job asks for the file all the same, with
 `Range: bytes=0-2147483646`, and with `If-Unmodified-Since` when HEAD gave a time:
@@ -426,8 +427,31 @@ In the order in which programs need them:
 7. Names and limits: `SetDisplayName`, 256 characters, NULL; 60 jobs for each user, 300 for the machine, 200 files for each job (documented; administrators
    are exempt from the limits for users).
 
-Left out, and still E_NOTIMPL: uploads, peer caching, file ranges, client certificates, helper tokens. A stub that returns S_OK and does nothing is
-worse than an error, so `AddFileWithRanges` and `ReplaceRemotePrefix` change from S_OK to E_NOTIMPL until they work.
+Left out, and still E_NOTIMPL: uploads, peer caching, client certificates, helper tokens. A stub that returns S_OK and does nothing is
+worse than an error, so `ReplaceRemotePrefix` changes from S_OK to E_NOTIMPL until it works. `AddFileWithRanges` works since B440:
+
+### Ranges of a file (B440, measured on Windows 11, then written)
+
+`IBackgroundCopyJob3::AddFileWithRanges` said S_OK and added nothing, so `Resume` found an empty job.
+
+* The local file has the ranges one behind the other, in the order in which the program gave them, not in that of the remote file.
+* Checked in this order: a range whose end does not fit into 64 bits (0x8020002b), ranges that overlap (0x8020002c), then the names. A local source is
+  E_INVALIDARG. No range at all is S_OK, and nothing is added. An empty range is good, but not inside another one; so is nothing behind a range up to the end of the file.
+* `GetFileRanges` gives them back as they were given; for a file without ranges it is S_FALSE, with none.
+* `BytesTotal` is the sum of the ranges from the beginning, or unknown until the size of the file is known when one goes up to the end.
+* HEAD comes first, as for a whole file. One range that is the whole file is asked for without `Range`.
+
+| The server | The job |
+| --- | --- |
+| a range begins or ends behind the end of the file | ERROR, 0x8020002b |
+| the size is unknown, and a range up to the end begins behind it | ERROR, 0x80200011 |
+| answers with 200 and the whole file | good when that is what was wanted, else ERROR, 0x80200013 |
+| 206 without a `Content-Range` | ERROR, 0x80200013 |
+| 206 with another range, or a shorter one | ERROR, 0x8020001b |
+
+Different from Windows, with the same result for the program: Windows asks for all ranges in one request first, and for one after the other when the server doesn't
+do that; ours always asks for one after the other, and takes neighbours together. The ranges are in the store as a record of their own, so a stopped service goes on
+in the middle of a range. A version of the service from before B440 skips that record and would get the whole file: do not go back to one with such jobs in the store.
 
 ## Tests
 

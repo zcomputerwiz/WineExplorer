@@ -6,6 +6,13 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## qmgr: ranges of a file (B440, Wine branch `claude/bits-file-ranges`, 2026-12-28)
+
+* `dlls/qmgr/job.c`, `file.c`, `qmgr.h`: `AddFileWithRanges` checks the ranges and adds the file, the transfer gets them one after the other, `GetFileRanges` returns them. Before,
+  the first said S_OK and added nothing. The rules are in `BITS.md`, "Ranges of a file".
+* `dlls/qmgr/store.c`: a record for the ranges, so that they survive a restart of the service.
+* Tests: `dlls/qmgr/tests/http.c`, 53 failures before, none after, 64 and 32 bit; on Windows 11 none (the restart of the service is skipped there without administrator rights).
+
 ## qmgr: the security flags of a job; winhttp: no answer about a revoked certificate without its issuer (Wine branch `claude/bits-security-flags`, 2026-12-28)
 
 * `dlls/qmgr/job.c`, `file.c`: `SetSecurityFlags` checks its value, and the flags reach WinHTTP: faults of the certificate, the question whether it is revoked, the policy for
