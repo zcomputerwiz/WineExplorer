@@ -125,6 +125,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/x11-high-contrast.sh` (`W=BUILD`, `BITS=32` for 32-bit programs, about two minutes): high contrast switched on and off by a program and by a theme; the flag, the theme, the way back, frames (also of a program without `uxtheme`, `plain-frame-probe.c`), menus. Last line `PASS x11 high-contrast`.
 * `scripts/wexbuild-root/copy-skip.sh` (`W=BUILD`, half a minute): what each answer to "replace it?" does with one file, several and a folder, 64 and 32 bit (BINT-177). Last
   line `PASS copy-skip`.
+* `scripts/wexbuild-root/desk-pages.sh` (`W=BUILD`, a minute): which page `control desk.cpl` opens for a number or a name (BINT-190). Last line `PASS desk-pages`.
 * `scripts/wexbuild-root/folder-focus.sh` (`W=BUILD`, `WAYLAND=1` for the Wayland session, three minutes): which part of a folder window has the keyboard after questions, other
   programs, minimizing, going to another folder and with search results (BINT-178). Last line `PASS folder-focus`.
 * `scripts/wexbuild-root/undo-files.sh` (`W=BUILD`, about four minutes): Undo of a copy and of a move, 64 and 32 bit: folders over folders, files added since, Cancel in the
