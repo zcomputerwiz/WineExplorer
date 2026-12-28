@@ -71,8 +71,8 @@ difference() {   # difference NAME: what differs in the two packages of this nam
         dpkg-deb --fsys-tarfile "$T/$n/$1" | tar xf - -C "$T/x$n"
         dpkg-deb --fsys-tarfile "$T/$n/$1" | TZ=UTC tar tvf - --full-time >"$T/list$n"
     done
-    diff -rq --no-dereference "$T/x1" "$T/x2" | head -n 20      # the contents
-    diff "$T/list1" "$T/list2" | head -n 20                     # modes, sizes, times, order
+    diff -rq --no-dereference "$T/x1" "$T/x2" | sed -n 1,20p      # the contents (sed reads to the end, so that diff is not cut off)
+    diff "$T/list1" "$T/list2" | sed -n 1,20p                     # modes, sizes, times, order
     rm -rf "$T/x1" "$T/x2"
 }
 

@@ -27,7 +27,7 @@ case "$build$ROOT" in *[[:space:]=]*) echo "a folder with a space or = cannot be
 
 # make does not compile again for other flags: what is there would stay as it is
 for flags in CFLAGS i386_CFLAGS x86_64_CFLAGS; do
-    if [ -f Makefile ] && ! grep "^$flags = " Makefile | grep -qF -- "-ffile-prefix-map=$build=/usr/src/"; then
+    if [ -f Makefile ] && ! grep "^$flags = " Makefile | grep -F -- "-ffile-prefix-map=$build=/usr/src/" >/dev/null; then
         echo "$build is configured otherwise, or was moved: delete it first" >&2
         exit 1
     fi
