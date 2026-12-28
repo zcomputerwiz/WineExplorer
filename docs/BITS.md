@@ -348,15 +348,20 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
 | Cost | 2.5 ms for each `AddFile`; nothing measurable for the transfer and for `Complete` |
 
 | HTTPS, a public server with a good certificate | downloaded, the same content as with curl, 64 and 32 bit |
-| HTTPS, a certificate that nobody knows | refused: ERROR, 0x80072f7d. On Windows 0x80072f0d: our WinHTTP finds that reason, but gives a general one to its caller |
+| HTTPS, a certificate that nobody knows | refused: ERROR, 0x80072f7d. With `claude/winhttp-certificate-reason` (B432) and `claude/bits-certificate-reason` 0x80072f0d, as on Windows |
+| HTTPS, ten other faults of a certificate or of the handshake, with these two branches | the error and the state (ERROR or another attempt later) are Windows' |
 
 **Not tried:** a computer that loses its power (only the order was looked at: the content is flushed before the store tells of it), an installed image, a real program that
 updates itself, and how Windows behaves over a restart of its service, which needs administrator rights.
 
+**Open:** `SetSecurityFlags` is kept and stored, but not applied. A job that allows a fault of the certificate gets an error all the same, and one that asks for the check of
+revoked certificates runs without it. On Windows both work (measured).
+
 ### On an installed machine
 
-**What to expect first (by reading, not tried).** `services.exe` runs BITS in every session, as the session's user (`default_session_service`). That user may not make
-folders in `ProgramData\Microsoft`, so in a user's session there is no store, and jobs are lost with the service as before, until X0's note decides where theirs go. Only
+**What to expect first.** `services.exe` runs BITS in every session, as the session's user (`default_session_service`). That user may not make
+folders in `ProgramData\Microsoft` (on batch 1276 it belongs to the account of the administrators' files, mode 2775), so in a user's session jobs are not kept over the end
+of the service yet; X0's note decides where theirs go. Only
 the BITS of session 0 can have the machine's store. So the first test below is for session 0. As a user its `start` should end with "The service has no store".
 
 `scripts/bits_image_probe.c` (its head says how to build it) and `scripts/bits-image-server.py`. The server runs on another machine, here HOST. FOLDER is a folder that
@@ -376,7 +381,7 @@ without a range; three files "right", `PASS`, exit code 0. Without the range the
 
 *HTTPS, as an ordinary user and in session 0:* `bits_image_probe.exe get https://deb.debian.org/debian/dists/stable/Release 'FOLDER\Release'`. Expected: TRANSFERRED within
 seconds, `PASS`, and the file is the same as `curl` gets. With `bits-image-server.py 8394 --cert CERT --key KEY` and a certificate that the machine does not know:
-ERROR, 0x80072f7d, and no file.
+ERROR, 0x80072f7d or, with the two branches of B432, 0x80072f0d, and no file.
 
 Both were tried in a plain prefix, 64 and 32 bit; in the place of the power everything of Wine was killed at once. The range began at 18501632, with 23097344 bytes there before.
 
