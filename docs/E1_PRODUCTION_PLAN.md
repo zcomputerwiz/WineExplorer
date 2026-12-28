@@ -82,6 +82,22 @@ From `E1_S_STANDARD_USERS.md:224, 255-258` and `E1_S7_PAM_WORKER.md:330-331`:
    built-in Administrator account can be used to elevate.
 5. **Lifting the gate.** `E1_DECISIONS.md:199` stays "DO NOT ENABLE" until the owner lifts it after the reviews.
 
+### The owner's answers (2026-12-26)
+
+The model is Windows' default behaviour ("we want to follow Windows default behavior, that's our model").
+
+1. **The PAM service:** the local password first, so `pam_unix` alone. Fingerprint, smart card and a domain are a later goal,
+   each after a check of its own.
+2. **Lockout:** the same as for logging on: the account policies' values, and 10 wrong attempts and 10 minutes when nothing is
+   set. It is accepted that an ordinary user can lock an administrator out for that time by typing wrong passwords ("for
+   situations where Windows allows a temporary lockout that is acceptable for us as well").
+3. **Audit:** every attempt, right or wrong, is recorded in the Security log; never the password.
+4. **The administrators:** everyone in the group `sudo`. The built-in Administrator only when it is switched on.
+5. **The gate:** stays closed until three things are done: the final review, a pass on an installed computer, and the owner's own
+   trial. These answers do not open it.
+
+So steps 3 and 4 below wait for no decision any more; step 5 waits for the owner's trial.
+
 ## Proposed order of work
 
 Each step leaves the normal build and the lab suite passing, and nothing is enabled by default at any step.
@@ -102,7 +118,7 @@ Each step leaves the normal build and the lab suite passing, and nothing is enab
 5. **The open deviations and the reviews** (R10 points, R14, the whole-chain review), then the owner's decision
    on the gate, then the default.
 
-Steps 1 and 2 need no decision. Step 3 needs decisions 1 to 3; step 4 needs decision 4.
+Steps 1 and 2 need no decision. Step 3 needed decisions 1 to 3 and step 4 decision 4: all four are made (above).
 
 ## Progress
 

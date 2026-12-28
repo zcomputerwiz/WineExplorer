@@ -83,7 +83,7 @@ branches and a shim after 0.3.33 are in it.
 
 | # | Installs | Starts | Usable for a minute | Closes, starts again | Uninstalls | Where it stops |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | yes | yes | yes | yes | yes | Works with a fault: the second start has a window of 1200x900 (BXAML-87) |
+| 1 | yes | yes | yes | yes | yes | Works. The window comes back at its place with Wine `claude/window-size` (BXAML-87) |
 | 3 | yes, with the component windows-app-runtime | **no**: the process ends after 10 to 25 s without a window, unhandled 0x80004001 (not implemented) | | | | to be found; asked for without an answer before it: Windows.Security.Credentials.PasswordVault, Windows.ApplicationModel.Background.TimeTrigger |
 | 2, 11, 12, 13 | need the component windows-app-runtime (2) by their manifests; not run yet | | | | | |
 | 4 | yes | **no** | | | yes | No window. Reads its pages and styles, then a type initializer fails (0x80131534); not looked into yet |

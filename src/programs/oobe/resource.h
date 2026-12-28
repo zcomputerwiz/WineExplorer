@@ -46,6 +46,7 @@
 
 #define IDC_TERMS_TEXT          1060
 #define IDC_TERMS_AGREE         1061
+#define IDC_TERMS_INTRO         1062
 
 /* Review-only embedded terms dialog (disabled components such as CoreFonts). */
 #define IDC_REV_INFO            1080   /* vendor / source / size / cache state */

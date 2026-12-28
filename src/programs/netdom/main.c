@@ -46,6 +46,7 @@
 
 #include "wexconsole.h"
 #include "wexhost.h"
+#include "wexhostname.h"
 #include "wexjoin.h"
 
 #define MAX_TEXT 1024
@@ -127,29 +128,43 @@ static const WCHAR *parse_options( int argc, WCHAR **argv, struct options *o, BO
     return NULL;
 }
 
-/* a password asked for: without echo at a console, one line from standard input otherwise */
+/* a password asked for: without echo at a console, one line from standard input otherwise, in UTF-8 or else in the console's
+ * code page. FALSE for none and for one that does not fit: it is not cut. */
 static BOOL ask_password( const WCHAR *prompt, WCHAR *password, DWORD chars )
 {
     HANDLE in = GetStdHandle( STD_INPUT_HANDLE );
     DWORD mode, done, n = 0;
+    char line[1024];
     WCHAR c;
-    BOOL console = GetConsoleMode( in, &mode );
+    BOOL ok, console = GetConsoleMode( in, &mode );
 
     wex_console_printf( L"%ls", prompt );
     if (console) SetConsoleMode( in, mode & ~ENABLE_ECHO_INPUT );
-    while (n + 1 < chars)
+    for (;;)
     {
-        BOOL ok = console ? ReadConsoleW( in, &c, 1, &done, NULL ) : ReadFile( in, &c, 1, &done, NULL );
-
-        if (!ok || !done) break;
-        if (!console) { c &= 0xff; }
-        if (c == '\n') break;
-        if (c == '\r') { if (console) break; continue; }
-        password[n++] = c;
+        c = 0;
+        ok = console ? ReadConsoleW( in, &c, 1, &done, NULL ) : ReadFile( in, &c, 1, &done, NULL );
+        if (!ok || !done || c == '\n' || (console && c == '\r')) break;
+        if (c == '\r') continue;
+        if (n < (console ? chars : ARRAY_SIZE(line)) - 1) { if (console) password[n] = c; else line[n] = c; }
+        n++;
     }
-    password[n] = 0;
-    if (console) { SetConsoleMode( in, mode ); wex_console_write( L"\n" ); }
-    return n > 0;
+    if (console)
+    {
+        ok = n && n < chars;
+        password[ok ? n : 0] = 0;
+        SetConsoleMode( in, mode );
+        wex_console_write( L"\n" );
+    }
+    else
+    {
+        ok = n && n < ARRAY_SIZE(line);
+        line[ok ? n : 0] = 0;
+        ok = ok && (MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, password, chars ) ||
+                    (GetLastError() == ERROR_NO_UNICODE_TRANSLATION && MultiByteToWideChar( GetConsoleCP(), 0, line, -1, password, chars )));
+        SecureZeroMemory( line, sizeof(line) );
+    }
+    return ok;
 }
 
 /* the failure: the system's text for the code (as NETDOM prints it), else the engine's; the engine's reason is added when
@@ -193,17 +208,6 @@ static int succeeded( void )
     return 0;
 }
 
-/* the computer must be this one */
-static BOOL is_this_computer( const WCHAR *computer )
-{
-    WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD size = ARRAY_SIZE(name);
-
-    if (!computer || !computer[0]) return TRUE;
-    while (*computer == '\\') computer++;
-    return GetComputerNameW( name, &size ) && !_wcsicmp( computer, name );
-}
-
 /* the account and its password: both given, or the user and a password asked for */
 static BOOL credentials( struct options *o, WCHAR *password, DWORD chars, BOOL required, int *failure )
 {
@@ -212,7 +216,12 @@ static BOOL credentials( struct options *o, WCHAR *password, DWORD chars, BOOL r
         if (required) { wex_console_write( L"The /UserD option is required: this computer has no logged-on domain account to use.\n" ); *failure = bad_parameters( NULL ); }
         return !required;
     }
-    if (o->password && wcscmp( o->password, L"*" ) && o->password[0]) { lstrcpynW( password, o->password, chars ); return TRUE; }
+    if (o->password && wcscmp( o->password, L"*" ) && o->password[0])
+    {
+        if (lstrlenW( o->password ) < chars) { lstrcpyW( password, o->password ); return TRUE; }
+        *failure = bad_parameters( L"The password is too long." );
+        return FALSE;
+    }
     if (!ask_password( L"Type the password associated with the domain user: ", password, chars ))
     {
         *failure = bad_parameters( L"A password is required." );
@@ -228,11 +237,11 @@ static int cmd_join( struct options *o )
     int failure = 1;
 
     if (!o->domain || !o->domain[0]) return bad_parameters( L"The /Domain option is required." );
-    if (!is_this_computer( o->computer )) { wex_console_write( L"Joining another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
+    if (!wex_is_this_computer( o->computer )) { wex_console_write( L"Joining another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (o->read_only || o->other_user) { wex_console_write( L"The read-only join and the options for another computer's account are not supported.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (!credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
     status = NetJoinDomain( NULL, o->domain, o->ou && o->ou[0] ? o->ou : NULL, o->user, password, WEX_NETSETUP_JOIN_DOMAIN | WEX_NETSETUP_ACCT_CREATE );
-    memset( password, 0, sizeof(password) );
+    SecureZeroMemory( password, sizeof(password) );
     return status ? failed( status ) : succeeded();
 }
 
@@ -242,13 +251,13 @@ static int cmd_remove( struct options *o )
     DWORD status;
     int failure = 1;
 
-    if (!is_this_computer( o->computer )) { wex_console_write( L"Removing another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
+    if (!wex_is_this_computer( o->computer )) { wex_console_write( L"Removing another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (o->other_user) { wex_console_write( L"The options for another computer's account are not supported.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     /* with /Force and no account only this computer's side is undone (the controller may be out of reach) */
     if (!(o->force && (!o->user || !o->user[0])) && !credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
     if (o->user && o->user[0]) status = NetUnjoinDomain( NULL, o->user, password, WEX_NETSETUP_ACCT_DELETE );
     else status = NetUnjoinDomain( NULL, NULL, NULL, 0 );
-    memset( password, 0, sizeof(password) );
+    SecureZeroMemory( password, sizeof(password) );
     return status ? failed( status ) : succeeded();
 }
 
@@ -264,18 +273,19 @@ static int cmd_rename( struct options *o )
     BOOL in_domain;
 
     if (!o->new_name) return bad_parameters( L"The /NewName option is required." );
-    if (!is_this_computer( o->computer )) { wex_console_write( L"Renaming another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
+    if (!WideCharToMultiByte( CP_UTF8, 0, o->new_name, -1, name, sizeof(name), NULL, NULL ) || !wex_valid_computer_name( name ))
+        return failed( ERROR_INVALID_COMPUTERNAME );
+    if (!wex_is_this_computer( o->computer )) { wex_console_write( L"Renaming another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (o->other_user) { wex_console_write( L"The options for another computer's account are not supported.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     NetGetJoinInformation( NULL, &joined, &type );
     if (joined) NetApiBufferFree( joined );
     in_domain = type == NetSetupDomainName;
     if (in_domain && !credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
-    if (!WideCharToMultiByte( CP_UTF8, 0, o->new_name, -1, name, sizeof(name), NULL, NULL )) return bad_parameters( L"The new name is not valid." );
     if (in_domain)
     {
         /* the join engine renames the account and the host name together */
         status = NetRenameMachineInDomain( NULL, o->new_name, o->user, password, WEX_NETSETUP_ACCT_CREATE );
-        memset( password, 0, sizeof(password) );
+        SecureZeroMemory( password, sizeof(password) );
         return status ? failed( status ) : succeeded();
     }
     status = WexHostnameSet( NULL, name, FALSE );
@@ -287,7 +297,7 @@ static int cmd_channel( struct options *o, DWORD op )
 {
     DWORD status;
 
-    if (!is_this_computer( o->computer )) { wex_console_write( L"Another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
+    if (!wex_is_this_computer( o->computer )) { wex_console_write( L"Another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     status = wex_join_secure_channel( op );
     return status ? failed( status ) : succeeded();
 }

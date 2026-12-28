@@ -21,8 +21,21 @@ usage() { echo "usage: $0 PREFIX USER [TEMPLATE_USER] | $0 --strip PREFIX [NAME.
 
 valid_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; }
 
+# put_hive COMMAND [ARGS]: what COMMAND prints becomes the hive $path, whole (B361), with its owner, mode and ACL. Not the shared
+# library's wex_put_output: this helper is also used as a single file (the lab guests, scripts/lab/guest-sysrole).
+put_hive() {
+    local tmp
+    tmp=$(mktemp "$prefix/.wex-new.XXXXXXXXXX")   # (setup removes what a cut leaves of this name)
+    if cp -a --attributes-only -- "$path" "$tmp" && "$@" > "$tmp" && sync -- "$tmp" && mv -fT -- "$tmp" "$path" &&
+       sync -- "$prefix"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+}
+
 strip_profile_names() {
-    local prefix=$1 name hive path tmp names=
+    local prefix=$1 name hive path names=
     shift
     (( $# )) || set -- wexsetup
     for name in "$@"; do
@@ -32,8 +45,7 @@ strip_profile_names() {
     for hive in user.reg userdef.reg system.reg; do
         path=$prefix/$hive
         [[ -f $path && ! -L $path ]] || continue
-        tmp=$path.strip.$$
-        awk -v names="$names" '
+        put_hive awk -v names="$names" '
             BEGIN { n = split(names, nm, " ") }
             function names_profile(s,    i) {
                 for (i = 1; i <= n; i++)
@@ -65,13 +77,7 @@ strip_profile_names() {
             /^$/ { flush(); print; next }
             { buf[++nbuf] = $0; body = body "\n" $0 }
             END { flush() }
-        ' "$path" > "$tmp"
-        # whole (B361): the new hive takes the old one's place, with its owner and mode
-        chown --reference="$path" "$tmp"
-        chmod --reference="$path" "$tmp"
-        sync -- "$tmp"
-        mv -fT -- "$tmp" "$path"
-        sync -- "$prefix"
+        ' "$path"
     done
 }
 
@@ -101,7 +107,7 @@ if grep -qs "users\\\\\\\\$template\\\\\\\\" "$reg"; then
     for hive in user.reg userdef.reg system.reg; do
         path=$prefix/$hive
         [[ -f $path && ! -L $path ]] || continue
-        sed -i -e 's/\\\\users\\\\'"$template"'\\\\/\\\\users\\\\'"$user"'\\\\/g' \
+        put_hive sed -e 's/\\\\users\\\\'"$template"'\\\\/\\\\users\\\\'"$user"'\\\\/g' \
                -e 's/\\\\users\\\\'"$template"'"/\\\\users\\\\'"$user"'"/g' \
             "$path"
     done

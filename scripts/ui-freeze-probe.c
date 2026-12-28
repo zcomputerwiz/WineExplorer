@@ -156,7 +156,8 @@ static void sample(const char *phase)
     }
 }
 
-static int make_link(const WCHAR *path, const WCHAR *target)
+/* icon: the file the shortcut's picture is in, "folder" for a target that is a folder and known as one, or NULL */
+static int make_link(const WCHAR *path, const WCHAR *target, const WCHAR *icon)
 {
     IShellLinkW *link;
     IPersistFile *file;
@@ -165,8 +166,19 @@ static int make_link(const WCHAR *path, const WCHAR *target)
     hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
     if (SUCCEEDED(hr))
     {
-        if (SUCCEEDED(hr = IShellLinkW_SetPath(link, target)) &&
-            SUCCEEDED(hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
+        ITEMIDLIST *pidl;
+
+        if (icon && !wcscmp(icon, L"folder"))
+        {
+            hr = SHParseDisplayName(target, NULL, &pidl, 0, NULL);
+            if (SUCCEEDED(hr))
+            {
+                hr = IShellLinkW_SetIDList(link, pidl);
+                CoTaskMemFree(pidl);
+            }
+        }
+        else if (SUCCEEDED(hr = IShellLinkW_SetPath(link, target)) && icon) hr = IShellLinkW_SetIconLocation(link, icon, 0);
+        if (SUCCEEDED(hr) && SUCCEEDED(hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
         {
             hr = IPersistFile_Save(file, path, TRUE);
             IPersistFile_Release(file);
@@ -202,12 +214,12 @@ static int make_menu_link(const WCHAR *kind, const WCHAR *target)
         {
             if (swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeRecent%u.lnk", dir, i) < 0 ||
                 swprintf(blocked, ARRAYSIZE(blocked), L"%ls\\Recent%u", target, i) < 0 ||
-                make_link(link, blocked)) return 2;
+                make_link(link, blocked, NULL)) return 2;
         }
         return 0;
     }
     if (swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeMenu.lnk", dir) < 0) return 2;
-    return make_link(link, target);
+    return make_link(link, target, NULL);
 }
 
 static HWND open_start_panel(HWND tray)
@@ -354,7 +366,7 @@ static int make_art_programs(unsigned int count)
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir))) return 2;
     for (i = 0; i < count; i++)
         if (swprintf(path, ARRAYSIZE(path), L"%ls\\ReviewArt%03u.lnk", dir, i) < 0 ||
-            make_link(path, target)) return 2;
+            make_link(path, target, NULL)) return 2;
     return 0;
 }
 
@@ -371,7 +383,7 @@ static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, BOOL art, c
         WCHAR dir[MAX_PATH];
         if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir)) ||
             swprintf(path, ARRAYSIZE(path), L"%ls\\ReviewNewProgram.lnk", dir) < 0 ||
-            make_link(path, L"C:\\windows\\notepad.exe")) return 2;
+            make_link(path, L"C:\\windows\\notepad.exe", NULL)) return 2;
     }
     else
     {
@@ -480,7 +492,7 @@ int wmain(int argc, WCHAR **argv)
     unsigned int i;
     const WCHAR *label;
 
-    if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
+    if ((argc == 4 || argc == 5) && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
     if (argc == 2 && !wcscmp(argv[1], L"art-links")) return make_art_programs(150);
     if (argc == 2 && !wcscmp(argv[1], L"theme-links")) return make_art_programs(8);

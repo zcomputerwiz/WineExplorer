@@ -51,6 +51,7 @@ typedef struct
     struct search_ui *search;   /* Search Companion and Search Results, when searching */
     BOOL search_started;         /* the window opened as Search Results: its first navigation keeps the results */
     UINT brand_frame;
+    int network_sort;            /* Network Connections: the column it is sorted by, counted from 1; 0: none, or downwards */
     int view_mode;
 } explorer_info;
 
@@ -65,6 +66,8 @@ enum
     IDM_VIEW_REFRESH, IDM_GO_BACK, IDM_GO_FORWARD, IDM_GO_UP,
     IDM_TOOLS_FOLDEROPTIONS, IDM_HELP_ABOUT,
     IDM_EDIT_UNDO, IDM_EDIT_PASTELINK, IDM_EDIT_COPYTO, IDM_EDIT_MOVETO, IDM_VIEW_FILMSTRIP,
+    /* Network Connections: verbs of the selected connection */
+    IDM_NET_ENABLE, IDM_NET_DISABLE, IDM_NET_REPAIR, IDM_NET_STATUS, IDM_NET_WIRELESS,
     IDM_FAVORITES_FIRST = 400   /* one id per entry of the Favorites folder */
 };
 
@@ -90,6 +93,9 @@ void browser_navigation_state(explorer_info *info, BOOL navigating);
 void browser_apply_folder_view(explorer_info *info);
 void browser_view_command_done(explorer_info *info);
 BOOL view_folder_path(explorer_info *info, WCHAR *path);   /* the shown folder's path; a folder shortcut's target */   /* the view remembered for the folder, else XP's default */
+BOOL is_network_connections(const ITEMIDLIST *pidl);       /* the folder of netshell.dll */
+BOOL browser_selection_verb(explorer_info *info, const WCHAR *verb);   /* the selection's menu has it, and not gray */
+#define NETWORK_CONNECTIONS_PATH L"::{7007ACC7-3202-11D1-AAD2-00805FC1270E}"
 void browser_init_menu_popup(explorer_info *info, HMENU menu);
 LRESULT browser_toolbar_notify(explorer_info *info, NMHDR *nm);
 

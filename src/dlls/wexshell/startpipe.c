@@ -319,15 +319,14 @@ static DWORD WINAPI listen_thread( void *arg )
     WCHAR name[256], sddl[384], *sid;
     HANDLE pipe = INVALID_HANDLE_VALUE, connected, thread;
     OVERLAPPED ov = { 0 };
-    BOOL told = FALSE, first = TRUE;
+    BOOL told = FALSE, first = TRUE, ok;
     DWORD done;
 
     SetThreadDescription( GetCurrentThread(), L"wex_start_listen" );
     if (!wex_shell_start_pipe_name( name, ARRAY_SIZE(name) ) || !ConvertSidToStringSidW( own_sid, &sid )) return 1;
-    /* as the app-service broker's: the user and AppContainers read and write, and make no instances of the pipe */
-    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;0x12018b;;;OW)(A;;0x12018b;;;%s)(A;;0x12018b;;;AC)S:(ML;;NW;;;LW)", sid );
+    ok = wex_pipe_user_sddl( sid, TRUE, sddl, ARRAY_SIZE(sddl) );
     LocalFree( sid );
-    if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
+    if (!ok || !(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
 
     for (;;)
     {

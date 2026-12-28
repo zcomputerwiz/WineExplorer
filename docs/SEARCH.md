@@ -31,7 +31,9 @@ Analysis of 2026-10-08 for the Start menu's **Search**, the Explorer **Search** 
 - Missing compared with XP: date, size and type criteria, the other advanced options, saved searches, any index,
   the task-based Search Companion.
 
-## 3. Wine and WineExplorer today
+## 3. Wine and WineExplorer on 2026-10-08
+
+(Before phase 1 was built; for the present state see the status in section 5.)
 
 - Wine: `SHFindFiles` is a stub (FIXME, returns FALSE); there is no `CLSID_FindFolder`; `query.dll` (Indexing
   Service client) is stubs only; no `structuredquery`, `tquery` or Windows Search API.
@@ -90,7 +92,8 @@ character" previews Courtney, Earl and any other .acs file with its greeting.
 Control Panel items, and folders and files of your own folders (found as you type by the same search engine), with the
 selected item described on the right ("Open", "Open file location"); the last row opens the Search Companion.
 
-**Phase 2: an index**, the counterpart of XP's "Use Indexing Service". See section 6.
+**Phase 2: an index**, the counterpart of XP's "Use Indexing Service". See section 6. Not started (`OPEN_STEPS.md` OS-12); left of phase 1: `SHFindFiles`
+ignores the folder it is given (OS-16).
 
 **Phase 3, only if programs need it**: the Vista+ APIs (`ISearchFolderItemFactory`, `search-ms:`, structured query,
 the Windows Search OLE DB provider). Wine has none of them; this is a large separate project.
@@ -138,8 +141,7 @@ excluded from indexing, like XP); `wexhost` queries it with TinySPARQL; the sear
 scope is indexed and walks the folders otherwise (as XP did). Search Companion's "Change preferences > With Indexing
 Service" switches it on or off.
 
-Open decision:
-- Search Companion first, or the plainer Windows 2000 style pane first?
+Decided and built: the Search Companion first (phase 1).
 
 ## Taskbar band resizing (2026-10-09)
 

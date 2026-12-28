@@ -243,6 +243,20 @@ static int silent( void )
     return 0;
 }
 
+/* a process that is not the service makes an instance of the service's pipe, to take its clients: the error to PATH */
+static int squat( const char *path )
+{
+    HANDLE pipe = CreateNamedPipeW( WEX_MSISYS_PIPE_LOCAL, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT,
+                                    PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, NULL );
+    DWORD err = pipe == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    FILE *out = fopen( path, "w" );
+
+    if (!out) return 1;
+    fprintf( out, "squat=%lu\n", err );
+    fclose( out );
+    return 0;
+}
+
 /* what an action in the SYSTEM host can start through the shell (Edge Update's /handoff does this, B108):
  * shexec=ok:EXITCODE or shexec=fail:ERROR, and the process's context, to OUT */
 static int shexec( const char *image, const char *args, const char *path )
@@ -303,8 +317,9 @@ int main( int argc, char **argv )
     if (argc == 5 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), atoi( argv[4] ) );
     if (argc == 4 && !strcmp( argv[1], "tamper" )) return tamper( argv[2], argv[3] );
     if (argc == 2 && !strcmp( argv[1], "silent" )) return silent();
+    if (argc == 3 && !strcmp( argv[1], "squat" )) return squat( argv[2] );
     if (argc == 5 && !strcmp( argv[1], "shexec" )) return shexec( argv[2], argv[3], argv[4] );
-    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | tamper FILE SPARE | shexec IMAGE ARGS OUT\n" );
+    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | squat OUT | tamper FILE SPARE | shexec IMAGE ARGS OUT\n" );
     return 2;
 }
 

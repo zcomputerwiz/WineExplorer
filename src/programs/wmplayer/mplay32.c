@@ -35,6 +35,10 @@ BOOL bIsSingleWindow = FALSE;
 UINT MaxFilePos = 0;
 RECT PrevWindowPos;
 
+/* The CD track that a skip button chose while nothing played: the next Play begins there (0: no such track) */
+static DWORD dwSkipTrack = 0;
+static DWORD dwSkipPosition = 0;
+
 static DWORD GetDeviceMode(HWND hwnd);
 
 /* ToolBar Buttons */
@@ -42,7 +46,7 @@ static const TBBUTTON Buttons[] =
 {   /* iBitmap,        idCommand,    fsState,         fsStyle,     bReserved[2], dwData, iString */
     {TBICON_PLAY,      IDC_PLAY,     TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
     {TBICON_STOP,      IDC_STOP,     TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
-    {TBICON_EJECT,     IDC_EJECT,    TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
+    {TBICON_EJECT,     IDC_EJECT,    0,               BTNS_BUTTON, {0}, 0, 0},
     {15,               0,            TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0},
     {TBICON_BACKWARD,  IDC_BACKWARD, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
     {TBICON_SEEKBACK,  IDC_SEEKBACK, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
@@ -57,8 +61,19 @@ void EnableMenuItems(HWND hwnd)
     MCI_GENERIC_PARMS mciGeneric;
     MCI_DGV_RECT_PARMS mciVideoRect;
     MCI_DGV_WINDOW_PARMSW mciVideoWindow;
+    MCI_GETDEVCAPS_PARMS mciDevCaps;
+    BOOL canEject = FALSE;
 
     EnableMenuItem(hMainMenu, IDM_CLOSE_FILE, MF_BYCOMMAND | MF_ENABLED);
+
+    mciDevCaps.dwItem = MCI_GETDEVCAPS_CAN_EJECT;
+    mciDevCaps.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_GETDEVCAPS, MCI_WAIT | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&mciDevCaps) == 0)
+    {
+        canEject = (BOOL)mciDevCaps.dwReturn;
+    }
+    if (hToolBar)
+        SendMessage(hToolBar, TB_ENABLEBUTTON, IDC_EJECT, MAKELONG(canEject, 0));
 
     mciError = mciSendCommand(wDeviceId, MCI_CONFIGURE, MCI_TEST, (DWORD_PTR)&mciGeneric);
     if (mciError == 0)
@@ -84,6 +99,8 @@ void DisableMenuItems(void)
     EnableMenuItem(hMainMenu, IDM_CLOSE_FILE, MF_BYCOMMAND | MF_GRAYED);
     EnableMenuItem(hMainMenu, IDM_DEVPROPS, MF_BYCOMMAND | MF_GRAYED);
     EnableMenuItem(hMainMenu, IDM_SWITCHVIEW, MF_BYCOMMAND | MF_GRAYED);
+    if (hToolBar)
+        SendMessage(hToolBar, TB_ENABLEBUTTON, IDC_EJECT, MAKELONG(FALSE, 0));
 }
 
 void ResizeClientArea(HWND hwnd, int nWidth, int nHeight)
@@ -539,6 +556,7 @@ CloseMciDevice(VOID)
         mciError = mciSendCommand(wDeviceId, MCI_CLOSE, MCI_WAIT, (DWORD_PTR)&mciGeneric);
         if (mciError != 0) return mciError;
         wDeviceId = 0;
+        dwSkipTrack = 0;
     }
 
     UpdateTimeDisplay(hTimeDisplay);
@@ -607,6 +625,7 @@ OpenMciDevice(HWND hwnd, LPTSTR lpType, LPTSTR lpFileName)
 
     MaxFilePos = mciStatus.dwReturn;
     wDeviceId = mciOpen.wDeviceID;
+    dwSkipTrack = 0;
 
     /* NOTE: Everything above this line may be done instead in OpenMediaFile() */
 
@@ -657,6 +676,7 @@ StopPlayback(HWND hwnd)
 
     if (wDeviceId == 0) return;
 
+    dwSkipTrack = 0;
     KillTimer(hwnd, IDT_PLAYTIMER);
     SendMessage(hTrackBar, TBM_SETPOS, (WPARAM)TRUE, (LPARAM)1);
 
@@ -692,6 +712,7 @@ SeekPlayback(HWND hwnd, DWORD dwNewPos)
 
     if (wDeviceId == 0) return;
 
+    dwSkipTrack = 0;
     mciSeek.dwTo = (DWORD_PTR)dwNewPos;
     mciError = mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | MCI_TO, (DWORD_PTR)&mciSeek);
     if (mciError != 0)
@@ -728,6 +749,212 @@ SeekBackPlayback(HWND hwnd)
     {
         SeekPlayback(hwnd, dwNewPos);
     }
+}
+
+static BOOL
+IsCDAudio(VOID)
+{
+    MCI_GETDEVCAPS_PARMS mciDevCaps;
+
+    mciDevCaps.dwItem = MCI_GETDEVCAPS_DEVICE_TYPE;
+    mciDevCaps.dwReturn = 0;
+    return mciSendCommand(wDeviceId, MCI_GETDEVCAPS, MCI_WAIT | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&mciDevCaps) == 0 &&
+           mciDevCaps.dwReturn == MCI_DEVTYPE_CD_AUDIO;
+}
+
+/* A status item of the open device. dwFlags may add MCI_TRACK (with dwTrack) or MCI_STATUS_START. */
+static BOOL
+GetStatusItem(DWORD dwItem, DWORD dwFlags, DWORD dwTrack, DWORD *pdwValue)
+{
+    MCI_STATUS_PARMS mciStatus;
+
+    mciStatus.dwItem = dwItem;
+    mciStatus.dwTrack = dwTrack;
+    mciStatus.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_WAIT | MCI_STATUS_ITEM | dwFlags, (DWORD_PTR)&mciStatus) != 0)
+        return FALSE;
+
+    *pdwValue = (DWORD)mciStatus.dwReturn;
+    return TRUE;
+}
+
+/* A CD position in milliseconds. In TMSF it counts from the start of its track, else from the start of the disc. */
+static DWORD
+PositionToMilliseconds(DWORD dwTimeFormat, DWORD dwPos)
+{
+    switch (dwTimeFormat)
+    {
+        case MCI_FORMAT_MSF:
+            return (MCI_MSF_MINUTE(dwPos) * 60 + MCI_MSF_SECOND(dwPos)) * 1000 + MCI_MSF_FRAME(dwPos) * 1000 / 75;
+
+        case MCI_FORMAT_TMSF:
+            return (MCI_TMSF_MINUTE(dwPos) * 60 + MCI_TMSF_SECOND(dwPos)) * 1000 + MCI_TMSF_FRAME(dwPos) * 1000 / 75;
+
+        default:
+            return dwPos;
+    }
+}
+
+/* Go to the start or the end of the medium, or (MCI_TO) to dwTo, the start of the CD track dwTrack */
+static VOID
+SkipToPosition(HWND hwnd, DWORD dwSeekFlags, DWORD dwTo, DWORD dwTrack)
+{
+    MCIERROR mciError;
+    MCI_SEEK_PARMS mciSeek;
+    MCI_PLAY_PARMS mciPlay;
+    MCI_STATUS_PARMS mciStatus;
+    DWORD dwPlayFlags = MCI_NOTIFY;
+    BOOL bPlaying;
+
+    if (wDeviceId == 0) return;
+
+    bPlaying = (GetDeviceMode(hwnd) == MCI_MODE_PLAY);
+    dwSkipTrack = 0;
+    mciSeek.dwCallback = (DWORD_PTR)hwnd;
+    mciSeek.dwTo = dwTo;
+    mciError = mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | dwSeekFlags, (DWORD_PTR)&mciSeek);
+    if (mciError != 0)
+    {
+        /* Wine's video and MP3 driver cannot seek to the end: the medium is left as after it has played to its end */
+        if (!(dwSeekFlags & MCI_SEEK_TO_END))
+            ShowMCIError(hwnd, mciError);
+
+        /* The driver stopped before it tried to seek */
+        if (bPlaying || (dwSeekFlags & MCI_SEEK_TO_END))
+            StopPlayback(hwnd);
+        return;
+    }
+
+    if (bPlaying && !(dwSeekFlags & MCI_SEEK_TO_END))
+    {
+        mciPlay.dwCallback = (DWORD_PTR)hwnd;
+        mciPlay.dwFrom = dwTo;
+        if (dwSeekFlags & MCI_TO)
+            dwPlayFlags |= MCI_FROM;
+        mciError = mciSendCommand(wDeviceId, MCI_PLAY, dwPlayFlags, (DWORD_PTR)&mciPlay);
+        if (mciError != 0)
+        {
+            ShowMCIError(hwnd, mciError);
+            StopPlayback(hwnd);
+            return;
+        }
+    }
+    else if (dwSeekFlags & MCI_TO)
+    {
+        dwSkipTrack = dwTrack;
+        dwSkipPosition = dwTo;
+    }
+    else if (dwSeekFlags & MCI_SEEK_TO_END)
+    {
+        KillTimer(hwnd, IDT_PLAYTIMER);
+        SendMessage(hToolBar, TB_SETCMDID, 0, IDC_PLAY);
+        SendMessage(hToolBar, TB_CHANGEBITMAP, IDC_PLAY, IDB_PLAYICON - IDB_PLAYICON);
+    }
+
+    mciStatus.dwItem = MCI_STATUS_POSITION;
+    mciStatus.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+    {
+        SendMessage(hTrackBar, TBM_SETPOS, (WPARAM)TRUE, (LPARAM)mciStatus.dwReturn);
+    }
+    UpdateTimeDisplay(hTimeDisplay);
+    UpdateWindowCaption(hwnd);
+}
+
+/* The CD drivers open the disc in MSF, not in TMSF, so the tracks are asked for by number: that works in any format */
+static VOID
+SkipBackward(HWND hwnd)
+{
+    DWORD dwTimeFormat;
+    DWORD dwTrack;
+    DWORD dwStart;
+    DWORD dwPos;
+
+    if (wDeviceId == 0) return;
+
+    if (IsCDAudio())
+    {
+        dwTrack = dwSkipTrack;
+        if ((dwTrack || GetStatusItem(MCI_STATUS_CURRENT_TRACK, 0, 0, &dwTrack)) &&
+            GetStatusItem(MCI_STATUS_TIME_FORMAT, 0, 0, &dwTimeFormat) &&
+            GetStatusItem(MCI_STATUS_POSITION, MCI_TRACK, dwTrack, &dwStart))
+        {
+            /* Within the first two seconds of a track the button means the previous one */
+            if (dwTrack > 1 &&
+                (dwSkipTrack ||
+                 (GetStatusItem(MCI_STATUS_POSITION, 0, 0, &dwPos) &&
+                  PositionToMilliseconds(dwTimeFormat, dwPos) <
+                  PositionToMilliseconds(dwTimeFormat, dwStart) + 2000)) &&
+                GetStatusItem(MCI_STATUS_POSITION, MCI_TRACK, dwTrack - 1, &dwPos))
+            {
+                dwTrack--;
+                dwStart = dwPos;
+            }
+            SkipToPosition(hwnd, MCI_TO, dwStart, dwTrack);
+            return;
+        }
+    }
+
+    SkipToPosition(hwnd, MCI_SEEK_TO_START, 0, 0);
+}
+
+static VOID
+SkipForward(HWND hwnd)
+{
+    DWORD dwTrack;
+    DWORD dwNumTracks;
+    DWORD dwStart;
+
+    if (wDeviceId == 0) return;
+
+    if (IsCDAudio())
+    {
+        dwTrack = dwSkipTrack;
+        if ((dwTrack || GetStatusItem(MCI_STATUS_CURRENT_TRACK, 0, 0, &dwTrack)) &&
+            GetStatusItem(MCI_STATUS_NUMBER_OF_TRACKS, 0, 0, &dwNumTracks) &&
+            dwTrack < dwNumTracks &&
+            GetStatusItem(MCI_STATUS_POSITION, MCI_TRACK, dwTrack + 1, &dwStart))
+        {
+            SkipToPosition(hwnd, MCI_TO, dwStart, dwTrack + 1);
+            return;
+        }
+    }
+
+    SkipToPosition(hwnd, MCI_SEEK_TO_END, 0, 0);
+}
+
+static VOID
+EjectMedia(HWND hwnd)
+{
+    MCIERROR mciError;
+    MCI_GETDEVCAPS_PARMS mciDevCaps;
+    MCI_SET_PARMS mciSet;
+    DWORD dwMode;
+
+    if (wDeviceId == 0) return;
+
+    mciDevCaps.dwItem = MCI_GETDEVCAPS_CAN_EJECT;
+    mciDevCaps.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_GETDEVCAPS, MCI_WAIT | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&mciDevCaps) != 0 ||
+        !mciDevCaps.dwReturn)
+    {
+        return;
+    }
+
+    /* Without a disc the driver cannot stop and says so: only what plays is stopped */
+    dwMode = GetDeviceMode(hwnd);
+    if (dwMode == MCI_MODE_PLAY || dwMode == MCI_MODE_PAUSE)
+        StopPlayback(hwnd);
+    dwSkipTrack = 0;
+
+    mciSet.dwCallback = (DWORD_PTR)hwnd;
+    mciError = mciSendCommand(wDeviceId, MCI_SET, MCI_WAIT | MCI_SET_DOOR_OPEN, (DWORD_PTR)&mciSet);
+    if (mciError != 0)
+    {
+        ShowMCIError(hwnd, mciError);
+    }
+    UpdateTimeDisplay(hTimeDisplay);
+    UpdateWindowCaption(hwnd);
 }
 
 static VOID
@@ -776,17 +1003,32 @@ StartPlayback(HWND hwnd)
     MCI_PLAY_PARMS mciPlay;
     MCI_SEEK_PARMS mciSeek;
 
+    DWORD dwFrom = 0;
+
     SetTimer(hwnd, IDT_PLAYTIMER, 100, (TIMERPROC)PlayTimerProc);
 
-    mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | MCI_SEEK_TO_START, (DWORD_PTR)&mciSeek);
+    if (dwSkipTrack)
+    {
+        dwFrom = dwSkipPosition;
+        dwSkipTrack = 0;
+    }
+    else
+    {
+        mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | MCI_SEEK_TO_START, (DWORD_PTR)&mciSeek);
+
+        /* A CD does not begin at 0: its first track starts two seconds in, and the driver refuses what is before */
+        if (IsCDAudio())
+            GetStatusItem(MCI_STATUS_POSITION, MCI_STATUS_START, 0, &dwFrom);
+    }
 
     mciPlay.dwCallback = (DWORD_PTR)hwnd;
-    mciPlay.dwFrom = 0;
+    mciPlay.dwFrom = dwFrom;
     mciPlay.dwTo = MaxFilePos;
 
     mciError = mciSendCommand(wDeviceId, MCI_PLAY, MCI_NOTIFY | MCI_FROM /*| MCI_TO*/, (DWORD_PTR)&mciPlay);
     if (mciError != 0)
     {
+        KillTimer(hwnd, IDT_PLAYTIMER);
         ShowMCIError(hwnd, mciError);
         return;
     }
@@ -812,6 +1054,13 @@ TogglePlaybackState(HWND hwnd)
     ULONG idCmd = IDC_PLAY;
 
     if (wDeviceId == 0) return;
+
+    /* A skipped CD was stopped by the seek, whatever the drive says: there is nothing to resume */
+    if (dwSkipTrack)
+    {
+        StartPlayback(hwnd);
+        return;
+    }
 
     switch (GetDeviceMode(hwnd))
     {
@@ -1386,9 +1635,11 @@ MainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                     break;
 
                 case IDC_EJECT:
+                    EjectMedia(hwnd);
                     break;
 
                 case IDC_BACKWARD:
+                    SkipBackward(hwnd);
                     break;
 
                 case IDC_SEEKBACK:
@@ -1400,6 +1651,7 @@ MainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                     break;
 
                 case IDC_FORWARD:
+                    SkipForward(hwnd);
                     break;
 
                 case IDM_OPEN_FILE:

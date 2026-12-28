@@ -12,6 +12,7 @@ SOURCES = \
 	alttab.c \
 	appbar.c \
 	desktop.c \
+	desktop_pictures.c \
 	desktop_view.c \
 	path_job.c \
 	dwm_bridge.c \

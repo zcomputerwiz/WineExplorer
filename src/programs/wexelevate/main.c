@@ -718,7 +718,7 @@ BROKER_SHARED DWORD verify_image( struct request *req )
 
 /* ---- approval ------------------------------------------------------------------------------------------------ */
 
-/* ---- the package of an msiexec request ------------------------------------------------------------------------ */
+/* ---- the package of an installer's request -------------------------------------------------------------------- */
 
 /* The next argument of a command line, quotes removed; FALSE at the end. */
 static BOOL next_arg( const WCHAR **p, WCHAR *out, DWORD size )
@@ -745,13 +745,12 @@ static BOOL next_arg( const WCHAR **p, WCHAR *out, DWORD size )
  * as it holds the image: it is what decides what the elevated msiexec runs, and the consent window shows what is in it. */
 static WCHAR *doc_of( const struct request *req )
 {
-    const WCHAR *b = req->image, *q, *p = req->cmdline, *found = NULL;
+    const WCHAR *p = req->cmdline, *found = NULL;
     WCHAR arg[MAX_PATH], patch[MAX_PATH], *path;
     BOOL want = FALSE;
     DWORD len;
 
-    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
-    if (!_wcsicmp( b, L"wexappx.exe" ))
+    if (req->installer == INSTALLER_WEXAPPX)
     {
         /* wexappx install [--development] [--all-users] PACKAGE: the last argument is the package, as wexappx reads it
          * (an option never is); anything else it can be asked to do names no file */
@@ -771,7 +770,7 @@ static WCHAR *doc_of( const struct request *req )
         patch[0] = 0;
         goto absolute;
     }
-    if (!req->msiexec) return NULL;
+    if (req->installer != INSTALLER_MSIEXEC) return NULL;
     patch[0] = 0;
     next_arg( &p, arg, MAX_PATH );   /* the program */
     while (next_arg( &p, arg, MAX_PATH ))
@@ -815,38 +814,61 @@ absolute:
 /* Is this a request to run "wexappx install ..."? (Whatever follows, it is an install of a package file.) */
 static BOOL wexappx_installs( const struct request *req )
 {
-    const WCHAR *b = req->image, *q, *p = req->cmdline;
+    const WCHAR *p = req->cmdline;
     WCHAR arg[MAX_PATH];
 
-    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
-    if (_wcsicmp( b, L"wexappx.exe" )) return FALSE;
+    if (req->installer != INSTALLER_WEXAPPX) return FALSE;
     next_arg( &p, arg, MAX_PATH );   /* the program */
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
-/* Is the image msiexec (req->msiexec)? By name (trailing dots and spaces dropped, as the file system drops them), or by
- * content: the frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
- * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
- * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
-static DWORD classify_msiexec( struct request *req )
+/* The request runs the machine's own file at path, which has the bytes of the image the caller named: frozen in its place. */
+static DWORD use_machine_image( struct request *req, const WCHAR *path )
 {
-    static const WCHAR *const names[] = { L"\\system32\\msiexec.exe", L"\\syswow64\\msiexec.exe" };
-    const WCHAR *b = req->image, *q;
+    BYTE hash[32];
+    WCHAR *image;
+    DWORD err;
+
+    if (!_wcsicmp( req->image, path )) return ERROR_SUCCESS;
+    if (!(image = _wcsdup( path ))) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy( hash, req->hash, sizeof(hash) );
+    pLeaseRelease( req->lease, NULL );
+    req->lease = 0;
+    CloseHandle( req->lease_event );
+    req->lease_event = NULL;
+    CloseHandle( req->image_file );
+    free( req->image );
+    req->image = image;
+    if ((err = freeze_image( req ))) return err;
+    return memcmp( hash, req->hash, sizeof(hash) ) ? ERROR_FILE_CORRUPT : ERROR_SUCCESS;
+}
+
+/* Is the image one of the programs that install a package (req->installer)? Only the bytes say so: those of the machine's
+ * system32 or syswow64 msiexec.exe or wexappx.exe, under whatever name (B63). A program that only has the name is an ordinary
+ * program. A copy is replaced by the machine's own file, so that what runs lies where only an administrator writes, with its
+ * DLLs. This is decided here only: the consent window is told (approve_consent).
+ * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
+ * ponytail: an exact copy only; another build of msiexec is an ordinary program to the broker. */
+static DWORD classify_installer( struct request *req )
+{
+    static const struct { enum installer installer; const WCHAR *path; } known[] =
+    {
+        { INSTALLER_MSIEXEC, L"\\system32\\msiexec.exe" },
+        { INSTALLER_MSIEXEC, L"\\syswow64\\msiexec.exe" },
+        { INSTALLER_WEXAPPX, L"\\system32\\wexappx.exe" },
+        { INSTALLER_WEXAPPX, L"\\syswow64\\wexappx.exe" },
+    };
     WCHAR path[MAX_PATH];
     BYTE hash[32];
     HANDLE file;
     DWORD err;
     UINT len, i;
 
-    req->msiexec = FALSE;
-    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
-    len = lstrlenW( b );
-    while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
-    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) { req->msiexec = TRUE; return ERROR_SUCCESS; }
+    req->installer = INSTALLER_NONE;
     if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_PATH_NOT_FOUND;
-    for (i = 0; i < 2 && !req->msiexec; i++)
+    for (i = 0; i < ARRAYSIZE(known); i++)
     {
-        lstrcpyW( path + len, names[i] );
+        lstrcpyW( path + len, known[i].path );
         file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
         if (file == INVALID_HANDLE_VALUE)
         {
@@ -857,7 +879,9 @@ static DWORD classify_msiexec( struct request *req )
         err = hash_file( file, hash );
         CloseHandle( file );
         if (err) return err;
-        req->msiexec = !memcmp( hash, req->hash, sizeof(hash) );
+        if (memcmp( hash, req->hash, sizeof(hash) )) continue;
+        req->installer = known[i].installer;
+        return use_machine_image( req, path );
     }
     return ERROR_SUCCESS;
 }
@@ -884,8 +908,8 @@ static DWORD freeze_doc( struct request *req )
 {
     DWORD err;
 
-    if ((err = classify_msiexec( req ))) { E1S_AUDIT( "freeze-doc-msiexec-identity" ); return err; }
-    if (req->msiexec && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
+    if ((err = classify_installer( req ))) { E1S_AUDIT( "freeze-doc-installer-identity" ); return err; }
+    if (req->installer == INSTALLER_MSIEXEC && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
     if (!(req->doc = doc_of( req )))
     {
         /* a package install that names no file the broker can hold would run unchecked: refused. msiexec with no
@@ -1392,8 +1416,9 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     lstrcatW( cmd, L"\" " );
     if (req->doc)
     {
-        /* the package the consent window describes is the one frozen here, never one it reads from the command line */
-        lstrcatW( cmd, L"/doc \"" );
+        /* the package the consent window describes is the one frozen here, as what this file knows it to be, never one it
+         * reads from the command line or guesses from the image's name */
+        lstrcatW( cmd, req->installer == INSTALLER_WEXAPPX ? L"/appx \"" : L"/msi \"" );
         lstrcatW( cmd, req->doc );
         lstrcatW( cmd, L"\" " );
     }
@@ -1642,9 +1667,9 @@ BROKER_SHARED DWORD elevated_env( HANDLE token, WCHAR **env )
 
 /* A copy of the environment block with WEXELEVATE_DOC_PATH and WEXELEVATE_DOC_SHA256 set to the document the broker
  * froze (any such variable of the caller is dropped): the elevated msiexec compares the copy it makes of the package
- * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
- * only), WEXELEVATE_DOC_NONE=1 instead: the user consented to no package file, so msi refuses every one outside the
- * Installer cache (B63; msiexec splits its command line otherwise than doc_of, so what doc_of did not find may still
+ * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (an
+ * installer only), WEXELEVATE_DOC_NONE=1 instead: the user consented to no package file, so wexappx refuses every one, and
+ * msi every one outside the Installer cache (B63; msiexec splits its command line otherwise than doc_of, so what doc_of did not find may still
  * name a package). The standard-user path (lab) uses it too. */
 BROKER_SHARED WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
 {
@@ -1798,7 +1823,7 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     }
     env = default_env;
 
-    if (req->doc_file || req->msiexec)
+    if (req->doc_file || req->installer)
     {
         if (!(doc_env = env_with_doc( env, req )))
         {
