@@ -28,10 +28,12 @@
 
 struct search { const WCHAR *text; int id; BOOL box, quick, gray; HWND found, top; };
 
-static BOOL has_text( HWND hwnd, const WCHAR *wanted )
+/* quick: without a message, which a thread that is busy for long does not answer */
+static BOOL has_text( HWND hwnd, const WCHAR *wanted, BOOL quick )
 {
     WCHAR text[2000] = L"";
 
+    if (quick) return GetWindowTextW( hwnd, text, ARRAYSIZE(text) ) && wcsstr( text, wanted );
     SendMessageTimeoutW( hwnd, WM_GETTEXT, ARRAYSIZE(text), (LPARAM)text, SMTO_ABORTIFHUNG, 2000, NULL );
     return wcsstr( text, wanted ) != NULL;
 }
@@ -118,7 +120,10 @@ static BOOL try_step( const WCHAR *verb, int id, const WCHAR *value )
     if (!wcscmp( verb, L"shows" ) || !wcscmp( verb, L"none" ))
     {
         s.text = value;
+        s.quick = TRUE;
         EnumWindows( top_proc, (LPARAM)&s );
+        s.quick = FALSE;
+        if (!s.found) EnumWindows( top_proc, (LPARAM)&s );
         if (!s.found) { s.box = TRUE; EnumWindows( top_proc, (LPARAM)&s ); }
         return (verb[0] == 's') == (s.found != NULL);
     }
