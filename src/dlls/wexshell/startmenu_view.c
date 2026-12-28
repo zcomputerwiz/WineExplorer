@@ -47,7 +47,6 @@
 #include "desktop_view.h"
 #include "shell_dpi.h"
 #include "shellfolders.h"
-#include "shellres.h"
 #include "startmenu_view.h"
 #include "startsettings.h"
 #include "startskin.h"
@@ -405,8 +404,8 @@ BOOL startmenu_view_menu_icon(UINT msg, LPARAM lp)
         int top = draw->rcItem.top + (draw->rcItem.bottom - draw->rcItem.top - bitmap.bmHeight) / 2;
         if (g_menu_bitmaps[i].is_new && !(draw->itemState & ODS_SELECTED)) fill_new_menu_row(draw);
         if (g_menu_bitmaps[i].icon)
-            DrawIconEx(draw->hDC, draw->rcItem.left + g_menu_bitmaps[i].x, top + g_menu_bitmaps[i].y,
-                       g_menu_bitmaps[i].icon, g_menu_bitmaps[i].size, g_menu_bitmaps[i].size, 0, NULL, DI_NORMAL);
+            shellres_draw_icon(draw->hDC, draw->rcItem.left + g_menu_bitmaps[i].x, top + g_menu_bitmaps[i].y,
+                       g_menu_bitmaps[i].icon, g_menu_bitmaps[i].size);
     }
     return TRUE;
 }
@@ -431,7 +430,7 @@ static HBITMAP icon_to_menu_bitmap(HICON hIcon, int size)
     old_bm = SelectObject(hdc, hbm);
 
     FillRect(hdc, &rc, GetSysColorBrush(COLOR_MENU));
-    DrawIconEx(hdc, 0, (rc.bottom - size) / 2, hIcon, size, size, 0, NULL, DI_NORMAL);
+    shellres_draw_icon(hdc, 0, (rc.bottom - size) / 2, hIcon, size);
 
     SelectObject(hdc, old_bm);
     DeleteDC(hdc);
@@ -458,7 +457,7 @@ static HBITMAP get_padded_icon_bitmap_app(const WCHAR *app, int id, int size, in
     FillRect(dc, &rc, GetSysColorBrush(COLOR_MENU));
     if (icon)
     {
-        DrawIconEx(dc, left, 0, icon, size, size, 0, NULL, DI_NORMAL);
+        shellres_draw_icon(dc, left, 0, icon, size);
     }
     SelectObject(dc, old);
     DeleteDC(dc);
@@ -2705,8 +2704,8 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
         HICON icon = shellres_icon(220, size);
         if (icon)
         {
-            DrawIconEx(hdc, content.left + (content.right - content.left - size) / 2, content.top + (content.bottom - content.top - size) / 2,
-                       icon, size, size, 0, NULL, DI_NORMAL);
+            shellres_draw_icon(hdc, content.left + (content.right - content.left - size) / 2, content.top + (content.bottom - content.top - size) / 2,
+                       icon, size);
             DestroyIcon(icon);
         }
     }
@@ -2899,7 +2898,7 @@ static void panel_paint(HDC hdc)
             else
             {
                 HICON icon = shellres_icon(is_logoff ? 45 : 221, size);
-                if (icon) { DrawIconEx(hdc, rc.left + panel_scale(6), y, icon, size, size, 0, NULL, DI_NORMAL); DestroyIcon(icon); }
+                if (icon) { shellres_draw_icon(hdc, rc.left + panel_scale(6), y, icon, size); DestroyIcon(icon); }
             }
             tr = rc; tr.left += panel_scale(6 + 24 + 4);
             {
@@ -3929,7 +3928,7 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                     DeleteObject(flag);
                 }
                 else if (g_winlogo_icon)
-                    DrawIconEx(hdc, icon_x, icon_y, g_winlogo_icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
+                    shellres_draw_icon(hdc, icon_x, icon_y, g_winlogo_icon, icon_size);
             }
 
             memset(&lf, 0, sizeof(lf));

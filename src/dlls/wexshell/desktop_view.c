@@ -52,7 +52,6 @@
 #include "linux_windows.h"
 #include "path_job.h"
 #include "shellfolders.h"
-#include "shellres.h"
 #include "startmenu_view.h"
 #include "toolbars.h"
 #include "wexsafemode.h"
@@ -1924,9 +1923,11 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     HDC mem;
     int i, n = size * size;
     BOOL has_alpha = FALSE;
+    HICON scaled = shellres_scaled_icon(icon, size);
 
+    if (scaled) icon = scaled;
     DrawIconEx(hdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
-    if (!GetIconInfo(icon, &info)) return;
+    if (!GetIconInfo(icon, &info)) goto done;
     color_bits = calloc(n, sizeof(DWORD));
     mask_bits = calloc(n, sizeof(DWORD));
     mem = CreateCompatibleDC(hdc);
@@ -1956,6 +1957,8 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     free(mask_bits);
     if (info.hbmColor) DeleteObject(info.hbmColor);
     if (info.hbmMask) DeleteObject(info.hbmMask);
+done:
+    if (scaled) DestroyIcon(scaled);
 }
 
 /* Names on the desktop are white with a shadow, which stays readable on any wallpaper. In high contrast, and on a light
@@ -1990,8 +1993,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
             draw_icon_tinted(hdc, item->icon, icon_rc.left, icon_rc.top, g_desktop_view.icon_size,
                              GetSysColor(focus ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
         else
-            DrawIconEx(hdc, icon_rc.left, icon_rc.top, item->icon, g_desktop_view.icon_size, g_desktop_view.icon_size,
-                       0, NULL, DI_NORMAL);
+            shellres_draw_icon(hdc, icon_rc.left, icon_rc.top, item->icon, g_desktop_view.icon_size);
     }
 
     old_font = SelectObject(hdc, underline ? underline_font : font);

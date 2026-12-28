@@ -25,7 +25,7 @@
 #include <shlwapi.h>
 #include <uxtheme.h>
 
-#include "shellres.h"
+#include "wexres.h"
 #include "resource.h"
 
 extern HINSTANCE resources_instance;
@@ -333,7 +333,12 @@ HICON shellres_icon(int id, int size)
     return icon;
 }
 
-void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size)
+HICON wexres_small_icon(int id)
+{
+    return LoadImageW(WexResIconModule(), MAKEINTRESOURCEW(id), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+}
+
+HICON shellres_scaled_icon(HICON icon, int size)
 {
     HICON scaled = NULL;
     ICONINFO info;
@@ -347,6 +352,13 @@ void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size)
         if (info.hbmColor) DeleteObject(info.hbmColor);
         DeleteObject(info.hbmMask);
     }
+    return scaled;
+}
+
+void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size)
+{
+    HICON scaled = shellres_scaled_icon(icon, size);
+
     DrawIconEx(hdc, x, y, scaled ? scaled : icon, size, size, 0, NULL, DI_NORMAL);
     if (scaled) DestroyIcon(scaled);
 }

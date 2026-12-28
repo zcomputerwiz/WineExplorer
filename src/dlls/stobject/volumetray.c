@@ -68,6 +68,7 @@ static BOOL is_volume_icon_enabled(void)
 static void update_vol_tray_icon_and_tooltip(HWND hwnd)
 {
     int new_icon_id;
+    HICON old;
     WCHAR new_tip[128] = {0};
 
     if (!is_volume_icon_enabled())
@@ -99,9 +100,11 @@ static void update_vol_tray_icon_and_tooltip(HWND hwnd)
     if (!g_vol_tray.added || new_icon_id != g_current_vol_icon || wcscmp(new_tip, g_vol_tray.nid.szTip) != 0)
     {
         g_current_vol_icon = new_icon_id;
-        g_vol_tray.nid.hIcon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id));
+        old = g_vol_tray.nid.hIcon;
+        g_vol_tray.nid.hIcon = wexres_small_icon(new_icon_id);
         lstrcpynW(g_vol_tray.nid.szTip, new_tip, 128);
         wex_tray_show(&g_vol_tray);
+        if (old) DestroyIcon(old);
     }
 }
 

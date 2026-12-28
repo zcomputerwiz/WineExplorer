@@ -37,7 +37,7 @@
 #include "toolbars.h"
 #include "shell_dpi.h"
 #include "shellfolders.h"
-#include "shellres.h"
+#include "wexres.h"
 #include "search_dispatch.h"
 #include "module.h"
 #include "desktop_pictures.h"
@@ -619,7 +619,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
     {
         RECT box;
         GetClientRect(tb->hwnd, &box);
-        DrawIconEx(hdc, GRIPPER_W + shell_scale(1), (min(box.bottom, TASKBAR_SIZE(first_row)) - shell_scale(16)) / 2, tb->search_icon, shell_scale(16), shell_scale(16), 0, NULL, DI_NORMAL);
+        shellres_draw_icon(hdc, GRIPPER_W + shell_scale(1), (min(box.bottom, TASKBAR_SIZE(first_row)) - shell_scale(16)) / 2, tb->search_icon, shell_scale(16));
     }
     if (tb->kind != TOOLBAR_QUICKLAUNCH && tb->kind != TOOLBAR_SEARCH)
     {

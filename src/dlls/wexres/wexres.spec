@@ -2,6 +2,8 @@
 # Copyright 2026 WineExplorer contributors
 @ stdcall WexResModule()
 @ cdecl shellres_draw_icon(ptr long long ptr long)
+@ cdecl shellres_scaled_icon(ptr long)
+@ cdecl wexres_small_icon(long)
 @ cdecl shellres_icon(long long)
 @ cdecl shellres_module_icon(wstr long long)
 @ cdecl shellres_app_icon(wstr long)

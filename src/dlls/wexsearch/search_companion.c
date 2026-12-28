@@ -194,7 +194,7 @@ static void draw_link_picture(SEARCH_UI *ui, HDC hdc, const ITEM *it, int x, int
         HICON icon = load_icon(ui, it->icon);
         if (icon)
         {
-            DrawIconEx(hdc, x, y, icon, 16, 16, 0, NULL, DI_NORMAL);
+            shellres_draw_icon(hdc, x, y, icon, 16);
             DestroyIcon(icon);
         }
         else if (it->icon == ICON_ARROW)

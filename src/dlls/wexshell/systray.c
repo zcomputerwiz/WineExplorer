@@ -30,7 +30,6 @@
 #include <wine/wex_hotkey.h>
 
 #include "explorer_private.h"
-#include "shellres.h"
 #include "notifyprops.h"
 #include "desktop_view.h"
 #include "shellfolders.h"
@@ -1158,6 +1157,7 @@ static void paint_layered_icon( struct icon *icon )
     void *color_bits, *mask_bits;
     DWORD *ptr;
     BOOL has_alpha = FALSE;
+    HICON scaled, image;
 
     GetWindowRect( icon->window, &rc );
     size.cx = rc.right - rc.left;
@@ -1166,6 +1166,8 @@ static void paint_layered_icon( struct icon *icon )
     pos.y = (size.cy - height) / 2;
 
     if (!(info = calloc( 1, FIELD_OFFSET( BITMAPINFO, bmiColors[2] ) ))) return;
+    scaled = shellres_scaled_icon( icon->image, width );
+    image = scaled ? scaled : icon->image;
     info->bmiHeader.biSize = sizeof(info->bmiHeader);
     info->bmiHeader.biWidth = size.cx;
     info->bmiHeader.biHeight = size.cy;
@@ -1176,7 +1178,7 @@ static void paint_layered_icon( struct icon *icon )
     hdc = CreateCompatibleDC( 0 );
     if (!(dib = CreateDIBSection( 0, info, DIB_RGB_COLORS, &color_bits, NULL, 0 ))) goto done;
     SelectObject( hdc, dib );
-    DrawIconEx( hdc, pos.x, pos.y, icon->image, width, height, 0, 0, DI_DEFAULTSIZE | DI_NORMAL );
+    DrawIconEx( hdc, pos.x, pos.y, image, width, height, 0, 0, DI_DEFAULTSIZE | DI_NORMAL );
 
     /* check if the icon was drawn with an alpha channel */
     for (i = 0, ptr = color_bits; i < size.cx * size.cy; i++)
@@ -1199,7 +1201,7 @@ static void paint_layered_icon( struct icon *icon )
         if (!(mask = CreateDIBSection( 0, info, DIB_RGB_COLORS, &mask_bits, NULL, 0 ))) goto done;
         memset( mask_bits, 0xff, width_bytes * size.cy );
         SelectObject( hdc, mask );
-        DrawIconEx( hdc, pos.x, pos.y, icon->image, width, height, 0, 0, DI_DEFAULTSIZE | DI_MASK );
+        DrawIconEx( hdc, pos.x, pos.y, image, width, height, 0, 0, DI_DEFAULTSIZE | DI_MASK );
 
         for (y = 0, ptr = color_bits; y < size.cy; y++)
             for (x = 0; x < size.cx; x++, ptr++)
@@ -1213,6 +1215,7 @@ static void paint_layered_icon( struct icon *icon )
     UpdateLayeredWindow( icon->window, 0, NULL, NULL, hdc, NULL, 0, &blend, ULW_ALPHA );
 done:
     free( info );
+    if (scaled) DestroyIcon( scaled );
     if (hdc) DeleteDC( hdc );
     if (dib) DeleteObject( dib );
 }
@@ -1344,8 +1347,7 @@ static LRESULT WINAPI tray_icon_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPA
         hdc = BeginPaint( hwnd, &ps );
         GetClientRect( hwnd, &rc );
         TRACE( "painting rect %s\n", wine_dbgstr_rect( &rc ) );
-        DrawIconEx( hdc, (rc.left + rc.right - cx) / 2, (rc.top + rc.bottom - cy) / 2,
-                    icon->image, cx, cy, 0, 0, DI_DEFAULTSIZE | DI_NORMAL );
+        shellres_draw_icon( hdc, (rc.left + rc.right - cx) / 2, (rc.top + rc.bottom - cy) / 2, icon->image, cx );
         EndPaint( hwnd, &ps );
         return 0;
     }

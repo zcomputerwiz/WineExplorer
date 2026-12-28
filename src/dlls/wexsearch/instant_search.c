@@ -399,7 +399,7 @@ static void paint(HDC hdc)
             if (r->kind == KIND_COMPANION)
             {
                 HICON icon = shellres_icon(23, 16);
-                if (icon) { DrawIconEx(hdc, text.left + 12, text.top + 4, icon, 16, 16, 0, NULL, DI_NORMAL); DestroyIcon(icon); }
+                if (icon) { shellres_draw_icon(hdc, text.left + 12, text.top + 4, icon, 16); DestroyIcon(icon); }
             }
             else if (g.small_list && r->icon >= 0) ImageList_Draw(g.small_list, r->icon, hdc, text.left + 12, text.top + 4, ILD_TRANSPARENT);
             text.left += 36;
@@ -437,7 +437,7 @@ static void paint(HDC hdc)
         if (sel->kind == KIND_COMPANION)
         {
             HICON icon = shellres_icon(23, 32);
-            if (icon) { DrawIconEx(hdc, LIST_WIDTH + (PREVIEW_WIDTH - 32) / 2, 28, icon, 32, 32, 0, NULL, DI_NORMAL); DestroyIcon(icon); }
+            if (icon) { shellres_draw_icon(hdc, LIST_WIDTH + (PREVIEW_WIDTH - 32) / 2, 28, icon, 32); DestroyIcon(icon); }
         }
         else if (g.large_list && sel->icon >= 0) ImageList_Draw(g.large_list, sel->icon, hdc, LIST_WIDTH + (PREVIEW_WIDTH - 32) / 2, 28, ILD_TRANSPARENT);
         SetTextColor(hdc, GetSysColor(COLOR_WINDOWTEXT));
