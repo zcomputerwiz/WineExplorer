@@ -25,8 +25,9 @@ saving are untested: without a licence Office allows viewing only.
 thread of Office's service, and Office fetches the whole files (about 1 GB). Afterwards the new version is in place and Word
 opens. Office's last step fails (B443) and it notes the update as failed; the next one says that all is well.
 
-**Repair and removal from Add or Remove Programs** do nothing visible, because the panel does not ask for administrator rights
-(B441). Office's own commands with the consent prompt work. After the removal the service, the entry and the programs are
+**Repair and removal from Add or Remove Programs** do nothing visible on batch 1277, because the panel does not ask for
+administrator rights; fixed for batch 1279 (B441), not yet tried with Office. Office's own commands with the consent prompt
+work. After the removal the service, the entry and the programs are
 gone. About 6700 of the 35500 registry keys that setup made stay; what stays on Windows is not known.
 
 **Packages.** This configuration installs no Windows app package.

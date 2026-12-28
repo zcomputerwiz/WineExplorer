@@ -14308,3 +14308,12 @@ takes a path from its caller could be talked into writing where the caller may n
   `DeltaFree` fail with ERROR_INVALID_DATA, which is what Windows 11 returns for data that is not a delta. They were stubs that end the calling thread. Applying a
   delta is not implemented (OS-205).
 - `dlls/msdelta/tests` (new), `configure.ac`, `configure`: 78 checks in each size, no failure on Wine and on Windows 11.
+
+## appwiz.cpl: administrator rights for a program that is installed for all users (B441, Wine branch `claude/uninstall-consent`, 2026-12-28)
+
+- `dlls/appwiz.cpl/appwiz.c`: an entry knows which list it was read from. Modify and Remove of an entry of the machine's list go through `ShellExecuteEx` with `runas`,
+  except Modify with `NoElevateOnModify` and packages of the Windows Installer; an entry of the user's own list does so when its program asks for the rights.
+  A refusal ends without a message. The question whether to delete the entry comes only when its program is not there; otherwise the system's message is shown.
+- `include/wine/wex_command_image.h` (new, `include/Makefile.in`), `dlls/shell32/shlexec.c`: the function that finds the program of a command line moved from
+  shell32 into the header, for both.
+- Test: by hand on an installed machine, with the cases that were measured on Windows 10 (row B441); `shell32:shlexec` 1891 checks in each size, no failure.
