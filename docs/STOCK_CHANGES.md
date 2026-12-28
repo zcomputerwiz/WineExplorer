@@ -13913,3 +13913,15 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `event_handlers.c` (`typed_event_handlers_clear`): the entries leave the list under `handlers_cs` and are released without it. The lock is one for all watchers of the program, so a
   handler that waited for another thread when its last reference went stopped both.
 - Test: `tests/devices.c` (`test_watcher_released_handlers`, new). The same branch changes `coremessaging` and `windows.storage.applicationdata`, which are ours in these places.
+
+## comdlg32: the file dialogs remember the last folder (BXAML-186, Wine branch `claude/dialog-last-folder`, 2026-12-28)
+
+- `lastfolder.c` (new): the folder, and the size and place, for each program, by the name of its file, or for each client GUID, which all programs share; 50 at most, in `LastVisitedPidlMRU` and `CIDSizeMRU` of
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32`. The names are those of Windows, the data of `CIDSizeMRU` is ours (a RECT).
+- `itemdlg.c`: a dialog starts in the folder of `SetFolder`, else in the remembered one, else in that of `SetDefaultFolder`, else in the documents; a folder or drive that is gone does not count. The folder is remembered with OK, not with Cancel, for open, save
+  and folder dialogs alike, also with `FOS_DONTADDTORECENT`, but not when it is in the folder for temporary files. The size and place are remembered however the dialog ends; a dialog with an owner takes only the size and stays where the owner is.
+  `SetClientGuid` counts, `ClearClientData` forgets the folder, not the size, and says E_FAIL (all as Windows 10 does). `SetFolder` moves a dialog that is shown. OK in a folder dialog without a name takes the folder that is shown.
+- `filedlg.c`: `GetOpenFileName` and `GetSaveFileName` belong to this memory, except with a hook or a template: those keep `LastVisitedMRU`, as on Windows (measured with a hook). The list of the file history is shared (`mru_get_list`, `mru_set_first`). Without a
+  folder they start in the documents (two results of `SHGetFolderPath` were tested the wrong way round).
+- `dlls/windows.storage/pickers.c`: the pickers use this memory by a client GUID made of the package's family (or the program's file) and the `SettingsIdentifier`; the one of their own (`HKCU\Software\Wine\Windows.Storage\Pickers`) is gone.
+- Tests: `comdlg32:itemdlg` (`test_last_folder`, new), `windows.storage:storage` (the pickers).
