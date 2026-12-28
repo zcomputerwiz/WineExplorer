@@ -293,7 +293,7 @@ Branch `claude/fluent-start`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluen
 - **The scroll bar** is there as long as a column scrolls, with its own ground (step 1's way), not only while the mouse is over it.
 - **The preview** in "Taskbar and Start Menu Properties" still shows the menu of Windows XP.
 
-At 100, 125 and 150 % each check passes. The other styles and high contrast: see the end of this section's "Tests" for how they are compared.
+`x11-fluent-start.sh` passes at 100, 125 and 150 % in the X11 session, and at 100 and 150 % in the Wayland session. Pictures of the shell before and after (`x11-shell-pictures.sh`, at 100 and 150 %) are the same with Classic, Luna, Aero and High Contrast Black; with Fluent only those of the menu differ.
 
 ### Tests
 
