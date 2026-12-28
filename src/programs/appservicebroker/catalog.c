@@ -58,16 +58,40 @@ static BOOL split_full_name( const WCHAR *name, size_t len, size_t *name_len, si
     return TRUE;
 }
 
+static WCHAR *load_record( const WCHAR *dir, const WCHAR *full_name, size_t *ret_len );
+
+/* the package that counts of several registered ones of a family, as the server finds it (wex_record_pick), or -1 */
+static int pick_version( const WCHAR *dir, WCHAR (*names)[WEX_RECORD_FULL_NAME_MAX + 1], unsigned int count )
+{
+    unsigned char replaced[WEX_RECORD_VERSIONS_MAX] = { 0 };
+    unsigned int i, j;
+    WCHAR *text;
+    size_t len;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!(text = load_record( dir, names[i], &len ))) continue;   /* it replaces nobody */
+        for (j = 0; j < count; j++)
+        {
+            struct wex_record_field other = { names[j], wcslen( names[j] ) };
+            if (j != i && wex_record_replaces( text, len, &other )) replaced[j] = 1;
+        }
+        free( text );
+    }
+    return wex_record_pick( replaced, count );
+}
+
 /* the one package of the family in a catalog: TRUE and its full name; FALSE when there is none.
- * *collision: two packages of the family (the main package is not known) */
+ * *collision: several packages of the family, and nothing says which one is meant */
 static BOOL find_package( const WCHAR *dir, const WCHAR *family, size_t family_len, WCHAR *full_name, BOOL *collision )
 {
     static const WCHAR suffix[] = L".wexappx";
     const size_t suffix_len = ARRAY_SIZE(suffix) - 1;
-    WCHAR pattern[MAX_PATH + 16];
+    WCHAR pattern[MAX_PATH + 16], names[WEX_RECORD_VERSIONS_MAX][WEX_RECORD_FULL_NAME_MAX + 1];
     WIN32_FIND_DATAW data;
-    BOOL found = FALSE;
+    unsigned int found = 0;
     HANDLE find;
+    int pick = 0;
 
     *collision = FALSE;
     if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s*.wexappx", dir ) < 0) return FALSE;
@@ -87,17 +111,23 @@ static BOOL find_package( const WCHAR *dir, const WCHAR *family, size_t family_l
         for (i = 0; i < len - publisher; i++)
             if (wex_record_lower( family[name_len + 1 + i] ) != wex_record_lower( data.cFileName[publisher + i] )) break;
         if (i < len - publisher) continue;
-        if (found)
+        if (found == WEX_RECORD_VERSIONS_MAX)
         {
             *collision = TRUE;
             break;
         }
-        memcpy( full_name, data.cFileName, len * sizeof(WCHAR) );
-        full_name[len] = 0;
-        found = TRUE;
+        memcpy( names[found], data.cFileName, len * sizeof(WCHAR) );
+        names[found++][len] = 0;
     } while (FindNextFileW( find, &data ));
     FindClose( find );
-    return found && !*collision;
+    if (!found || *collision) return FALSE;
+    if (found > 1 && (pick = pick_version( dir, names, found )) == -1)
+    {
+        *collision = TRUE;
+        return FALSE;
+    }
+    wcscpy( full_name, names[pick] );
+    return TRUE;
 }
 
 /* the record of full_name in dir, checked; free() it */
