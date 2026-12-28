@@ -58,6 +58,21 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
   `scripts/test_component_runtime_names.py` checks that `runtime_dlls[]` and `RUNTIME_ARTIFACTS` name the same twelve files.
 * Not tried: 14.50 uninstalled after it replaced the component's runtime. The component's receipt then still names it as installed.
 
+## winhttp: why a certificate is refused (B432, Wine branch `claude/winhttp-certificate-reason`)
+
+* `dlls/winhttp/net.c`: `netconn_verify_cert()` returns all reasons, each looked at on its own; one that the program ignores no longer stands for the others. A failed
+  revocation check is left out when the certificate is damaged, as on Windows. The chain of a refused certificate is freed.
+* `dlls/winhttp/request.c`: `WINHTTP_CALLBACK_STATUS_SECURE_FAILURE` with these reasons, then `ERROR_WINHTTP_SECURE_FAILURE`. `IWinHttpRequest` has no such callback; it gives
+  the error of one reason: revoked, revocation not known, usage, damaged, issuer, name, date.
+* A server that closes the connection during the handshake is `ERROR_WINHTTP_CANNOT_CONNECT`, one that resets it `ERROR_WINHTTP_CONNECTION_ERROR`, one that says nothing
+  `ERROR_WINHTTP_TIMEOUT`. All were `ERROR_WINHTTP_SECURE_CHANNEL_ERROR`.
+* `dlls/crypt32/chain.c` (`CRYPT_KeyUsageValid()`), `decode.c`, `dlls/cryptnet/cryptnet_main.c`: the key usage as Windows 11 looks at it. The right to sign certificates
+  matters for an issuer only, not for the server's own certificate; many local servers have one that is a CA by its constraints and may not sign by its usage. The rights
+  are read from the first byte, also when the usage has two bytes or none. Tests: `test_key_usage` in `crypt32:chain`, `test_decodeBits` in `crypt32:encode`.
+* Test: `dlls/winhttp/tests/certificate.c` (new), a TLS server of its own on this computer. The key that it makes is deleted at the end.
+* Not changed: after the failure Windows still gives the refused certificate to a program that asks for it, ours does not (OS-184); `CONNECTED_TO_SERVER` comes after the
+  handshake, on Windows before it; a certificate whose only key usage is to sign others ends the handshake in GnuTLS, Windows takes it as a server's.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
