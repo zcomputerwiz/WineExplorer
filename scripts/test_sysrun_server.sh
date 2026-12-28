@@ -8776,7 +8776,8 @@ for u in "$STD" "$ADM"; do
     done
     [ "$n" -ge 2 ] && [ "$k" = 1 ] || sg_fail "$k of $n netsvcs processes of $u have the system group, not one (Schedule)"
     l="$(sg_pids "$u" 'wexelevate_test.exe')" || sg_fail "no elevation broker of $u"
-    for q in $l $(sg_pids "$u" services.exe); do sg_holds "$q" || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u has no system group"; done
+    v="$(sg_pids "$u" services.exe)" || sg_fail "no services.exe of $u"
+    for q in $l $v; do sg_holds "$q" || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u has no system group"; done
     for q in $(sg_pids "$u" '(services|lsass|rpcss|plugplay|winedevice|msiexec|spoolsv|termsv|svchost|wexelevate_test).exe'); do
         [ "$(stat -c %U "/proc/$q/mem")" = root ] || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u is open to the user's other processes"
     done
