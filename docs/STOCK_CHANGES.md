@@ -73,6 +73,44 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
   `scripts/test_component_runtime_names.py` checks that `runtime_dlls[]` and `RUNTIME_ARTIFACTS` name the same twelve files.
 * Not tried: 14.50 uninstalled after it replaced the component's runtime. The component's receipt then still names it as installed.
 
+## wex_pipe.h: what narrows a token (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_pipe.h`: `wex_token_kind()` says container, restricted, below medium or not readable; `wex_token_is_ordinary()` is its BOOL form and answers as before.
+  `wex_token_integrity()`.
+* WineExplorer: `wex_caller_identify()` (`src/include/wexcaller.h`) is the one check of who calls a broker of the user's, for the token broker too, at each request
+  (docs/SHARED_CHECKS.md, W5). The token broker's own check is gone.
+* Tests: `windows.security.authentication.web.core` (`test_broker_second_writer`), brokertest ("handed over").
+
+## server: one reader of the protector file (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_protect_file.h`, new: the format's numbers and its reader, a walk without copies. `server/wex_protect.c` and `src/pam_wexprotect/wexprot.c` had a reader each. Each side
+  keeps its own HMAC and its own writer.
+* The server takes the first "file" protector whose check value is right. It took the first one and failed when that was wrong, so that a file which the login module opened could be
+  closed to the server. Both check the SID's own length now, and refuse a file over 64 KB, one that is cut off, and one with something after the last record.
+* Tests: `make check` in `src/pam_wexprotect`, `s0_dpapi` (new: a wrong protector before the right one, a wrong one alone, files that are not whole) and `s0_dpapi_logon`.
+
+## netapi32, msi: limits for a service that does not answer (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_pipe.h`: `wex_pipe_transact_deadline()`, one deadline for the write and the read, and whether the request was written.
+* `dlls/netapi32/wexaccounts.c` uses it, and `wex_pipe_connect()`: 60 s for a call to the accounts service. It waited without a limit. RPC's two codes say how far the call got:
+  1722 (`RPC_S_SERVER_UNAVAILABLE`) when nobody was there, 1726 (`RPC_S_CALL_FAILED`) when the request was sent and no whole answer came, so that the change may have been made. A failed
+  read was 1722 before. User Accounts and Local Users and Groups have a text for 1726 and read the list again.
+* `dlls/msi/syshost.c`: the start of a SYSTEM host has limits: 15 s for session 0's services to come (OS-145: an update starts them again; before, the action failed at once), 60 s for the
+  service's answer, 60 s for the host. What runs in the host has none. The reason of a failure, and how long a start took, are in the install's log.
+* Tests: rows in `s0_accounts_chain` and `c7_msi` with a frozen service.
+
+## server, ntdll, wineboot: one reader of the boot mode (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_bootmode.h`, new: `wex_boot_mode_read()`, the one reader of `/run/wineexplorer/bootmode`, with the checks that the server and the launcher had (root's own file,
+  which nobody else may write, in such a folder, and no link). `server/sysrun.c` and `tools/wex-sysrun` use it. The mode counts as fixed once the file names one;
+  "menu" and a missing file are a normal start for now, since the boot menu may write its choice later.
+* `get_elevation_policy` has a second field in its reply, `boot_mode`, in what was padding: size and protocol number stay. `dlls/ntdll/reg.c`: `__wine_boot_mode()`, a private export. When
+  the server cannot be asked it says normal.
+* `programs/wineboot/wineboot.c` and `src/programs/wexelevate/main.c` ask that function. Both read the file by themselves before, without those checks. The broker approves an
+  administrator's programs without a prompt in Safe Mode.
+* Tests: `scripts/test_bootmode_file.sh`, new: 14 kinds of file, for the reader and for `SafeBoot\Option`. Run on wexgpo2, 2026-12-26, with `test_safemode.py`, `test_wex_sysrun.sh` and
+  six sections of the suite about elevation. A real Safe Mode start (`installer/tests/safe-mode.sh`) is still to be run with it.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers

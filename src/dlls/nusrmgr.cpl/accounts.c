@@ -238,6 +238,7 @@ const WCHAR *account_error_text( DWORD err )
     case ERROR_ACCESS_DENIED: id = IDS_ERR_DENIED; break;
     case ERROR_BUSY: id = IDS_ERR_BUSY; break;
     case RPC_S_SERVER_UNAVAILABLE: case ERROR_NOT_SUPPORTED: id = IDS_ERR_UNREACHABLE; break;
+    case RPC_S_CALL_FAILED: id = IDS_ERR_UNCERTAIN; break;
     }
     if (id) return get_string( id );
     system[0] = 0;

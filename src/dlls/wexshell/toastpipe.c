@@ -49,10 +49,12 @@ struct toast_client
     LONG ref;
     struct list entry;          /* in clients */
     HANDLE pipe;                /* the client's thread only */
+    HANDLE process;             /* the same; held as long as the connection */
     ULONG pid;
     BOOL identified;
     BOOL packaged;
-    BOOL ordinary;              /* neither in a container nor restricted, medium integrity */
+    enum wex_token_kind kind;   /* what narrows it */
+    BOOL ordinary;              /* nothing: neither in a container nor restricted, medium integrity */
     struct toast_source source;
     WCHAR app_model_id[WEX_RECORD_FULL_NAME_MAX + 1 + WEX_RECORD_APP_ID_MAX + 1];   /* a package's */
     HANDLE wake;                /* an answer waits, or a request was answered */
@@ -192,14 +194,10 @@ static BOOL describe_process( struct toast_client *client )
     FILETIME created, exited, kernel, user;
     WCHAR path[MAX_PATH], *file;
     DWORD size = ARRAY_SIZE(path);
-    HANDLE process;
-    BOOL ret;
 
-    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client->pid ))) return FALSE;
-    ret = GetProcessTimes( process, &created, &exited, &kernel, &user ) &&
-          QueryFullProcessImageNameW( process, 0, path, &size );
-    CloseHandle( process );
-    if (!ret) return FALSE;
+    if (!GetProcessTimes( client->process, &created, &exited, &kernel, &user ) ||
+        !QueryFullProcessImageNameW( client->process, 0, path, &size ))
+        return FALSE;
     swprintf( client->source.key, ARRAY_SIZE(client->source.key), L"%lu:%08lx%08lx", client->pid,
               created.dwHighDateTime, created.dwLowDateTime );
     file = wcsrchr( path, '\\' );
@@ -208,25 +206,28 @@ static BOOL describe_process( struct toast_client *client )
     return client->source.proof[0] != 0;
 }
 
-/* once the client has written something; FALSE refuses it */
+/* at each message, after it was read; FALSE refuses the client */
 static BOOL client_identify( struct toast_client *client )
 {
+    enum wex_caller_refusal refusal;
     struct wex_caller caller;
     struct toast_client *other;
-    const char *why;
     UINT count = 0;
 
-    if (!wex_caller_identify( client->pipe, own_sid, own_session, FALSE, &caller, &why ))
+    if ((refusal = wex_caller_identify( client->pipe, client->process, own_sid, own_session, FALSE, &caller )))
     {
-        WARN( "pid %lu: refused: %s\n", client->pid, why );
+        WARN( "pid %lu: refused: %s\n", client->pid, wex_caller_refusal_text( refusal ) );
         return FALSE;
     }
-    if (caller.pid != client->pid)
+    if (client->identified)
     {
-        WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
+        /* the opener's identity stays; who writes now may be narrowed */
+        if (caller.packaged == client->packaged && caller.kind == client->kind) return TRUE;
+        WARN( "pid %lu: not the caller that it was: refused\n", client->pid );
         return FALSE;
     }
     client->packaged = caller.packaged;
+    client->kind = caller.kind;
     client->ordinary = caller.ordinary;
     if (caller.packaged)
     {
@@ -519,7 +520,7 @@ static void client_serve( struct toast_client *client )
         reading = FALSE;
         /* a message larger than the buffer (ERROR_MORE_DATA) ends the connection too */
         if (!GetOverlappedResult( client->pipe, &ov, &size, FALSE )) break;
-        if (!client->identified && !client_identify( client )) break;
+        if (!client_identify( client )) break;
         if (!handle_message( client, buffer, size ))
         {
             WARN( "pid %lu sent a malformed message\n", client->pid );
@@ -544,7 +545,6 @@ static BOOL client_attach( struct toast_client *client )
     struct toast_client *other;
     UINT count = 0;
 
-    if (!GetNamedPipeClientProcessId( client->pipe, &client->pid ) || !client->pid) return FALSE;
     EnterCriticalSection( &clients_cs );
     LIST_FOR_EACH_ENTRY( other, &clients, struct toast_client, entry ) if (other->pid == client->pid) count++;
     if (count < CLIENTS_PER_PROCESS) list_add_tail( &clients, &client->entry );
@@ -555,14 +555,20 @@ static BOOL client_attach( struct toast_client *client )
 
 static DWORD WINAPI client_thread( void *arg )
 {
+    struct wex_caller_pipe *connection = arg;
+    HANDLE pipe = connection->pipe, process;
     struct toast_client *client;
-    HANDLE pipe = arg;
+    ULONG pid;
 
     SetThreadDescription( GetCurrentThread(), L"wex_toast_client" );
-    if ((client = calloc( 1, sizeof(*client) )))
+    process = wex_caller_open_process( connection, &pid );
+    free( connection );
+    if (process && (client = calloc( 1, sizeof(*client) )))
     {
         client->ref = 1;
         client->pipe = pipe;
+        client->process = process;
+        client->pid = pid;
         list_init( &client->answers );
         InitializeCriticalSection( &client->cs );
         client->wake = CreateEventW( NULL, FALSE, FALSE, NULL );
@@ -576,9 +582,10 @@ static DWORD WINAPI client_thread( void *arg )
         EnterCriticalSection( &client->cs );
         client->closed = TRUE;
         LeaveCriticalSection( &client->cs );
-        client->pipe = NULL;
+        client->pipe = client->process = NULL;
         client_release( client );
     }
+    if (process) CloseHandle( process );
     DisconnectNamedPipe( pipe );
     CloseHandle( pipe );
     ReleaseSemaphore( client_slots, 1, NULL );
@@ -591,6 +598,7 @@ static DWORD WINAPI listen_thread( void *arg )
 {
     WCHAR name[256], sddl[384], *sid;
     HANDLE pipe = INVALID_HANDLE_VALUE, connected, thread;
+    struct wex_caller_pipe *connection;
     OVERLAPPED ov = { 0 };
     BOOL told = FALSE, ok;
     DWORD done;
@@ -624,9 +632,11 @@ static DWORD WINAPI listen_thread( void *arg )
             continue;
         }
         connected = pipe;
+        connection = wex_caller_connected( connected );
         pipe = wex_pipe_create( name, sddl, FALSE, WEX_TOAST_MESSAGE_MAX );
-        if (!(thread = CreateThread( NULL, 0, client_thread, connected, 0, NULL )))
+        if (!connection || !(thread = CreateThread( NULL, 0, client_thread, connection, 0, NULL )))
         {
+            free( connection );
             DisconnectNamedPipe( connected );
             CloseHandle( connected );
             ReleaseSemaphore( client_slots, 1, NULL );

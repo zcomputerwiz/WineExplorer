@@ -1162,7 +1162,8 @@ static void run( HWND owner, enum page page, const WCHAR *name )
     err = reload( name );
     SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_ARROW ) );
     if (!err && name && *name && !is_current( name )) page = PAGE_HOME;   /* as in finish() */
-    if (err) message( MB_ICONERROR, IDS_MSG_NO_ACCOUNTS, account_error_text( err ) );
+    /* (only read: a call that broke off is the same here as nobody being there) */
+    if (err) message( MB_ICONERROR, IDS_MSG_NO_ACCOUNTS, account_error_text( err == RPC_S_CALL_FAILED ? RPC_S_SERVER_UNAVAILABLE : err ) );
     else DialogBoxParamW( nusrmgr_instance, MAKEINTRESOURCEW( IDD_FRAME ), owner, frame_proc, page );
 
     accounts_free( ua.accounts, ua.count );

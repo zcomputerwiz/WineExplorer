@@ -19,11 +19,8 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-/* The same format as the reader and writer in Wine's server/wex_protect.c, all integers little endian:
- *   "WEXPROT\0", u16 version, u16 SID length, SID, u32 record count,
- *   per record: id (16), u64 creation time, kcv (16), u32 protector count,
- *     per protector: u16 type, u16 state, u32 payload length, payload.
- * The current record is the first. Protector types and states this code does not know are kept as they are. */
+/* The protector file in memory, for changing and writing it. The format and its reader are wine/wex_protect_file.h, which the server
+ * compiles too. Protector types and states this code does not know are kept as they are. */
 
 #ifndef WEXPROT_H
 #define WEXPROT_H
@@ -31,19 +28,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define WEXPROT_MAX         65536   /* the server reads no longer file */
-#define WEXPROT_VERSION     1
-#define WEXPROT_ID_SIZE     16
-#define WEXPROT_KCV_SIZE    16
-#define WEXPROT_SECRET_SIZE 32
-#define WEXPROT_SID_MIN     8
-#define WEXPROT_SID_MAX     68      /* 15 subauthorities */
-#define WEXPROT_HEADER_MAX  (8 + 2 + 2 + WEXPROT_SID_MAX)
+#include "wine/wex_protect_file.h"
 
-/* WEXPROT_LINK: an older record's secret, sealed with a newer record's (only this module reads it) */
-enum { WEXPROT_PASSWORD = 1, WEXPROT_FILE = 2, WEXPROT_DOMAIN_BACKUP = 3, WEXPROT_LINK = 4 };
-/* WEXPROT_KEPT: a "file" protector that stays beside a password on purpose (automatic logon, 4.11) */
-enum { WEXPROT_ACTIVE = 0, WEXPROT_PENDING = 1, WEXPROT_KEPT = 2 };
+#define WEXPROT_HEADER_MAX  (8 + 2 + 2 + WEXPROT_SID_MAX)
 
 struct wexprot_protector
 {

@@ -178,6 +178,8 @@
 #                                 safeboot-probe.c, built with MinGW). Then safe, safenet and normal also check what
 #                                 Windows programs see (work order B1-B3): SM_CLEANBOOT, SafeBoot\Option, which
 #                                 services run, and that an unlisted service is refused. Needs a Wine with phase B.
+#                                 With tierprobe64.exe (scripts/system-tier-probe.c) safe and normal also check that a program
+#                                 which asks for elevation gets the consent window in a normal start and none in Safe Mode.
 #                                 waylanddisplay needs display-probe32.exe and display-probe64.exe there too
 #                                 (installer/tests/display-probe.c).
 #   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zips, space-separated paths without spaces in them
@@ -185,6 +187,8 @@
 #                                 cache before the start, so
 #                                 the guest does not download them (the terms are still fetched); checked against the
 #                                 pins by the backend as a download would be
+#   WEX_TEST_PROMPT=required      safe and normal have to check the elevation prompt (tierprobe64.exe, enforced elevation, an administrator);
+#                                 by default (optional) they say that they did not
 #   WEX_TEST_SAFE_BOX=required    a Safe Mode logon must show the message box (work order C2); by default (optional)
 #                                 the box is answered when it appears, for images whose Explorer has none
 #   WEX_TEST_USER                 the account that logs on (default wineuser); it also logs on on the serial console
@@ -242,6 +246,8 @@ if [ -n "$WINE_TAR" ]; then
     [ -f "$WINE_TAR" ] || { echo "No Wine tarball: $WINE_TAR"; exit 2; }
 fi
 SAFE_BOX=${WEX_TEST_SAFE_BOX:-optional}
+PROMPT=${WEX_TEST_PROMPT:-optional}
+case "$PROMPT" in required|optional) ;; *) echo "Invalid WEX_TEST_PROMPT: $PROMPT"; exit 2 ;; esac
 case "$SAFE_BOX" in required|optional) ;; *) echo "Invalid WEX_TEST_SAFE_BOX: $SAFE_BOX"; exit 2 ;; esac
 PROBE_DIR=${WEX_TEST_PROBES:-}
 if [ -n "$PROBE_DIR" ]; then
@@ -999,6 +1005,38 @@ expect_safeboot() {   # expect_safeboot 0|1|2|cmd: what Windows programs see, fr
     done
 }
 
+expect_prompt() {   # expect_prompt yes|no: an administrator's program asks for elevation ("runas"). In a normal start the consent window comes, and
+                    # Escape refuses it (1223); in Safe Mode there is none and the program runs elevated (docs/SHARED_CHECKS.md, W9).
+                    # Needs tierprobe64.exe in WEX_TEST_PROBES, an image that enforces elevation, and a test user who is an administrator
+    local want=$1 i raw asked=no answer=none file=/var/lib/wineexplorer/machine/drive_c/windows/wex-runas.txt
+    [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/tierprobe64.exe" ] || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: no tierprobe64.exe"; echo "  prompt: not checked (no tierprobe64.exe)"; return 0; }
+    raw=$(gsh "test -f /usr/local/share/wineexplorer/elevation.enable && /usr/local/libexec/wineexplorer/wex-is-admin '$USER_NAME' && echo prompt=applies" 30 2>/dev/null)
+    grep -q '^prompt=applies' <<< "$raw" || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: elevation is not enforced, or the user is no administrator"
+             echo "  prompt: not checked (elevation is not enforced, or the user is no administrator)"; return 0; }
+    # C:\windows of the machine root: only an elevated program can write there
+    gsh "rm -f /tmp/wex-runas.log; python3 $HELPER --user $USER_NAME --log-file /tmp/wex-runas.log $PROBES/tierprobe64.exe runas cmd.exe '/c echo elevated> C:\\windows\\wex-runas.txt' >/dev/null" >/dev/null \
+        || fail "could not start the program that asks for elevation"
+    for ((i = 0; i < 40; i++)); do
+        raw=$(gsh "echo state asked=\$(pgrep -f '[c]onsent.exe' >/dev/null && echo yes || echo no) answer=\$(sed -n 's/^runas=//p' /tmp/wex-runas.log | tr -d '\\r' | tail -n 1) file=\$(test -e $file && echo yes || echo no)" 30 2>/dev/null \
+            | grep '^state ' | tail -n 1)
+        if [ "$asked" = no ] && [[ $raw == *"asked=yes"* ]]; then
+            asked=yes; sleep 3; shot consent
+            [ "$want" = no ] || [[ $raw == *"file=no"* ]] || fail "the program ran before the consent window was answered"
+            "${V[@]}" key "$TEST" esc >/dev/null
+        fi
+        answer=$(sed -n 's/.* answer=\([^ ]*\) .*/\1/p' <<< "$raw")
+        [ -z "$answer" ] || break
+        sleep 2
+    done
+    echo "  prompt: asked=$asked answer=${answer:-none} ${raw##* }"
+    if [ "$want" = yes ]; then
+        [ "$asked" = yes ] && [ "$answer" = error1223 ] && [[ $raw == *"file=no"* ]] || fail "a normal start: a program that asks for elevation did not get the consent window, or ran without it ($raw)"
+    else
+        [ "$asked" = no ] && [ "$answer" = 0 ] && [[ $raw == *"file=yes"* ]] || fail "Safe Mode: a program that asks for elevation did not start elevated without a prompt ($raw)"
+        as_root "rm -f $file" 30 >/dev/null 2>&1 || true
+    fi
+}
+
 shutdown_vm() { "${V[@]}" shutdown "$TEST" --timeout 180 >/dev/null || fail "no clean shutdown"; }
 
 phase_safe() {
@@ -1012,6 +1050,7 @@ phase_safe() {
     expect_screen 640x480
     expect_session_mode safe
     expect_safeboot 1
+    expect_prompt no
     programs_32_64
     shutdown_vm
 }
@@ -2018,6 +2057,7 @@ phase_normal() {
         *) fail "the boot mode record: ${out:-no answer}" ;;
     esac
     expect_safeboot 0
+    expect_prompt yes
     expect_locale
     expect_theme
     expect_taskbar
@@ -2832,6 +2872,9 @@ diag_install || die "cannot install the stuck-state dump and the debug logging"
 if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
+    if [ -f "$PROBE_DIR/tierprobe64.exe" ]; then   # expect_prompt
+        install -m 755 "$PROBE_DIR/tierprobe64.exe" "$MNT$PROBES/" || die "cannot install the elevation probe"
+    fi
     for bits in 32 64; do   # the display probe (waylanddisplay), when the directory has it
         if [ -f "$PROBE_DIR/accounts-chain-probe$bits.exe" ]; then   # the accounts phase's client of the accounts service
             install -m 755 "$PROBE_DIR/accounts-chain-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the accounts probe"

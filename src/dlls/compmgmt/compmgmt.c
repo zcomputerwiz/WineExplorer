@@ -444,7 +444,7 @@ static void select_node( int node )
             ShowWindow( cm.usr, SW_SHOW );
             break;
         }
-        swprintf( message, ARRAY_SIZE(message), cm_string( IDS_USR_UNAVAILABLE ), usr_error_text( err ) );
+        swprintf( message, ARRAY_SIZE(message), cm_string( IDS_USR_UNAVAILABLE ), usr_error_text( usr_read_error( err )) );
         SetWindowTextW( cm.text, message );
         ShowWindow( cm.text, SW_SHOW );
         break;

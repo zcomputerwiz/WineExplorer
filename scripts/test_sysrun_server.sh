@@ -6690,6 +6690,20 @@ done
 ok c7_msi_stopped_service_fails_the_install_instead_of_bypassing_it
 msi_s0 sc start wexmsiserver >/dev/null || true
 s0_svc_wait msi_s0 wexmsiserver RUNNING || fail "wexmsiserver did not restart before silent client check"
+# a service that hangs (frozen): the install does not wait for ever, and fails. The service goes on afterwards, finds nobody there, and no action
+# runs after all
+t0=$SECONDS
+( sleep 5; pkill -STOP -u "$S0U" -f 'wexmsiserver\.exe' ) & FRZ=$!
+sleep 6
+msi_case c7_msi_hanging_service machinerestart approve 1603
+took=$((SECONDS - t0)); wait "$FRZ" || true
+pkill -CONT -u "$S0U" -f 'wexmsiserver\.exe' || fail "the frozen wexmsiserver is gone"
+sleep 5
+for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
+    [ ! -e "$f" ] || { cat "$f" >&2; fail "with a hanging service, an action ran"; }
+done
+[ "$took" -ge 60 ] && [ "$took" -le 240 ] || fail "the install with a hanging service ended after $took s"
+ok c7_msi_a_hanging_service_fails_the_install_after_a_minute
 # a client that connects and says nothing is dropped after the service's deadline
 out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r' || true)"
 ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
@@ -7097,6 +7111,24 @@ ok c7_wam_no_broker_runs_elevated
 wam7_env 200 "$BUILD/wine" "$ROOT/probes/web_core_x86_64.exe" web_core > "$ROOT/wam7-4.log" 2>&1 || true
 wam7_result "after that, limited program" "$ROOT/wam7-4.log" || wam7_fail "wam: a limited program after an elevated one"
 ok c7_wam_a_limited_program_has_a_broker_after_an_elevated_one
+
+# who calls a broker is asked at each message (docs/SHARED_CHECKS.md, W5): a connection that goes from an ordinary program to an elevated one or
+# back is ended, and an elevated program's own is served, although the broker cannot read its process's token
+HAND="/home/$ADM/wexel/handover"
+bash "$SRC/tests/uwp/appservice/broker/build-brokertest.sh" "$SRC/wine" "$ROOT/brokertest" > "$ROOT/brokertest.log" 2>&1 || { cat "$ROOT/brokertest.log" >&2; wam7_fail "handed over: brokertest does not build"; }
+wam7_env 200 "$BUILD/wine" appservicebroker.exe > "$ROOT/wam7-appsvc.log" 2>&1 & sleep 3
+for a in x64 x86; do
+    rm -rf "$HAND"; run_as "$ADM" mkdir -p "$HAND"; install -m 755 "$ROOT/brokertest/$a/brokertest.exe" "$ROOT/probes/brokertest-$a.exe"
+    wam7_env 150 "$BUILD/wine" "$ROOT/probes/brokertest-$a.exe" lend "$(winpath "$HAND")" > "$ROOT/lend-$a.log" 2>&1 & LEND=$!
+    for _ in $(seq 200); do [ ! -s "$HAND/lend.txt" ] || break; sleep 0.1; done
+    [ -s "$HAND/lend.txt" ] || { cat "$ROOT/lend-$a.log" "$ROOT/wam7-appsvc.log" >&2; wam7_fail "handed over, $a: no connections to lend"; }
+    printf '@echo off\r\n%s %s "%s" > %s 2>&1\r\nexit 0\r\n' "$(winpath "$ROOT/probes/brokertest-$a.exe")" "$(tr -d '\r\n' < "$HAND/lend.txt")" "$(winpath "$HAND")" "$(winpath "$HAND/role.log")" > "$ROOT/lend.cmd"
+    chmod 644 "$ROOT/lend.cmd"; el_cmd "c7_wam_handed_over_$a" "$ADM" "$(winpath "$ROOT/lend.cmd")"
+    wait "$LEND" || { cat "$ROOT/lend-$a.log" "$HAND/role.log" "$ROOT/wam7-appsvc.log" >&2 || true; wam7_fail "handed over, $a"; }
+    ok "c7_wam_a_handed_over_connection_ends_with_elevation_on_$a"
+done
+pkill -9 -u "$ADM" -f 'appservicebroker[.]exe' 2>/dev/null || true
+rm -rf "$HAND"
 
 # with the user's shell: it starts the broker for the elevated program, as the user's ordinary program and with the user's prefix
 wam7_none; el_down "$ADM"   # its holder has the desktop: the shell comes first
@@ -10761,6 +10793,29 @@ DPF="$(ls "$DPH" 2>/dev/null)"
 ok dpapi_users_keys_are_in_its_home_mode_600
 [ ! -e "$STD_HOME/.wine/wex/protect/$DPF" ] || fail dpapi_users_keys_are_not_in_its_prefix
 ok dpapi_users_keys_are_not_in_its_prefix
+# the server takes the first "file" protector whose check value is right, as the login module does; a file that is cut off is no file, for the
+# record that is asked for too. (docs/SHARED_CHECKS.md, W6; the file is changed in its place, and put back)
+cat > "$ROOT/wexprot-edit.py" <<'WPE'
+import os, struct, sys
+path, what = sys.argv[1], sys.argv[2]
+data = open(path, 'rb').read()
+at = 12 + struct.unpack_from('<H', data, 10)[0] + 4 + 16 + 8 + 16        # the first record's protector count
+count = struct.unpack_from('<I', data, at)[0]
+wrong = struct.pack('<HHI', 2, 0, 32) + os.urandom(32)
+if what == 'wrong-first': data = data[:at] + struct.pack('<I', count + 1) + wrong + data[at + 4:]
+elif what == 'wrong-only': data = data[:at] + struct.pack('<I', 1) + wrong
+elif what == 'cut': data = data[:-1]
+elif what == 'longer': data = data + b'\0'
+open(path, 'r+b').write(data); os.truncate(path, len(data))
+WPE
+cp -p "$DPH/$DPF" "$ROOT/wexprot.kept"
+wp_back() { cat "$ROOT/wexprot.kept" > "$DPH/$DPF"; }
+wp_try() { python3 -I "$ROOT/wexprot-edit.py" "$DPH/$DPF" "$1" || fail "s0_dpapi: cannot change the protector file"; WPO="$(dp_user unprot "$U1")" || true; wp_back; }
+wp_try wrong-first; dp_expect dpapi_a_wrong_file_protector_before_the_right_one '^unprot=0x0 match=1$' "$WPO"
+wp_try wrong-only; ! grep -q '^unprot=0x0' <<<"$WPO" || fail "s0_dpapi: a protector with a wrong check value was used: $WPO"
+for w in cut longer; do wp_try $w; ! grep -q '^unprot=0x0' <<<"$WPO" || fail "s0_dpapi: a protector file that is not whole was used ($w): $WPO"; done
+rm -f "$ROOT/wexprot.kept"
+dp_expect dpapi_a_malformed_protector_file_is_refused_and_the_good_one_is_used_again '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
 
 # the machine scope: the user's server asks session 0 (C3); only session 0's prefix holds the machine's secret
 OUT="$(dp_user prot machine)"; UM="$(dp_blob "$OUT")"
@@ -13701,6 +13756,21 @@ stop_helper
 start_helper
 [ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the helper came back"
 ok st_netapi_unreachable_service_is_1722_not_a_local_list
+# a service that hangs (frozen here: its pipe is there, it reads nothing and answers nothing): the caller gets 1726 after a minute, "the call broke
+# off and may have been carried out", and waits no longer. A service that is stopped is 1722, after a few seconds
+pkill -STOP -u "$S0U" -f 'wexaccounts\.exe' || chain_fail "netapi: the accounts service does not run in session 0"
+t0=$SECONDS; OUT="$(as_na "$STD" list)"; took=$((SECONDS - t0))
+pkill -CONT -u "$S0U" -f 'wexaccounts\.exe'
+[ "$(st <<<"$OUT")" = 1726 ] && [ "$took" -ge 55 ] && [ "$took" -le 100 ] || { echo "$OUT" >&2; chain_fail "netapi: a hanging accounts service (after $took s)"; }
+[ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the service went on"
+s0_wine sc stop wexaccounts >/dev/null || true
+for i in $(seq 1 40); do s0_wine sc query wexaccounts 2>/dev/null | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
+t0=$SECONDS; OUT="$(as_na "$STD" list)"; took=$((SECONDS - t0))
+s0_wine sc start wexaccounts >/dev/null || true
+[ "$(st <<<"$OUT")" = 1722 ] && [ "$took" -le 30 ] || { echo "$OUT" >&2; chain_fail "netapi: a stopped accounts service (after $took s)"; }
+for i in $(seq 1 40); do [ "$(as_na "$STD" info alice | st)" = 0 ] && break; sleep 0.5; done
+[ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the service was started again"
+ok st_netapi_a_hanging_service_is_1726_after_a_minute
 # a blank password (docs/BLANK_PASSWORDS.md; B117): refused for a standard user like any change. For an elevated administrator the client
 # sends the empty string, never crypt(""): the helper makes the blank form (SetPasswordMode NONE, no SetPassword) and the reconcile
 # makes the user a member of the logon screen's group. A blank account that is to be disabled is made disabled in the one operation.

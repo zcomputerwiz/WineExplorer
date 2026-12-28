@@ -24,36 +24,8 @@
 
 #include "wexprot.h"
 
-static const uint8_t magic[8] = { 'W','E','X','P','R','O','T',0 };
-
 #define RECORD_HEAD    (WEXPROT_ID_SIZE + 8 + WEXPROT_KCV_SIZE + 4)
 #define PROTECTOR_HEAD (2 + 2 + 4)
-
-struct reader
-{
-    const uint8_t *p;
-    size_t         left;
-};
-
-static const uint8_t *take( struct reader *r, size_t size )
-{
-    const uint8_t *ret = r->p;
-
-    if (r->left < size) return NULL;
-    r->p += size;
-    r->left -= size;
-    return ret;
-}
-
-static int take_int( struct reader *r, unsigned int size, uint64_t *val )
-{
-    const uint8_t *p = take( r, size );
-    unsigned int i;
-
-    if (!p) return 0;
-    for (*val = 0, i = 0; i < size; i++) *val |= (uint64_t)p[i] << (8 * i);
-    return 1;
-}
 
 static uint8_t *put_int( uint8_t *p, unsigned int size, uint64_t val )
 {
@@ -69,16 +41,10 @@ static uint8_t *put( uint8_t *p, const void *data, size_t size )
     return p + size;
 }
 
-/* a SID's length follows from its subauthority count */
-static int valid_sid( const uint8_t *sid, size_t len )
-{
-    return len >= WEXPROT_SID_MIN && len <= WEXPROT_SID_MAX && sid[0] == 1 && len == 8 + 4 * (size_t)sid[1];
-}
-
 int wexprot_init( struct wexprot *file, const void *sid, size_t sid_len )
 {
     memset( file, 0, sizeof(*file) );
-    if (!valid_sid( sid, sid_len )) return -1;
+    if (!wexprot_valid_sid( sid, sid_len )) return -1;
     memcpy( file->sid, sid, sid_len );
     file->sid_len = sid_len;
     return 0;
@@ -164,36 +130,28 @@ int wexprot_add_record( struct wexprot *file, const uint8_t id[WEXPROT_ID_SIZE],
 
 int wexprot_parse( struct wexprot *file, const void *data, size_t size, const void *sid, size_t sid_len )
 {
-    struct reader r = { data, size };
-    uint64_t version, len, count, nprot, type, state, i, j;
-    const uint8_t *p;
+    struct wexprot_protector_head prot;
+    struct wexprot_record_head head;
+    struct wexprot_record *rec;
+    struct wexprot_reader r;
+    const uint8_t *file_sid;
+    size_t len;
+    int ret;
 
     memset( file, 0, sizeof(*file) );
-    if (size > WEXPROT_MAX || !(p = take( &r, sizeof(magic) )) || memcmp( p, magic, sizeof(magic) ) ||
-        !take_int( &r, 2, &version ) || version != WEXPROT_VERSION || !take_int( &r, 2, &len ) ||
-        !(p = take( &r, len )) || wexprot_init( file, p, len ))
-        return -1;
-    if (sid && (sid_len != len || memcmp( sid, p, len ))) return -1;
-    if (!take_int( &r, 4, &count )) return -1;
-
-    /* a count is believed only as far as the bytes go: each step takes from what is left */
-    for (i = 0; i < count; i++)
+    if (!wexprot_open( &r, data, size, &file_sid, &len ) || wexprot_init( file, file_sid, len )) return -1;
+    if (sid && (sid_len != len || memcmp( sid, file_sid, len ))) return -1;
+    while ((ret = wexprot_next_record( &r, &head )) == 1)
     {
-        struct wexprot_record *rec;
-
-        if (r.left < RECORD_HEAD || !(rec = insert_record( file, file->count ))) goto failed;
-        memcpy( rec->id, take( &r, WEXPROT_ID_SIZE ), WEXPROT_ID_SIZE );
-        take_int( &r, 8, &rec->time );
-        memcpy( rec->kcv, take( &r, WEXPROT_KCV_SIZE ), WEXPROT_KCV_SIZE );
-        take_int( &r, 4, &nprot );
-        for (j = 0; j < nprot; j++)
-        {
-            if (!take_int( &r, 2, &type ) || !take_int( &r, 2, &state ) || !take_int( &r, 4, &len ) ||
-                !(p = take( &r, len )) || wexprot_add_protector( rec, type, state, p, len ))
-                goto failed;
-        }
+        if (!(rec = insert_record( file, file->count ))) goto failed;
+        memcpy( rec->id, head.id, WEXPROT_ID_SIZE );
+        rec->time = head.time;
+        memcpy( rec->kcv, head.kcv, WEXPROT_KCV_SIZE );
+        while ((ret = wexprot_next_protector( &r, &prot )) == 1)
+            if (wexprot_add_protector( rec, prot.type, prot.state, prot.payload, prot.len )) goto failed;
+        if (ret) goto failed;
     }
-    if (!r.left) return 0;  /* nothing after the last record, as the server requires */
+    if (!ret && wexprot_at_end( &r )) return 0;
 
 failed:
     wexprot_free( file );
@@ -202,7 +160,7 @@ failed:
 
 size_t wexprot_header( const struct wexprot *file, uint8_t out[WEXPROT_HEADER_MAX] )
 {
-    uint8_t *p = put( out, magic, sizeof(magic) );
+    uint8_t *p = put( out, wexprot_magic, sizeof(wexprot_magic) );
 
     p = put_int( p, 2, WEXPROT_VERSION );
     p = put_int( p, 2, file->sid_len );
