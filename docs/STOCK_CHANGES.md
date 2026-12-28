@@ -256,6 +256,28 @@ dispatcher, and for nothing else. Stock Wine starts one service at a time and gi
   A process that rpcss may not open is treated as before.
 * Tests: `test_dead_server` and `test_dead_server_handles` in `dlls/ole32/tests/compobj.c`, also right on Windows 11.
 
+## qmgr: jobs survive the service; rpcss forgets dead servers (Wine branch `claude/bits-step3`, step 3 of `BITS.md`)
+
+* `dlls/qmgr/store.c` (new): one file for each job in `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`, our own format; who may own that folder; the lock
+  against a second instance; the start type of the service. qmgr imports `crypt32` for headers and credentials.
+* `dlls/qmgr/job.c`, `file.c`: `Suspend`, the retry delay, the no-progress timeout, ranges and changed files, `GetTimes`; every change is stored; `Complete` and `Cancel` are noted
+  before they begin and are finished after a crash. A finished job is freed.
+* `dlls/qmgr/qmgr.c`, `service.c`: the jobs are loaded before the first client; a stop keeps them; the class object is revoked first; 90 days without activity.
+* `programs/rpcss/rpcss_main.c`: the two commits of B431 (branch `claude/rpcss-dead-server`), which has its own entry.
+* `CreateJob` refuses everything but downloads with E_NOTIMPL.
+* `scripts/bits_image_probe.c`, `scripts/bits-image-server.py`: a job over a power cut and a download with HTTPS, for an installed machine (`BITS.md`, "On an installed machine").
+* Tests: `dlls/qmgr/tests/http.c` (a stop and a kill in the middle of a transfer, all properties after a restart). On Windows without administrator rights that part is skipped.
+
+## qmgr: the temporary file is beside the target (Wine branch `claude/bits-step2`, ships with step 3 of `BITS.md`)
+
+* `dlls/qmgr/local.c` (new): the names that `AddFile` takes, the hidden temporary file in the folder of the target, and the rename in `Complete`. The folder is known
+  by its volume and file id. qmgr imports `ntdll` for the rename with the folder's handle.
+* `dlls/qmgr/job.c`: `AddFileSet` adds all or none; `Complete` that cannot rename returns the error and can be called again; the worker begins a file only with the lock
+  of the job.
+* `dlls/qmgr/file.c`: a local source is copied by qmgr itself; the target gets its attributes and time, or the time that the server tells. A stop of the service
+  ends the transfer.
+* Tests: `dlls/qmgr/tests/local.c` (new) and `http.c`. Run on Windows 11 and in a plain prefix, 64 and 32 bit, as root and as an ordinary user.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
