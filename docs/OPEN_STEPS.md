@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Open steps: what was begun and is not finished
 
-State: 2026-12-27, batch 1276 (`d274c9a6f`, Wine `c6c7d2b90`).
+State: 2026-12-28, batch 1277 (`9331da0de`, Wine `338216cb5`).
 
 **What this is.** Many features were built in steps. The first step shipped, and the later ones were written down in the feature's own document, where
 nobody looks again. This page is the one list of those later steps. It is for the owner, who decides what matters, and for whoever plans the next batch.
