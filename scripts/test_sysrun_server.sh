@@ -8762,7 +8762,10 @@ for u in "$STD" "$ADM"; do
         for q in $l; do ! sg_holds "$q" || sg_fail "$s of $u (pid $q) has the system group"; sg_saved "$q" || sg_fail "$s of $u (pid $q) has no saved system group"; done
     done
     # BITS and the Task Scheduler are both "svchost.exe -k netsvcs", each in a process of its own: one of them keeps the group
-    n=0; k=0; for q in $(sg_pids "$u" 'svchost.exe -k netsvcs'); do n=$((n + 1)); ! sg_holds "$q" || k=$((k + 1)); done
+    # (every service of netsvcs is LocalSystem in wine.inf: one that does not keep the group keeps the saved one, BITS among them)
+    n=0; k=0; for q in $(sg_pids "$u" 'svchost.exe -k netsvcs'); do
+        n=$((n + 1)); if sg_holds "$q"; then k=$((k + 1)); else sg_saved "$q" || sg_fail "a netsvcs process of $u (pid $q) has no saved system group"; fi
+    done
     [ "$n" -ge 2 ] && [ "$k" = 1 ] || sg_fail "$k of $n netsvcs processes of $u have the system group, not one (Schedule)"
     l="$(sg_pids "$u" 'wexelevate_test.exe')" || sg_fail "no elevation broker of $u"
     for q in $l $(sg_pids "$u" services.exe); do sg_holds "$q" || sg_fail "$(tr '\0' ' ' < "/proc/$q/cmdline") of $u has no system group"; done
