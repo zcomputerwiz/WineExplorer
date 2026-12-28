@@ -95,6 +95,7 @@ nobody looks again. This page is the one list of those later steps. It is for th
 | OS-54 | Transparent DirectComposition windows are composed on the processor for each frame | A fast processor path; simple scenes on the graphics card | `DCOMP_GPU_SCENE.md`, `ROADMAP.md`, "DWM graphics follow-ups" | L | popups of Edge on slow PCs | after the measurement of OS-50 | |
 | OS-55 | No Windows 8 and Windows 10 styles, no Aero Basic, no icon packs for Vista, 7 and Classic | Luna, Classic, Aero, Fluent, high contrast | `WIN8_FRAME_STYLE_DESIGN.md`, `THEMES.md`, "Open icon packs" | M each | who wants that look | after | |
 | OS-56 | Start menu skins that ask for glass are drawn solid | Five skins | `START_SKINS.md` | S to M | users of such skins | after | |
+| OS-195 | Start menu skins: parts of the format that no skin of ours uses are read and not drawn, or not read: the pictures of the caption, the bottom bar and the vertical separator, the frame of the user's picture, some paddings (BINT-169) | All that our skins use, but one picture that the Classic ones name | `START_SKINS.md` | S to M | users of such skins | after | |
 | OS-57 | Finishing of the materials: noise in acrylic, blur regions of several parts, pictures of a window's inside only | Mica, acrylic and blur as measured | `MATERIAL_BLEND_PLAN.md`, "Later items"; `DWM_ARCHITECTURE.md` section 11 | S each | hardly seen | after | B151 |
 
 ## 4. Packaged applications and the Microsoft Store

@@ -117,7 +117,7 @@ xdotool click 3; sleep 1; xdotool key f; sleep 2; away
 entries >"$OUT/less.txt"; check "an entry taken out is gone" "$(diff "$OUT/got.txt" "$OUT/less.txt" | grep '^[<>]' | tr '\n' ';')" '< item "Notepad";'
 xdotool key Escape; till 40 'grep -q ^closed "$OUT/events-raw.txt"'; sleep 1; tr -d '\r' <"$OUT/events-raw.txt" >"$OUT/events.txt"
 check "events, MSAA" "$(grep -v '^uia\|^ready' "$OUT/events.txt" | uniq | tr '\n' ';')" \
-    'open;focus "Start menu";focus "Internet";focus "E-mail";focus "Notepad";changed;closed;'
+    'open;focus "Start menu";focus "Internet";focus "E-mail";focus "Notepad";changed;focus "Calculator";closed;'
 for n in Internet E-mail Notepad; do check "UI Automation's focus event, $n" "$(grep -c "^uia focus \"$n\"" "$OUT/events.txt")" 1; done
 
 # a program that keeps the object

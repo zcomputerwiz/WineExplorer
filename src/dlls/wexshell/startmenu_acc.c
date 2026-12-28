@@ -157,6 +157,7 @@ static HRESULT WINAPI acc_get_accState(IAccessible *iface, VARIANT id, VARIANT *
         if (entry.mouse) flags |= STATE_SYSTEM_HOTTRACKED;
         if (entry.submenu) flags |= STATE_SYSTEM_HASPOPUP | (entry.submenu_open ? STATE_SYSTEM_EXPANDED : STATE_SYSTEM_COLLAPSED);
     }
+    if (entry.offscreen) flags |= STATE_SYSTEM_OFFSCREEN;
     V_VT(state) = VT_I4;
     V_I4(state) = flags;
     return S_OK;
@@ -250,15 +251,12 @@ static HRESULT WINAPI acc_accHitTest(IAccessible *iface, LONG x, LONG y, VARIANT
 {
     struct start_entry entry;
     POINT pt = { x, y };
-    int i, count = startmenu_entry_count();
 
     V_VT(child) = VT_EMPTY;
     startmenu_menu_entry(&entry);
-    if (!count || !PtInRect(&entry.rc, pt)) return S_FALSE;
+    if (!startmenu_entry_count() || !PtInRect(&entry.rc, pt)) return S_FALSE;
     V_VT(child) = VT_I4;
-    V_I4(child) = CHILDID_SELF;
-    for (i = 0; i < count; i++)
-        if (startmenu_entry(i, &entry) && PtInRect(&entry.rc, pt)) V_I4(child) = i + 1;
+    V_I4(child) = startmenu_entry_at(pt) + 1;   /* 0: the menu */
     return S_OK;
 }
 

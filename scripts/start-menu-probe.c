@@ -8,6 +8,8 @@
  * start-menu-probe.exe COMMAND. The menu is open, unless the command says something else.
  *   list            each entry: number, kind, name in quotes, states, "= " and its second line
  *   place NAME      the middle of an entry on the screen, "X Y"
+ *   size            the menu on the screen, "X Y WIDTH HEIGHT"
+ *   bar             the middle of the scroll bar beside the programs, "X Y"
  *   check           asks the menu about itself in several ways; lines PASS or FAIL
  *   focus NAME      gives an entry the focus; prints ok or refused
  *   run NAME        runs an entry; prints ok or refused, and slow when the call did not come back at once
@@ -96,6 +98,7 @@ static void print_entry(LONG n)
     if (state & STATE_SYSTEM_EXPANDED) printf(" open");
     if (state & STATE_SYSTEM_FOCUSED) printf(" focus");
     if (state & STATE_SYSTEM_HOTTRACKED) printf(" mouse");
+    if (state & STATE_SYSTEM_OFFSCREEN) printf(" out");
     if (IAccessible_get_accDescription(acc, number(n), &text) == S_OK && text) printf(" = %ls", text);
     SysFreeString(text);
     printf("\n");
@@ -126,6 +129,8 @@ static void check_menu(void)
     {
         HRESULT hr = IAccessible_accLocation(acc, &x, &y, &w, &h, number(i));
         BOOL item = role_of(i) == ROLE_SYSTEM_MENUITEM, gray = !!(state_of(i) & STATE_SYSTEM_UNAVAILABLE);
+
+        if (state_of(i) & STATE_SYSTEM_OFFSCREEN) continue;     /* scrolled out */
 
         if (hr != S_OK || w <= 0 || h <= 0 || x < rc.left || y < rc.top || x + w > rc.right || y + h > rc.bottom) inside = FALSE;
         if (i > 1 && y < last_bottom && y + h > last_bottom && x < rc.left + 10) apart = FALSE;
@@ -304,6 +309,21 @@ int wmain(int argc, WCHAR **argv)
     if (!open_menu()) return 1;
     if (!lstrcmpW(cmd, L"list")) for (i = 0; i <= count; i++) print_entry(i);
     else if (!lstrcmpW(cmd, L"check")) check_menu();
+    else if (!lstrcmpW(cmd, L"bar"))
+    {
+        HWND bar = NULL;
+        RECT rc = { 0 }, found = { 0x7fff };
+
+        while ((bar = FindWindowExW(menu, bar, L"ScrollBar", NULL)))
+            if (IsWindowVisible(bar) && GetWindowRect(bar, &rc) && rc.left < found.left) found = rc;
+        if (found.left == 0x7fff) return 1;
+        printf("%ld %ld\n", (long)(found.left + found.right) / 2, (long)(found.top + found.bottom) / 2);
+    }
+    else if (!lstrcmpW(cmd, L"size"))
+    {
+        if (IAccessible_accLocation(acc, &x, &y, &w, &h, number(0)) != S_OK) return 1;
+        printf("%ld %ld %ld %ld\n", (long)x, (long)y, (long)w, (long)h);
+    }
     else if (!lstrcmpW(cmd, L"hold")) hold();
     else if (!lstrcmpW(cmd, L"uia") && automation) list_uia();
     else if (!(i = find(arg))) return 1;

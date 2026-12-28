@@ -2050,7 +2050,9 @@ enum { ZONE_USER, ZONE_PROG, ZONE_MORE, ZONE_PLACES, ZONE_LOGOFF, ZONE_COUNT };
 #define PANEL_MFU_H      panel_scale(36)
 #define PANEL_PLACE_H    panel_scale(24)
 #define PANEL_SEP_H      panel_scale(6)
-#define PANEL_MAX_ITEMS  48
+#define PANEL_MAX_PINNED 100   /* as many as are kept (startsettings.c) */
+#define PANEL_MAX_MFU    30
+#define PANEL_MAX_ITEMS  (PANEL_MAX_PINNED + PANEL_MAX_MFU + 24)
 
 typedef struct _PANEL_ITEM
 {
@@ -2119,6 +2121,40 @@ static int g_panel_focus = -1;   /* the item of the keyboard, which has the mark
 static int g_panel_mouse = -1;   /* the item under the mouse */
 static RECT g_zone[ZONE_COUNT];
 static SIZE g_panel_size = { 380, 440 };
+static POINT g_panel_corner;     /* of the screen: the lower left one */
+static int g_panel_room;         /* the height there is above it */
+
+/* The two columns between the user and the footer.  Each scrolls for itself when its items need more height than the screen has;
+ * "All Programs" stays below the programs. */
+static struct panel_column
+{
+    RECT view;       /* where its items can be seen */
+    int height;      /* of all of them */
+    int pos;         /* scrolled down by */
+    HWND bar;
+} g_column[2];
+
+static struct panel_column *zone_column(int zone)
+{
+    return zone == ZONE_PROG ? &g_column[0] : zone == ZONE_PLACES ? &g_column[1] : NULL;
+}
+
+static BOOL column_scrolls(const struct panel_column *col)
+{
+    return col->height > col->view.bottom - col->view.top;
+}
+
+/* The area of a column, less the scroll bar if it needs one; gives the place of the first item */
+static int column_begin(struct panel_column *col, RECT *c, int height)
+{
+    int room = max(c->bottom - c->top, 0);
+
+    if (height > room) c->right -= GetSystemMetrics(SM_CXVSCROLL);
+    col->view = *c;
+    col->height = height;
+    col->pos = min(col->pos, max(height - room, 0));
+    return c->top - col->pos;
+}
 
 /* A skin follows the DPI as the panel does: startskin_load() gives its pictures and measures at the DPI */
 #define panel_scale shell_scale
@@ -2173,8 +2209,9 @@ static PANEL_ITEM *panel_add(int zone, const RECT *rc, UINT cmd)
     return item;
 }
 
-static START_PROGRAM g_dyn[48];
+static START_PROGRAM g_dyn[PANEL_MAX_PINNED + PANEL_MAX_MFU];
 static int g_dyn_n;
+static int g_pinned_n;
 static WCHAR g_internet_name[128];
 static WCHAR g_internet_exe[MAX_PATH];
 static WCHAR g_email_name[128];
@@ -2202,7 +2239,26 @@ static BOOL right_item_visible(UINT cmd)
     return TRUE;
 }
 
-/* Build zones and item rectangles from the style's pane sizes */
+static int places_height(void)
+{
+    BOOL any_before = FALSE, sep_pending = FALSE;
+    unsigned int i;
+    int height = 0;
+
+    for (i = 0; i < NUM_RIGHT_ITEMS; i++)
+    {
+        if (g_right_items[i].is_separator) { sep_pending = any_before; continue; }
+        if (!right_item_visible(g_right_items[i].cmd)) continue;
+        if (sep_pending) height += PANEL_SEP_H;
+        height += PANEL_PLACE_H;
+        sep_pending = FALSE;
+        any_before = TRUE;
+    }
+    return height;
+}
+
+/* Build zones and item rectangles from the style's pane sizes.  The columns grow with what is in them up to the room on the screen.  As on
+ * Windows XP the most used programs give way then, the last one first; what still has no room, scrolls (XP leaves it out). */
 static void panel_layout(void)
 {
     HTHEME theme = theme_open(NULL, L"StartPanel");
@@ -2214,7 +2270,7 @@ static void panel_layout(void)
     HFONT bold;
     BOOL own_bold = FALSE;
     unsigned int i;
-    int y;
+    int y, row, sep_h, fixed_h, places_h, grow, mfu;
 
     W = panel_scale(380); hu = panel_scale(64); hp = panel_scale(306); hm = panel_scale(30);
     hpl = panel_scale(336); hl = panel_scale(40); wl = panel_scale(190);
@@ -2266,6 +2322,23 @@ static void panel_layout(void)
         own_bold = TRUE;
     }
 
+    startsettings_load(&g_start);
+    row = g_start.large_icons ? PANEL_MFU_H : panel_scale(26);
+    g_pinned_n = startprograms_pinned(g_dyn, PANEL_MAX_PINNED);
+    mfu = min(startprograms_mfu(g_dyn + g_pinned_n, PANEL_MAX_MFU), g_start.min_mfu);
+    fixed_h = (!!g_start.show_internet + !!g_start.show_email) * PANEL_PINNED_H + g_pinned_n * row;
+    sep_h = fixed_h ? PANEL_SEP_H : 0;
+    places_h = places_height();
+    grow = max(fixed_h + sep_h + mfu * row - (hp - mp.cyTopHeight - mp.cyBottomHeight), places_h - (hpl - mpl.cyTopHeight - mpl.cyBottomHeight));
+    grow = max(grow, 0);
+    if (g_panel_room) grow = min(grow, g_panel_room - hu - hl - hpl);
+    grow = max(grow, PANEL_PINNED_H - min(hp, hpl));    /* a screen for ants still gets a row */
+    hp += grow;
+    hpl += grow;
+    y = hp - mp.cyTopHeight - mp.cyBottomHeight;
+    while (mfu && fixed_h + sep_h + mfu * row > y) mfu--;
+    if (!mfu && fixed_h + sep_h > y) sep_h = 0;
+
     SetRect(&g_zone[ZONE_USER], 0, 0, W, hu);
     SetRect(&g_zone[ZONE_PROG], 0, hu, wl, hu + hp);
     SetRect(&g_zone[ZONE_MORE], 0, hu + hp, wl, hu + hp + hm);
@@ -2276,11 +2349,9 @@ static void panel_layout(void)
     g_panel_n = 0;
 
     /* programs: pinned browser and mail, the user's pinned programs, separator, most frequently used */
-    startsettings_load(&g_start);
     c = g_zone[ZONE_PROG];
     c.left += mp.cxLeftWidth; c.right -= mp.cxRightWidth; c.top += mp.cyTopHeight; c.bottom -= mp.cyBottomHeight;
-    y = c.top;
-    g_dyn_n = 0;
+    y = column_begin(&g_column[0], &c, fixed_h + sep_h + mfu * row);
     if (g_start.show_internet)
     {
         START_CLIENT client;
@@ -2324,33 +2395,29 @@ static void panel_layout(void)
         y += PANEL_PINNED_H;
     }
     {
-        int row = g_start.large_icons ? PANEL_MFU_H : panel_scale(26), i, np = 0, nm;
+        int i;
 
-        g_dyn_n = startprograms_pinned(g_dyn, ARRAY_SIZE(g_dyn));
-        np = g_dyn_n;
-        for (i = 0; i < np && y + row <= c.bottom; i++, y += row)
+        for (i = 0; i < g_pinned_n; i++, y += row)
         {
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
             it = panel_add(ZONE_PROG, &r, 4000 + i);
             it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -3; it->bold = TRUE;
         }
-        if (g_start.show_internet || g_start.show_email || np)
+        if (sep_h)
         {
             SetRect(&r, c.left, y, c.right, y + PANEL_SEP_H);
             panel_add(ZONE_PROG, &r, 0)->sep = TRUE;
             y += PANEL_SEP_H;
         }
-        nm = startprograms_mfu(g_dyn + g_dyn_n, ARRAY_SIZE(g_dyn) - g_dyn_n);
-        if (nm > g_start.min_mfu) nm = g_start.min_mfu;
-        for (i = 0; i < nm && y + row <= c.bottom; i++, y += row)
+        for (i = g_pinned_n; i < g_pinned_n + mfu; i++, y += row)
         {
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
-            it = panel_add(ZONE_PROG, &r, 4000 + g_dyn_n + i);
-            it->title = g_dyn[g_dyn_n + i].title; it->exe = g_dyn[g_dyn_n + i].path; it->icon_idx = -3; it->bold = TRUE;
+            it = panel_add(ZONE_PROG, &r, 4000 + i);
+            it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -3; it->bold = TRUE;
         }
-        g_dyn_n += nm;
+        g_dyn_n = g_pinned_n + mfu;
     }
 
     /* "All Programs" */
@@ -2361,7 +2428,7 @@ static void panel_layout(void)
     /* places */
     c = g_zone[ZONE_PLACES];
     c.left += mpl.cxLeftWidth; c.right -= mpl.cxRightWidth; c.top += mpl.cyTopHeight; c.bottom -= mpl.cyBottomHeight;
-    y = c.top;
+    y = column_begin(&g_column[1], &c, places_h);
     {
         BOOL any_before = FALSE, sep_pending = FALSE;
         for (i = 0; i < NUM_RIGHT_ITEMS; i++)
@@ -2421,12 +2488,22 @@ static BOOL panel_selectable(int i)
     return !g_panel[i].sep && !g_panel[i].gray;
 }
 
+/* Whether some of an item can be seen, or whether a point of the panel is on what can be seen of it */
+static BOOL panel_item_seen(int i, const POINT *pt)
+{
+    const struct panel_column *col = zone_column(g_panel[i].zone);
+    RECT seen = g_panel[i].rc;
+
+    if (col && !IntersectRect(&seen, &seen, &col->view)) return FALSE;
+    return !pt || PtInRect(&seen, *pt);
+}
+
 static int panel_hit_test(int x, int y)
 {
     POINT pt = { x, y };
     int i;
     for (i = 0; i < g_panel_n; i++)
-        if (panel_selectable(i) && PtInRect(&g_panel[i].rc, pt)) return i;
+        if (panel_selectable(i) && panel_item_seen(i, &pt)) return i;
     return -1;
 }
 
@@ -2443,6 +2520,44 @@ static void panel_text(HDC hdc, RECT rc, const WCHAR *s, HFONT font, COLORREF co
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, color);
     DrawTextW(hdc, s, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | DT_LEFT);
+    SelectObject(hdc, old);
+}
+
+/* The letter that is underlined in an entry, on Windows XP from the start (measured 2026-12-28), or 0 */
+static WCHAR panel_underlined(const PANEL_ITEM *item)
+{
+    switch (item->cmd)
+    {
+    case STARTMENU_CMD_RECENT_DOCS:  return 'D';
+    case STARTMENU_CMD_CONTROLPANEL: return 'C';
+    case STARTMENU_CMD_HELP:         return 'H';
+    case STARTMENU_CMD_SEARCH:       return 'S';
+    case STARTMENU_CMD_RUN:          return 'R';
+    case CMD_ALL_PROGRAMS:           return 'P';
+    case STARTMENU_CMD_LOGOFF:       return 'L';
+    case STARTMENU_CMD_SHUTDOWN:     return 'u';
+    default:                         return 0;
+    }
+}
+
+static void panel_title(HDC hdc, RECT rc, const PANEL_ITEM *item, HFONT font, COLORREF color)
+{
+    WCHAR letter = panel_underlined(item), text[64];
+    const WCHAR *at = letter ? wcschr(item->title, letter) : NULL;
+    HFONT old;
+
+    if (!at || lstrlenW(item->title) + 2 > ARRAY_SIZE(text))
+    {
+        panel_text(hdc, rc, item->title, font, color);
+        return;
+    }
+    lstrcpynW(text, item->title, at - item->title + 1);
+    lstrcatW(text, L"&");
+    lstrcatW(text, at);
+    old = SelectObject(hdc, font);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, color);
+    DrawTextW(hdc, text, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_LEFT);
     SelectObject(hdc, old);
 }
 
@@ -2655,8 +2770,12 @@ static void panel_paint(HDC hdc)
                                     item->zone == ZONE_LOGOFF ? COLOR_CAPTIONTEXT : COLOR_WINDOWTEXT);
         COLORREF sub = theme_color(theme, part, TMT_CAPTIONTEXT, COLOR_GRAYTEXT);
         COLORREF hot_bg = theme_color(theme, part, TMT_HOTTRACKING, COLOR_HIGHLIGHT);
+        const struct panel_column *col = zone_column(item->zone);
         RECT rc = item->rc, tr;
 
+        if (!panel_item_seen(i, NULL)) continue;
+        SelectClipRgn(hdc, NULL);
+        if (col && column_scrolls(col)) IntersectClipRect(hdc, col->view.left, col->view.top, col->view.right, col->view.bottom);
         if (item->sep)
         {
             if (skin)
@@ -2740,7 +2859,7 @@ static void panel_paint(HDC hdc)
                     else
                         btn_text_color = RGB(255, 255, 255);
                 }
-                panel_text(hdc, tr, item->title, bold, btn_text_color);
+                panel_title(hdc, tr, item, bold, btn_text_color);
             }
             continue;
         }
@@ -2786,7 +2905,7 @@ static void panel_paint(HDC hdc)
             SIZE sz = {0};
             RECT arrow;
             tr = rc; tr.left += panel_scale(4);
-            panel_text(hdc, tr, item->title, bold, text);
+            panel_title(hdc, tr, item, bold, text);
             if (!skin && theme && shell_theme_part_size(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, &sz))
             {
                 SetRect(&arrow, rc.right - sz.cx - panel_scale(4), rc.top + (rc.bottom - rc.top - sz.cy) / 2, rc.right - panel_scale(4), 0);
@@ -2820,17 +2939,17 @@ static void panel_paint(HDC hdc)
                 RECT t1 = tr, t2 = tr;
                 t1.bottom = rc.top + (rc.bottom - rc.top) / 2 + 1;
                 t2.top = t1.bottom - 1;
-                panel_text(hdc, t1, item->title, bold, text);
+                panel_title(hdc, t1, item, bold, text);
                 panel_text(hdc, t2, item->subtitle, font, sub);
             }
             else
-                panel_text(hdc, tr, item->title, item->bold ? bold : font, text);
+                panel_title(hdc, tr, item, item->bold ? bold : font, text);
         }
         else
         {
             panel_draw_icon(hdc, item, rc.left + panel_scale(4), rc.top + (rc.bottom - rc.top - panel_scale(16)) / 2, panel_scale(16));
             tr = rc; tr.left += panel_scale(4 + 16 + 6);
-            panel_text(hdc, tr, item->title, item->bold ? bold : font, text);
+            panel_title(hdc, tr, item, item->bold ? bold : font, text);
             if (item->cmd == STARTMENU_CMD_RECENT_DOCS || (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
             {
                 /* the flyout arrow */
@@ -2848,6 +2967,7 @@ static void panel_paint(HDC hdc)
             }
         }
     }
+    SelectClipRgn(hdc, NULL);
     if (own_font && font) DeleteObject(font);
     if (own_bold && bold) DeleteObject(bold);
     if (theme) CloseThemeData(theme);
@@ -2876,12 +2996,144 @@ static void panel_set_focus(HWND hwnd, int idx)
     if (idx >= 0) NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, idx + 1);
 }
 
-/* The user has taken an entry out of the menu */
+/* What is under a mouse at rest, after the items have moved.  The wheel and the scroll bar are the mouse too and take the focus along. */
+static void panel_mouse_here(HWND hwnd, BOOL take_focus)
+{
+    POINT pt;
+
+    g_panel_mouse = -1;
+    if (!GetCursorPos(&pt) || WindowFromPoint(pt) != hwnd) return;
+    ScreenToClient(hwnd, &pt);
+    g_panel_mouse = panel_hit_test(pt.x, pt.y);
+    if (take_focus && g_panel_mouse >= 0) panel_set_focus(hwnd, g_panel_mouse);
+}
+
+static BOOL column_scroll(HWND hwnd, struct panel_column *col, int pos)
+{
+    int page = col->view.bottom - col->view.top, delta, i;
+
+    pos = max(min(pos, col->height - page), 0);
+    if (!(delta = pos - col->pos)) return FALSE;
+    col->pos = pos;
+    for (i = 0; i < g_panel_n; i++)
+        if (zone_column(g_panel[i].zone) == col) OffsetRect(&g_panel[i].rc, 0, -delta);
+    if (col->bar) SetScrollPos(col->bar, SB_CTL, pos, TRUE);
+    InvalidateRect(hwnd, &col->view, FALSE);
+    return TRUE;
+}
+
+/* The keyboard brings its item into view */
+static void panel_show_item(HWND hwnd, int idx)
+{
+    struct panel_column *col = zone_column(g_panel[idx].zone);
+    const RECT *rc = &g_panel[idx].rc;
+    int pos;
+
+    if (!col) return;
+    pos = col->pos;
+    if (rc->bottom > col->view.bottom) pos += rc->bottom - col->view.bottom;
+    if (rc->top < col->view.top) pos += rc->top - col->view.top;
+    if (column_scroll(hwnd, col, pos)) panel_mouse_here(hwnd, FALSE);
+}
+
+static void panel_wheel(HWND hwnd, int delta, POINT pt)
+{
+    static int rest;
+    struct panel_column *col = NULL;
+    UINT lines = 3;
+    int step, i;
+
+    ScreenToClient(hwnd, &pt);
+    for (i = 0; i < 2; i++)
+        if (pt.x >= g_column[i].view.left && pt.x < g_column[i].view.right + GetSystemMetrics(SM_CXVSCROLL) &&
+            pt.y >= g_column[i].view.top && pt.y < g_column[i].view.bottom && column_scrolls(&g_column[i])) col = &g_column[i];
+    if (!col) { rest = 0; return; }
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    step = lines == WHEEL_PAGESCROLL ? col->view.bottom - col->view.top : min(lines, 100) * PANEL_PLACE_H;
+    rest += delta * step;
+    if (column_scroll(hwnd, col, col->pos - rest / WHEEL_DELTA)) panel_mouse_here(hwnd, TRUE);
+    rest %= WHEEL_DELTA;
+}
+
+static void panel_scroll_bar(HWND hwnd, HWND bar, int code)
+{
+    struct panel_column *col = bar == g_column[0].bar ? &g_column[0] : &g_column[1];
+    int page = col->view.bottom - col->view.top, pos = col->pos;
+    SCROLLINFO info = { sizeof(info), SIF_TRACKPOS };
+
+    switch (code)
+    {
+    case SB_LINEUP:     pos -= PANEL_PLACE_H; break;
+    case SB_LINEDOWN:   pos += PANEL_PLACE_H; break;
+    case SB_PAGEUP:     pos -= page; break;
+    case SB_PAGEDOWN:   pos += page; break;
+    case SB_TOP:        pos = 0; break;
+    case SB_BOTTOM:     pos = col->height; break;
+    case SB_THUMBTRACK: if (GetScrollInfo(bar, SB_CTL, &info)) pos = info.nTrackPos; break;
+    default:            return;
+    }
+    column_scroll(hwnd, col, pos);
+}
+
+/* The window follows the layout: its place, the corners that the style gives it, the scroll bars */
+static void panel_place(HWND hwnd, HWND after, UINT flags)
+{
+    HTHEME theme = theme_open(NULL, L"StartPanel");
+    HRGN top = NULL, body;
+    int i;
+
+    if (!startskin_get_active(STARTSKIN_TYPE_CLASSIC2) && theme)
+        GetThemeBackgroundRegion(theme, NULL, SPP_USERPANE, 0, &g_zone[ZONE_USER], &top);
+    if (top)
+    {
+        body = CreateRectRgn(0, g_zone[ZONE_USER].bottom, g_panel_size.cx, g_panel_size.cy);
+        CombineRgn(body, body, top, RGN_OR);
+        SetWindowRgn(hwnd, body, TRUE);
+        DeleteObject(top);
+    }
+    else SetWindowRgn(hwnd, NULL, TRUE);
+    if (theme) CloseThemeData(theme);
+
+    for (i = 0; i < 2; i++)
+    {
+        struct panel_column *col = &g_column[i];
+        SCROLLINFO info = { sizeof(info), SIF_ALL };
+
+        if (!column_scrolls(col))
+        {
+            if (col->bar) ShowWindow(col->bar, SW_HIDE);
+            continue;
+        }
+        if (!col->bar) col->bar = CreateWindowExW(0, WC_SCROLLBARW, NULL, WS_CHILD | WS_CLIPSIBLINGS | SBS_VERT, 0, 0, 0, 0, hwnd, NULL,
+                                                  explorer_hInstance, NULL);
+        info.nMax = col->height - 1;
+        info.nPage = col->view.bottom - col->view.top;
+        info.nPos = col->pos;
+        SetScrollInfo(col->bar, SB_CTL, &info, FALSE);
+        SetWindowPos(col->bar, NULL, col->view.right, col->view.top, GetSystemMetrics(SM_CXVSCROLL), info.nPage,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    SetWindowPos(hwnd, after, g_panel_corner.x, g_panel_corner.y - g_panel_size.cy, g_panel_size.cx, g_panel_size.cy, flags);
+}
+
+/* The user has taken an entry out of the menu, or put one in */
 static void panel_entries_changed(HWND hwnd)
 {
+    int focus = g_panel_focus, zone = focus >= 0 ? g_panel[focus].zone : 0;
+
     panel_layout();
+    panel_place(hwnd, NULL, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(hwnd, NULL, FALSE);
     NotifyWinEvent(EVENT_OBJECT_REORDER, hwnd, OBJID_CLIENT, CHILDID_SELF);
+    /* the keyboard goes on from the same place, and at the end of a list from the one before */
+    g_panel_focus = -1;
+    for (focus = min(focus, g_panel_n - 1); focus >= 0 && (!panel_selectable(focus) || g_panel[focus].zone != zone); focus--) ;
+    if (focus >= 0)
+    {
+        panel_set_focus(hwnd, focus);
+        panel_show_item(hwnd, focus);
+    }
+    panel_mouse_here(hwnd, FALSE);
 }
 
 static void show_programs_popup_menu(HWND parent, int x, int y)
@@ -3025,7 +3277,9 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         BOOL pinned = dyn && g_dyn[cmd - 4000].pinned;
         BOOL fixed = cmd == STARTMENU_CMD_INTERNET || cmd == STARTMENU_CMD_EMAIL;
 
-        AppendMenuW(menu, MF_STRING | (!locked && (dyn || fixed) ? 0 : MF_GRAYED), PCM_PIN, pinned || fixed ? L"Unpin from Start menu" : L"Pin to Start menu");
+        BOOL full = !pinned && g_pinned_n >= PANEL_MAX_PINNED;
+
+        AppendMenuW(menu, MF_STRING | (!locked && ((dyn && !full) || fixed) ? 0 : MF_GRAYED), PCM_PIN, pinned || fixed ? L"Unpin from Start menu" : L"Pin to Start menu");
         if (!fixed) AppendMenuW(menu, MF_STRING | (!locked && dyn ? 0 : MF_GRAYED), PCM_REMOVE, L"Remove &from This List");
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
         AppendMenuW(menu, MF_STRING | (dyn ? 0 : MF_GRAYED), PCM_PROPS, L"P&roperties");
@@ -3115,7 +3369,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
     }
 }
 
-/* The arrow keys, Tab, in the Start panel: items of the two columns in reading order, the footer buttons last */
+/* The arrow keys, Tab, Home, End in the Start panel: items of the two columns in reading order, the footer buttons last */
 static void panel_key_move(HWND hwnd, WPARAM key)
 {
     int i, n = g_panel_n, cur = g_panel_focus, next = cur;
@@ -3126,6 +3380,18 @@ static void panel_key_move(HWND hwnd, WPARAM key)
     if (cur < 0)
     {
         for (i = 0; i < n; i++) if (panel_selectable(i) && g_panel[i].zone == ZONE_PROG) { next = i; break; }
+    }
+    else if (key == VK_HOME || key == VK_END)
+    {
+        /* of the column; "All Programs" is the end of the first */
+        for (i = 0; i < n; i++)
+        {
+            int z = g_panel[i].zone == ZONE_MORE ? ZONE_PROG : g_panel[i].zone;
+
+            if (z != zone || !panel_selectable(i)) continue;
+            next = i;
+            if (key == VK_HOME) break;
+        }
     }
     else if (key == VK_DOWN || key == VK_UP || key == VK_TAB)
     {
@@ -3151,12 +3417,14 @@ static void panel_key_move(HWND hwnd, WPARAM key)
             for (i = 0; i < n; i++)
             {
                 int d = abs((g_panel[i].rc.top + g_panel[i].rc.bottom) / 2 - y);
-                if (panel_selectable(i) && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
+                if (panel_selectable(i) && panel_item_seen(i, NULL) && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
             }
             if (best >= 0) next = best;
         }
     }
+    if (next < 0) return;
     panel_set_focus(hwnd, next);
+    panel_show_item(hwnd, next);
 }
 
 /* the info tips of the Start panel items (strings of the Windows shell) */
@@ -3271,6 +3539,36 @@ static void open_panel_submenu(HWND hwnd, int idx)
         is_panel_submenu_item(&g_panel[g_panel_mouse])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
 }
 
+static void panel_run_item(HWND hwnd, int idx);
+
+static WCHAR panel_letter(const PANEL_ITEM *item)
+{
+    WCHAR c = panel_underlined(item);
+
+    if (!c && item->title) c = item->title[0];
+    CharUpperBuffW(&c, 1);
+    return c;
+}
+
+/* A letter, as on Windows XP: the only entry that it fits is started at once, of several the next one gets the focus.  The items are in
+ * that order already: programs, "All Programs", places, footer. */
+static void panel_type(HWND hwnd, WCHAR c)
+{
+    int i, idx, count = 0, next = -1;
+
+    CharUpperBuffW(&c, 1);
+    for (i = 1; i <= g_panel_n; i++)
+    {
+        idx = (g_panel_focus + i + g_panel_n) % g_panel_n;
+        if (!panel_selectable(idx) || panel_letter(&g_panel[idx]) != c) continue;
+        if (!count++) next = idx;
+    }
+    if (!count) return;
+    panel_set_focus(hwnd, next);
+    panel_show_item(hwnd, next);
+    if (count == 1) panel_run_item(hwnd, next);
+}
+
 /* ---- What programs that read the screen are told (startmenu_acc.c) ---- */
 
 #define WM_PANEL_RUN (WM_APP + 1)   /* the number of an item and its command */
@@ -3302,6 +3600,9 @@ BOOL startmenu_entry(int idx, struct start_entry *entry)
     memset(entry, 0, sizeof(*entry));
     if (idx < 0 || idx >= startmenu_entry_count()) return FALSE;
     entry->rc = item->rc;
+    entry->offscreen = !panel_item_seen(idx, NULL);
+    /* a half that is scrolled out does not count: programs click at the middle */
+    if (zone_column(item->zone) && !entry->offscreen) IntersectRect(&entry->rc, &entry->rc, &zone_column(item->zone)->view);
     MapWindowPoints(g_startmenu_wnd, NULL, (POINT *)&entry->rc, 2);
     if (item->sep) return TRUE;
     entry->name = item->title;
@@ -3315,11 +3616,21 @@ BOOL startmenu_entry(int idx, struct start_entry *entry)
     return TRUE;
 }
 
+int startmenu_entry_at(POINT pt)
+{
+    int i;
+
+    ScreenToClient(g_startmenu_wnd, &pt);
+    for (i = 0; i < startmenu_entry_count(); i++) if (panel_item_seen(i, &pt)) return i;
+    return -1;
+}
+
 BOOL startmenu_entry_set_focus(int idx)
 {
     if (idx < 0 || idx >= startmenu_entry_count() || !panel_selectable(idx) || g_panel_menu_open || g_panel_sub >= 0) return FALSE;
     KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
     panel_set_focus(g_startmenu_wnd, idx);
+    panel_show_item(g_startmenu_wnd, idx);
     return TRUE;
 }
 
@@ -3360,6 +3671,20 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
 
     case WM_ERASEBKGND:
         return 1;
+
+    case WM_VSCROLL:
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+        if (g_startmenu_open) panel_scroll_bar(hwnd, (HWND)lparam, LOWORD(wparam));
+        return 0;
+
+    case WM_MOUSEWHEEL:
+    {
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+        if (g_startmenu_open) panel_wheel(hwnd, (short)HIWORD(wparam), pt);
+        return 0;
+    }
 
     case WM_GETOBJECT:
         return startmenu_acc_object(hwnd, wparam, lparam);
@@ -3471,6 +3796,19 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         return 0;
     }
 
+    case WM_CONTEXTMENU:
+        /* the menu key and Shift+F10; the mouse has WM_RBUTTONUP */
+        if (g_startmenu_open && lparam == -1 && g_panel_focus >= 0)
+        {
+            POINT pt = { g_panel[g_panel_focus].rc.left + panel_scale(20), g_panel[g_panel_focus].rc.bottom - panel_scale(4) };
+
+            panel_show_item(hwnd, g_panel_focus);
+            pt.y = g_panel[g_panel_focus].rc.bottom - panel_scale(4);
+            ClientToScreen(hwnd, &pt);
+            panel_context_menu(hwnd, g_panel_focus, pt);
+        }
+        return 0;
+
     case WM_CHAR:
         /* with the search box on the taskbar, typing in the Start menu searches, like on Windows 10 and 11 */
         if (wparam > ' ' && toolbars_search_available())
@@ -3479,6 +3817,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
             toolbars_search_type((WCHAR)wparam);
             return 0;
         }
+        if (wparam > ' ' && g_startmenu_open && !g_panel_menu_open) panel_type(hwnd, wparam);
         break;
 
     case WM_KEYDOWN:
@@ -3488,7 +3827,8 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
             close_start_menu();
             return 0;
         }
-        if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT || wparam == VK_RIGHT || wparam == VK_TAB)
+        if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT || wparam == VK_RIGHT || wparam == VK_TAB ||
+            wparam == VK_HOME || wparam == VK_END)
         {
             panel_key_move(hwnd, wparam);
             return 0;
@@ -3567,17 +3907,17 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
     else
     {
         /* Two-column Windows XP Start Menu Window */
-        int width, height;
-        int x, y;
-        struct start_skin *skin = startskin_get_active(STARTSKIN_TYPE_CLASSIC2);
+        MONITORINFO mi = { sizeof(mi) };
 
+        GetMonitorInfoW(MonitorFromRect(btn_rect, MONITOR_DEFAULTTONEAREST), &mi);
+        g_panel_corner.x = btn_rect->left;
+        g_panel_corner.y = btn_rect->top;
+        /* down to the taskbar: one that hides itself or is not kept on top takes nothing from the work area */
+        g_panel_room = max(btn_rect->top - mi.rcWork.top, 0);
+        g_column[0].pos = g_column[1].pos = 0;
         panel_layout();
         g_panel_focus = g_panel_mouse = -1;
         g_panel_mouse_known = FALSE;
-        width = g_panel_size.cx;
-        height = g_panel_size.cy;
-        x = btn_rect->left;
-        y = btn_rect->top - height;
 
         if (!g_startmenu_wnd)
         {
@@ -3593,23 +3933,8 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
             g_startmenu_wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                                               STARTMENU_WND_CLASS, NULL,
                                               WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                                              x, y, width, height,
+                                              g_panel_corner.x, g_panel_corner.y - g_panel_size.cy, g_panel_size.cx, g_panel_size.cy,
                                               tray_hwnd, NULL, wc.hInstance, NULL);
-        }
-
-        {
-            HTHEME theme = theme_open(NULL, L"StartPanel");
-            HRGN top = NULL, body;
-            if (!skin && theme) GetThemeBackgroundRegion(theme, NULL, SPP_USERPANE, 0, &g_zone[ZONE_USER], &top);
-            if (top)
-            {
-                body = CreateRectRgn(0, g_zone[ZONE_USER].bottom, width, height);
-                CombineRgn(body, body, top, RGN_OR);
-                SetWindowRgn(g_startmenu_wnd, body, TRUE);
-                DeleteObject(top);
-            }
-            else SetWindowRgn(g_startmenu_wnd, NULL, TRUE);
-            if (theme) CloseThemeData(theme);
         }
 
         /* before the menu is shown: that alone can bring it to the front (Wine grants a new window one try) */
@@ -3617,7 +3942,7 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
         remember_foreground();
         g_panel_shown = TRUE;
         NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
-        SetWindowPos(g_startmenu_wnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+        panel_place(g_startmenu_wnd, HWND_TOPMOST, SWP_SHOWWINDOW);
         take_foreground(g_startmenu_wnd);
         SetFocus(g_startmenu_wnd);
 
