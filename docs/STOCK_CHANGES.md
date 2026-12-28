@@ -14510,3 +14510,13 @@ takes a path from its caller could be talked into writing where the caller may n
 - `ntdll.spec`: `ZwAssociateWaitCompletionPacket`, `ZwCancelWaitCompletionPacket`, `ZwCreateWaitCompletionPacket` and `ZwQueryWnfStateData`, which Windows exports too.
 - Test: `dlls/ntdll/tests/virtual.c` (18 failures in 64 bit and 17 in 32 bit before, none now; our own `Nt...Wex...` helpers are left out, since Windows has none), `dlls/ntdll/tests/alpc.c`
   (`test_port_information`, new; passes on Windows 11 in 64 and 32 bit). The test compares with the `ntdll.dll` in the prefix, so a prefix of an older build fails in 32 bit until it is updated.
+
+## crypt32: RSASSA-PSS signatures and all usual kinds of ECDSA (B434, Wine branch `claude/crypt32-rsa-pss`, 2026-12-28)
+
+- `dlls/crypt32/cert.c` (`CNG_GetPssPadding()`, new; `CNG_VerifySignature()`, `CNG_ImportPubKey()`): RSASSA-PSS signatures are checked with bcrypt. As on Windows 11 the hash is SHA-1, SHA-256, SHA-384 or
+  SHA-512, the mask has to be made with the same hash, the salt has the length that is given, the trailer is 1, and a key that is meant for RSASSA-PSS alone is taken as an RSA key (its own limits are not
+  looked at, and it may sign with PKCS #1 too). Keys on P-521 are imported.
+- `CNG_PrepareSignatureECC()`: the two numbers of an ECDSA signature get the length of the key, not that of the longer one.
+- `dlls/crypt32/oid.c`: RSASSA-PSS as a kind of key and of signature, `sha1ECDSA`, `sha512ECDSA`. `decode.c`: `PKCS_RSA_SSA_PSS_PARAMETERS` (75) and `szOID_RSA_SSA_PSS`; not encoded.
+  `CERT_SIGN_HASH_CNG_ALG_PROP_ID` names all of them. `include/wincrypt.h`: the constants and structures.
+- Test: `dlls/crypt32/tests/cert.c` (`test_cng_signatures`, `test_pss_parameters`, new; pass on Windows 11 in 64 and 32 bit).
