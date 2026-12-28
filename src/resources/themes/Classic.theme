@@ -43,6 +43,9 @@ InfoText=0 0 0
 InfoWindow=255 255 225
 GradientActiveTitle=166 202 240
 GradientInactiveTitle=192 192 192
+HotTrackingColor=0 0 128
+MenuHilight=10 36 106
+MenuBar=212 208 200
 
 [Control Panel\Desktop]
 Wallpaper=
