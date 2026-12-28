@@ -79,6 +79,8 @@ folders() { ls "$store" 2>/dev/null | sed -n 's/^Wex\.Staged_\([0-9]\)\..*/\1/p'
 listed() { wine wexappx list | sed -n 's/^Wex\.Staged_\([0-9]\)\..*/\1/p' | tr '\n' ' ' | sed 's/ $//'; }
 family() { wine "Z:$run/probe$1.exe" family "$fam" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/g' | paste -sd'|'; }
 package() { wine "Z:$run/probe$1.exe" package "$2"; }
+# PackageManager's searches: "manager 64 FAMILY", "manager 32 FULLNAME object"
+manager() { wine "Z:$run/probe$1.exe" "${3:-manager}" "$2" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/g; s/Wex\.Staged\.Fw_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/fw\1/g' | paste -sd'|'; }
 # into a file: a program that stays has the output open, and a pipe would wait for its end
 start() { timeout --kill-after=10s 120s "$build/wine" "Z:$run/probe64.exe" start "$fam!App" > "$run/start.txt" 2>> "$run/errors.log" < /dev/null; tr -d '\r' < "$run/start.txt" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/'; }
 running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do { tr '\0' '\n' < "${f%cmdline}environ"; } 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo x; done | wc -l; }
@@ -100,6 +102,15 @@ for w in 64 32; do
   want "the installed one, $w bit" 'path 0 staged 0 open 0' package $w "$one"
   want "the staged one, $w bit" 'path 1168 staged 0 open 1168' package $w "$two"
   want "one that is not there, $w bit" 'path 1168 staged 1168 open 1168' package $w "$three"
+done
+for w in 64 32; do
+  want "the package manager, $w bit" 'user 0: 1|all 0: 1|name 0: 1' manager $w "$fam"
+  want "the object of the installed one, $w bit" 'object 0: 1 framework 0 needs display Staged in 1' manager $w "$one" object
+  want "of the staged one, $w bit" 'object 0: none' manager $w "$two" object
+  want "of one that is not there, $w bit" 'object 0: none' manager $w "$three" object
+  want "of a name that is none, $w bit" 'object 0: none' manager $w nonsense object
+  want "the package manager's answers, $w bit (Windows 11)" 'types 0 0: 0|types 1 0: 1|types 2 0: 0|types 4 0: 0|types 8 0: 0|types 3 0: 1|types ffffffff 0: 1|no user 80070539:|another user 80070005:|empty family 80070057:|no family 0: 0|empty publisher 80070057:|publisher in small letters 0: 0|NAME in capitals 0: 1|empty full name 80070057|everybody'"'"'s, for an ordinary user 80070005:|the own ones 0: 1' \
+    manager $w "$fam" answers
 done
 want 'the list' 1 listed
 want 'the list of the staged ones' "$two" wine wexappx list --staged
@@ -148,6 +159,11 @@ put fw2 > /dev/null; want 'with it' 0 register "$four"
 note '== two versions of a framework stay beside each other'
 put fw1 > /dev/null; ffam=${fam/Wex.Staged_/Wex.Staged.Fw_}
 want 'both are there' 'get 0: 2' eval 'wine "Z:$run/probe64.exe" family "$ffam" | head -1 | sed "s/Wex.Staged.Fw[^ ]*/x/g; s/ x x$/ 2/"'
+for w in 64 32; do
+  want "the package manager gives both, $w bit" 'user 0: fw1 fw2|all 0: fw1 fw2|name 0: fw1 fw2' eval 'manager $w "$ffam" | sed "s/fw2 fw1/fw1 fw2/g"'
+  want "a framework, $w bit" 'object 0: fw2 framework 1 needs display Staged in fw2' manager $w "$fw" object
+  want "what the application needs, $w bit" 'object 0: 4 framework 0 needs fw2 display Staged in 4' manager $w "$four" object
+done
 want 'the application that needs one starts' 'start 4' start
 
 note '== an update is cut off'
@@ -158,6 +174,7 @@ for s in '1:1 (2):1:1 (2)' '2:1 (2):1:1 (2)' '3:1 2 (2):2:2' '4:1 2:2:2' '5:2:2:
   want "step $n" 99 cut_off "$n" register "$two"
   want "step $n: the records" "$records" versions
   for w in 64 32; do want "step $n: the family, $w bit" "get 0: $counts|find 0: $counts" family $w; done
+  want "step $n: the package manager" "user 0: $counts|all 0: $counts|name 0: $counts" manager 64 "$fam"
   want "step $n: the list" "$counts" listed
   [ -n "${STAGED_OLD_SERVER:-}" ] || want "step $n: what starts" "start $counts" start
   menu
