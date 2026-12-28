@@ -14553,5 +14553,6 @@ takes a path from its caller could be talked into writing where the caller may n
 - `dlls/shell32/recyclebin.c` (`trash_file`): when the record beside a deleted file cannot be written (the Recycle Bin's folder is gone, the name is too long with
   its ending) the file stayed where it was, and the caller was told that it was deleted. Now the shell asks whether to delete it for good, as for a file that cannot be moved there.
 - Left as it was: a file that a copy replaced does not come back; a folder on another file system cannot go to the Recycle Bin, a second question says so.
+- The list costs two paths for each file, for ten operations, as long as the program runs (some hundred thousand files are about 100 MB). There is no limit yet.
 - Test: `scripts/wexbuild-root/undo-files.sh`.
 
