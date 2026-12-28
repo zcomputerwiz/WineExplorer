@@ -14328,3 +14328,15 @@ takes a path from its caller could be talked into writing where the caller may n
 - Not changed: a window that is directly behind a topmost one already stays as it is (Wine's own test expects that; Windows 11 marks a visible one), `HWND_BOTTOM`, and a popup behind another
   program's window (BINT-147), and `HWND_NOTOPMOST` for a popup without the mark, which on Windows 11 can take it from the popup beside it.
 - Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
+
+## server: what a confined token never opens through the server (sandbox, Wine branch `claude/sandbox-fdchecks-1278-wine`, 2026-12-27, local only)
+
+- `server/fd.c` (`confined_special_file`, called from `confined_open_prepare`; `open_fd`): for every confined token (Low, AppContainer, restricted), without
+  a switch: no file of procfs (by `fstatfs`, also as a name's folder), no character or block device but `/dev/null`, `zero`, `random` and `urandom`, no name
+  whose lookup with `RESOLVE_NO_MAGICLINKS` (`openat2`) does not lead to the pinned file (every error refuses but `ENOSYS`, and `EACCES`/`EPERM` in session 0,
+  whose server opens by `sysrun_open`), and no socket file. `server/sysrun.c`, `sysrun.h`: `sysrun_fs_type()` and `SYSRUN_FS_*`, shared with session 0's
+  link check (`is_owner_known`). The folder of a new entry gets the same question about magic links; the target of a rename or a hard link is
+  judged by its folder's rights only. When the second lookup finds another object or none (a program replacing its file), the open is tried in four
+  rounds at most (three new starts), each from the rights asked for, then refuses. Probe: `tests/sandbox/sdc-probe.c` (rows R19, R89-R99).
+- **Not a sandbox.** Without the kernel's walls (sandbox step c) this closes the way through Wine's own calls only: a confined program that makes
+  Linux system calls itself is still a process of the same user and reaches these files directly.
