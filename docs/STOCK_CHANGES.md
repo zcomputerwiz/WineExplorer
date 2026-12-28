@@ -5473,6 +5473,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/shell32` (`shlview.c`, `shell32.rc`, `shell32.rgs`, `shfldr_fs.c`, `shfldr_mycomp.c`, `shellpath.c`, `shell32_classes.idl`) | My Computer lists XP's Files Stored on This Computer (Shared Documents, a new namespace folder with XP's CLSID {59031A47-...}, and My Documents named "<user>'s Documents"), then its drives in XP's groups: Hard Disk Drives, Devices with Removable Storage, Network Drives, Other; drives and folders have no detail lines in Tiles. The folder's `Initialize` takes the CLSID from the last item of its pidl, so My Computer\My Documents gets its path without asking My Computer (which bound it again, a stack overflow) | always |
 | `dlls/shell32` (`shlview_cmenu.c`, `shell32.rc`), `dlls/comctl32` (`comctl32.rc`) | file Properties as XP: "test Properties" title (comctl32's PSH_PROPTITLE caption "%s Properties"), Type of file, Opens with (registered program name) and Change... (Open With, always), Size and Size on disk with exact bytes, XP date format, Read-only; the page keeps its icons | always |
 | `dlls/shell32` (`shfldr_fs.c`, `changenotify.c`) | drag and drop: a folder item is its own drop target (files take none); Drop moves, copies or makes shortcuts (CF_HDROP from the shell or other programs) with XP's default effect (move on the same drive, else copy; Ctrl copies, Shift moves, Ctrl+Shift links), undoable; change notifications of a rename or move reach the watchers of either item's folder | always |
+| `dlls/shell32` (`filedrop.c`, new; `shfldr_fs.c`, `shfldr_desktop.c`, `shfldr_mycomp.c`, `recyclebin.c`, `shlview.c`, `dataobject.c`, `shell32.rc`) | drag and drop, the rest of XP's rules (OS-201): the desktop folder and drives have the drop target of their folder, the Recycle Bin has one (no question; for good with Shift); the right button's menu (Copy Here, Move Here, Create Shortcuts Here, Cancel); a folder is not dropped in itself; the files are copied on a thread of their own, a failure is told in a message; a whole drive becomes only a shortcut, the Recycle Bin refuses it; without a key an effect that the source allows is taken when it does not allow the default; `undo.c` keeps what it records for each thread; the shell's data object has `IAsyncOperation` and, from a folder window, where the items lay (`CFSTR_SHELLIDLISTOFFSET`); a drop on a document goes to its folder, the item that would get the files is marked, and a move has the plain arrow. The effect of a finished move is NONE, or the source would delete the files again. Test: `scripts/wexbuild-root/x11-desktop-drag.sh` | always |
 | `dlls/shell32` (`shlview.c`) | the view watches its folder on disk (FindFirstChangeNotification) and takes the folder's items again when other programs change it: new items at the end, gone ones removed, the selection kept | always |
 | `dlls/shell32` (`new_menu.c`), `loader/wine.inf.in` | New > Shortcut: ShellNew Command handlers (HKCR\.lnk\ShellNew "rundll32.exe appwiz.cpl,NewLinkHere %1") come after Folder, before the separator | always |
 | `dlls/appwiz.cpl` (`createlink.c`, new; `appwiz.rc`, `appwiz.cpl.spec`, `shortcut.bmp`) | NewLinkHere(A/W): Windows XP's Create Shortcut wizard (location with Browse..., then the name; .lnk for items, .url for Internet addresses); the picture is XP's from the resource pack, else ReactOS' | always |
@@ -14552,7 +14553,22 @@ takes a path from its caller could be talked into writing where the caller may n
   is there again, the files go back into it, no longer into a folder in it.
 - `dlls/shell32/recyclebin.c` (`trash_file`): when the record beside a deleted file cannot be written (the Recycle Bin's folder is gone, the name is too long with
   its ending) the file stayed where it was, and the caller was told that it was deleted. Now the shell asks whether to delete it for good, as for a file that cannot be moved there.
+- Measured on XP by the Orchestrator, 2026-12-28. Ours differs on purpose, please do not "correct" it: each difference loses less than XP does.
+  - Undo Copy deletes for good on XP, not to the Recycle Bin. Ours: to the Recycle Bin.
+  - A file that was added to the copied folder since is deleted with it on XP ("... remove the folder 'x' and all its contents?"). Ours: it stays, and so does its folder.
+  - A folder copied or moved over one of the same name cannot be undone on XP: "&Undo	Ctrl+Z" is gray then. Ours takes back the files that were made.
+  - The same on both: a replaced file does not come back, without a word; a file that was moved over another goes back without a question; after "No" to one file, Undo Copy
+    takes back the other only.
 - Left as it was: a file that a copy replaced does not come back; a folder on another file system cannot go to the Recycle Bin, a second question says so.
 - The list costs two paths for each file, for ten operations, as long as the program runs (some hundred thousand files are about 100 MB). There is no limit yet.
 - Test: `scripts/wexbuild-root/undo-files.sh`.
+
+## shell32: "No" to "replace it?" leaves out one file (BINT-177, Wine branch `claude/copy-skip`, 2026-12-28)
+
+- `dlls/shell32/shlfileop.c`: "No" ended the whole copy or move with the error 0x75, like "Cancel". Now that one file or folder is left out, the rest is done and `SHFileOperation`
+  returns 0 without `fAnyOperationsAborted`. "Cancel" and the window's close button return `ERROR_CANCELLED` (0x4c7) with `fAnyOperationsAborted`. Measured on Windows 11 ("Skip this file", Esc);
+  XP goes on after "No" as well.
+- The question for one folder, or for a name with `*`, has "Yes to All" and "Cancel" as for several files, because each file in it can be asked about.
+- Test: `scripts/wexbuild-root/copy-skip.sh`.
+
 

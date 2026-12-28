@@ -183,6 +183,39 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
+/* The files get the keyboard; the Search Results when they are shown in place of the files. The folder is behind them then, a
+ * window without room but not hidden, and must not have it: Delete would act on files that nobody sees */
+void browser_focus_files(explorer_info *info)
+{
+    if (search_ui_results_visible(info->search)) search_ui_focus(info->search);
+    else if (categories_take_focus(info)) return;     /* Control Panel's page is over its icons */
+    else if (info->view_window && IsWindowVisible(info->view_window)) SetFocus(info->view_window);
+}
+
+/* Whether hwnd is a control of this window that the user can see. A window that only holds controls is none: it gets the keyboard
+ * when the control in it that had it is destroyed, as in the Search Companion */
+static BOOL can_have_focus(explorer_info *info, HWND hwnd)
+{
+    if (!hwnd || !IsChild(info->main_window, hwnd) || !IsWindowVisible(hwnd)) return FALSE;
+    if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) return FALSE;
+    return (!search_ui_results_visible(info->search) && !categories_visible(info)) ||
+           (hwnd != info->view_window && !IsChild(info->view_window, hwnd));
+}
+
+/* The window itself has no use for the keyboard: the control that had it last gets it back, or else the files */
+static void give_focus(explorer_info *info)
+{
+    if (can_have_focus(info, info->last_focus) && IsWindowEnabled(info->last_focus)) SetFocus(info->last_focus);
+    else browser_focus_files(info);
+}
+
+/* To be called when a control may have gone that had the keyboard: the files of the folder before, the search or a part of it.
+ * Not when another window is active: SetFocus() would bring this one to the front */
+void browser_check_focus(explorer_info *info)
+{
+    if (GetActiveWindow() == info->main_window && !can_have_focus(info, GetFocus())) browser_focus_files(info);
+}
+
 static void watch_view(explorer_info *info, IShellView *view)
 {
     HWND hwnd;
@@ -191,6 +224,7 @@ static void watch_view(explorer_info *info, IShellView *view)
     if (info->view_window && info->view_window != hwnd)
         RemoveWindowSubclass(info->view_window, view_notify_proc, 1);
     info->view_window = SetWindowSubclass(hwnd, view_notify_proc, 1, (DWORD_PTR)info) ? hwnd : NULL;
+    browser_check_focus(info);
     browser_queue_update(info);
 }
 
@@ -555,6 +589,7 @@ void browser_search(explorer_info *info, BOOL show)
     }
     else search_ui_show_pane(info->search, show);
     relayout_window(info);
+    browser_check_focus(info);
     browser_update_ui(info);
 }
 
@@ -566,6 +601,7 @@ void browser_exit_search(explorer_info *info)
     info->search = NULL;
     show_title(info);
     relayout_window(info);
+    browser_check_focus(info);
     browser_update_ui(info);
 }
 
@@ -618,6 +654,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
+    browser_check_focus(This->info);
     return S_OK;
 }
 
@@ -719,6 +756,57 @@ static IShellFolder *get_starting_shell_folder(WCHAR *path)
     }
     IShellFolder_Release(desktop);
     return folder;
+}
+
+/* A copy goes on when its window is closed: the shell's threads hold the process (SHCreateThread, CTF_PROCESS_REF) */
+void WINAPI SetProcessReference(IUnknown *obj);
+
+static struct
+{
+    IUnknown iface;
+    LONG refs;
+    HANDLE idle;
+} process;
+
+static HRESULT WINAPI process_QueryInterface(IUnknown *iface, REFIID iid, void **out)
+{
+    *out = IsEqualGUID(iid, &IID_IUnknown) ? iface : NULL;
+    if (*out) IUnknown_AddRef(iface);
+    return *out ? S_OK : E_NOINTERFACE;
+}
+
+static ULONG WINAPI process_AddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&process.refs);
+}
+
+static ULONG WINAPI process_Release(IUnknown *iface)
+{
+    LONG refs = InterlockedDecrement(&process.refs);
+
+    if (!refs) SetEvent(process.idle);
+    return refs;
+}
+
+static const IUnknownVtbl process_vtbl = { process_QueryInterface, process_AddRef, process_Release };
+
+static void hold_process(void)
+{
+    if (!(process.idle = CreateEventW(NULL, TRUE, FALSE, NULL))) return;
+    process.iface.lpVtbl = &process_vtbl;
+    process.refs = 1;
+    SetProcessReference(&process.iface);
+}
+
+static void wait_for_shell_threads(void)
+{
+    MSG msg;
+
+    if (!process.idle) return;
+    SetProcessReference(NULL);
+    process_Release(&process.iface);
+    while (MsgWaitForMultipleObjects(1, &process.idle, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
 }
 
 static void make_explorer_window(parameters_struct *params)
@@ -871,6 +959,7 @@ static void make_explorer_window(parameters_struct *params)
     UpdateWindow(info->main_window);
     IExplorerBrowserEvents_Release(events);
 
+    hold_process();
     while (GetMessageW(&msg, NULL, 0, 0))
     {
         /* F3 and Ctrl+F open the Search Companion, like in Windows Explorer */
@@ -884,6 +973,7 @@ static void make_explorer_window(parameters_struct *params)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    wait_for_shell_threads();
 }
 
 static void update_window_size(explorer_info *info, int height, int width)
@@ -1045,9 +1135,6 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         browser = info->browser;
     switch(uMsg)
     {
-    case WM_SETFOCUS:
-        if (info && categories_take_focus(info)) return 0;
-        break;
     case WM_BROWSER_FOLDER_CHANGED:
         if (info)
         {
@@ -1072,6 +1159,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
             break;
         }
         relayout_window(info);
+        browser_check_focus(info);
         browser_queue_update(info);
         break;
     case WM_DESTROY:
@@ -1163,6 +1251,18 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (info) show_title(info);
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    case WM_ACTIVATE:
+        if (!info) return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+        if (LOWORD(wParam) == WA_INACTIVE)
+        {
+            HWND focus = GetFocus();
+            info->last_focus = focus && IsChild(hwnd, focus) ? focus : NULL;
+        }
+        else if (!HIWORD(wParam)) give_focus(info);     /* not minimized */
+        break;
+    case WM_SETFOCUS:
+        if (info) give_focus(info);
+        break;
     case WM_COPYDATA:
         return handle_copydata(info, (const COPYDATASTRUCT *)lParam);
     default:

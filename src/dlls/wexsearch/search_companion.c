@@ -1833,6 +1833,17 @@ int search_ui_result_count(SEARCH_UI *ui, BOOL selected)
     return ui ? search_results_count(ui->results, selected) : 0;
 }
 
+void search_ui_focus(SEARCH_UI *ui)
+{
+    HWND hwnd = NULL;
+
+    if (!ui) return;
+    if (ui->pane_visible && (!ui->results_visible || !search_results_count(ui->results, FALSE)))
+        hwnd = GetNextDlgTabItem(ui->pane, NULL, FALSE);
+    if (!hwnd && ui->results_visible) hwnd = ui->results;   /* passes it on to its list */
+    if (hwnd) SetFocus(hwnd);
+}
+
 void search_ui_show_pane(SEARCH_UI *ui, BOOL show)
 {
     if (ui->pane_visible == show) return;

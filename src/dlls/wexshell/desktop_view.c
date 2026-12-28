@@ -47,6 +47,7 @@
 #include "wextheme.h"
 #include <wincodec.h>
 #include "desktop_pictures.h"
+#include "desktop_drag.h"
 #include "desktop_view.h"
 #include "shell_dpi.h"
 #include "linux_windows.h"
@@ -971,19 +972,184 @@ static BOOL place_is_taken(const RECT *bounds, const struct item_place *places, 
     return FALSE;
 }
 
+/* Files that were dropped on an empty place. Their icons come later, with the next look at the folder, perhaps with another name
+ * ("Copy of a.txt", "Shortcut to a"), and go where the mouse was. */
+static struct
+{
+    WCHAR (*names)[MAX_PATH];   /* without extensions */
+    POINT *places;              /* where the mouse wants them, still beside the cells */
+    int count;
+    ULONGLONG until;
+} expected;
+
+static void forget_expected_files(void)
+{
+    free(expected.names);
+    free(expected.places);
+    memset(&expected, 0, sizeof(expected));
+}
+
+void desktop_view_expect_files(IDataObject *data, POINT pt)
+{
+    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM medium;
+    int i, count;
+
+    forget_expected_files();
+    if (FAILED(IDataObject_GetData(data, &format, &medium))) return;
+    count = DragQueryFileW(medium.hGlobal, ~0u, NULL, 0);
+    if (count > 0)
+    {
+        expected.names = calloc(count, sizeof(*expected.names));
+        expected.places = calloc(count, sizeof(*expected.places));
+    }
+    if (!expected.names || !expected.places)
+    {
+        ReleaseStgMedium(&medium);
+        forget_expected_files();
+        return;
+    }
+    for (i = 0; i < count; i++)
+    {
+        SHFILEINFOW info;
+
+        DragQueryFileW(medium.hGlobal, i, expected.names[i], MAX_PATH);
+        if (PathIsRootW(expected.names[i]) && SHGetFileInfoW(expected.names[i], 0, &info, sizeof(info), SHGFI_DISPLAYNAME))
+        {
+            /* a drive: only a shortcut is made of it, "Shortcut to Local Disk (E)" */
+            WCHAR *to = expected.names[i];
+            const WCHAR *from;
+
+            for (from = info.szDisplayName; *from; from++) if (!wcschr(L"\\/:*?\"<>|", *from)) *to++ = *from;
+            *to = 0;
+        }
+        else
+        {
+            PathStripPathW(expected.names[i]);
+            PathRemoveExtensionW(expected.names[i]);
+        }
+        /* one below the other, when the program does not say more */
+        expected.places[i].x = pt.x - g_desktop_view.grid_cx / 2;
+        expected.places[i].y = pt.y - g_desktop_view.icon_size / 2 + i * g_desktop_view.grid_cy;
+    }
+    ReleaseStgMedium(&medium);
+
+    /* the pattern they had in the folder's window, from the mouse, in pixels at the system's icon spacing */
+    format.cfFormat = RegisterClipboardFormatW(CFSTR_SHELLIDLISTOFFSETW);
+    if (SUCCEEDED(IDataObject_GetData(data, &format, &medium)))
+    {
+        const POINT *offsets = GlobalLock(medium.hGlobal);
+
+        for (i = 0; offsets && i < count && (i + 2) * sizeof(*offsets) <= GlobalSize(medium.hGlobal); i++)
+        {
+            expected.places[i].x = pt.x + MulDiv(offsets[i + 1].x, g_desktop_view.grid_cx, max(1, GetSystemMetrics(SM_CXICONSPACING)));
+            expected.places[i].y = pt.y + MulDiv(offsets[i + 1].y, g_desktop_view.grid_cy, max(1, GetSystemMetrics(SM_CYICONSPACING)));
+        }
+        if (offsets) GlobalUnlock(medium.hGlobal);
+        ReleaseStgMedium(&medium);
+    }
+    expected.count = count;
+    expected.until = GetTickCount64() + 10 * 60 * 1000;   /* a large copy takes its time */
+}
+
+/* into the nearest cell, or when that is taken into the next free one below it and then in the next columns */
+static BOOL place_expected_item(DESKTOP_ITEM *item, POINT pos, const struct item_place *places, const BOOL *placed)
+{
+    int k, col, row, first_col, first_row, cols, rows;
+    POINT base = { 0 };
+    MONITORINFO info;
+    RECT work, cell;
+
+    if (g_desktop_view.host_monitors)
+    {
+        get_place_monitor(pos, &info);
+        work = info.rcWork;
+        base.x = info.rcMonitor.left;
+        base.y = info.rcMonitor.top;
+    }
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    pos.x = max(base.x, min(pos.x, work.right - g_desktop_view.grid_cx));
+    pos.y = max(base.y, min(pos.y, work.bottom - g_desktop_view.grid_cy));
+    cols = max(1, (work.right - base.x) / g_desktop_view.grid_cx);
+    rows = max(1, (work.bottom - base.y) / g_desktop_view.grid_cy);
+    first_col = min(cols - 1, (pos.x - base.x + g_desktop_view.grid_cx / 2) / g_desktop_view.grid_cx);
+    first_row = min(rows - 1, (pos.y - base.y + g_desktop_view.grid_cy / 2) / g_desktop_view.grid_cy);
+
+    for (k = g_desktop_view.align_to_grid ? 0 : -1; k < cols * rows; k++)
+    {
+        if (k >= 0)
+        {
+            col = (first_col + (first_row + k) / rows) % cols;
+            row = (first_row + k) % rows;
+            pos.x = base.x + col * g_desktop_view.grid_cx;
+            pos.y = base.y + row * g_desktop_view.grid_cy;
+        }
+        SetRect(&cell, pos.x, pos.y, pos.x + g_desktop_view.grid_cx, pos.y + g_desktop_view.grid_cy);
+        if (place_is_taken(&cell, places, placed, FALSE)) continue;
+        item->pos = pos;
+        item->base = base;
+        item->grid_x = (pos.x - base.x) / g_desktop_view.grid_cx;
+        item->grid_y = (pos.y - base.y) / g_desktop_view.grid_cy;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* The file itself, or what was made of it: "Copy of NAME", "Copy (2) of NAME", "Shortcut to NAME" */
+static BOOL is_expected(const WCHAR *path, const WCHAR *name)
+{
+    WCHAR file[MAX_PATH];
+    int len, expected_len = lstrlenW(name);
+
+    if (!expected_len) return FALSE;
+    lstrcpynW(file, PathFindFileNameW(path), ARRAY_SIZE(file));
+    PathRemoveExtensionW(file);
+    len = lstrlenW(file);
+    if (len < expected_len || lstrcmpiW(file + len - expected_len, name)) return FALSE;
+    return len == expected_len || file[len - expected_len - 1] == ' ';
+}
+
+static BOOL place_expected_items(const struct item_place *places, BOOL *placed, int old_count)
+{
+    BOOL found = FALSE;
+    int i, j, left = 0;
+
+    if (!expected.count) return FALSE;
+    if (GetTickCount64() > expected.until)
+    {
+        forget_expected_files();
+        return FALSE;
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (placed[i] || places[i].order < old_count || item->type == DESKTOP_ITEM_NAMESPACE) continue;
+        for (j = 0; j < expected.count; j++)
+            if (is_expected(item->target_path, expected.names[j])) break;
+        if (j == expected.count) continue;
+        expected.names[j][0] = 0;
+        if (place_expected_item(item, expected.places[j], places, placed)) placed[i] = found = TRUE;
+    }
+    for (j = 0; j < expected.count; j++) if (expected.names[j][0]) left++;
+    if (!left) forget_expected_files();
+    return found;
+}
+
 /* Icons are where the user has put them, and still selected: those shown before stay where they are, others go to their stored
  * place, whenever their folder has been read, and new ones to the first free cells. An icon that was only given its cell makes room
  * for one whose stored place that is. */
-static void place_items(DESKTOP_ITEM **old, int old_count)
+static BOOL place_items(DESKTOP_ITEM **old, int old_count)
 {
     BOOL same_grid = g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy;
     int i, j, count = g_desktop_view.item_count, reserved_count;
     struct item_place *places;
-    BOOL *placed, new_stored = FALSE;
+    BOOL *placed, new_stored = FALSE, dropped = FALSE;
     RECT *reserved;
     POINT grid;
 
-    if (count <= 0) return;
+    if (count <= 0) return FALSE;
     places = calloc(count, sizeof(*places));
     placed = calloc(count, sizeof(*placed));
     if (!places || !placed) goto done;
@@ -1024,10 +1190,12 @@ static void place_items(DESKTOP_ITEM **old, int old_count)
         keep_place(g_desktop_view.items[i], before);
         placed[i] = TRUE;
     }
+    /* those that have just been dropped here, whatever place a file of that name had before */
+    dropped = place_expected_items(places, placed, old_count);
     /* those that come with a stored place */
     for (i = 0; i < count; i++)
     {
-        if (places[i].old || !places[i].stored) continue;
+        if (placed[i] || places[i].old || !places[i].stored) continue;
         SetRect(&g_desktop_view.items[i]->bounds, places[i].place.x, places[i].place.y,
                 places[i].place.x + g_desktop_view.grid_cx, places[i].place.y + g_desktop_view.grid_cy);
         if (!place_is_taken(&g_desktop_view.items[i]->bounds, places, placed, TRUE))
@@ -1049,6 +1217,7 @@ static void place_items(DESKTOP_ITEM **old, int old_count)
 done:
     free(places);
     free(placed);
+    return dropped;
 }
 
 /* The picture an item had stays until the new one has come, when the file is as it was. A picture that is still waited for is not asked
@@ -1146,6 +1315,7 @@ static void show_desktop_listings(void)
 {
     DESKTOP_ITEM **old_items;
     int row = 0, col = 0, old_count, i;
+    BOOL dropped;
 
     g_desktop_view.hover_index = -1;
     /* the items are made anew: a press or a drag of one of them ends here */
@@ -1201,10 +1371,11 @@ static void show_desktop_listings(void)
         list->asked = TRUE;
     }
 
-    place_items(old_items, old_count);
+    dropped = place_items(old_items, old_count);
     g_desktop_view.placed_cx = g_desktop_view.grid_cx;
     g_desktop_view.placed_cy = g_desktop_view.grid_cy;
     free_items(old_items, old_count);
+    if (dropped) save_positions();
     InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
@@ -1522,6 +1693,155 @@ void desktop_view_align_to_grid(void)
 
     if (g_desktop_view.hwnd)
         InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+}
+
+/* The selected icons are dragged by one of them */
+static void begin_item_drag(int index, POINT pt, BOOL right)
+{
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        item->dragged = item->selected;
+        item->drag_from = item->pos;
+    }
+    g_desktop_view.drag_active = TRUE;
+    g_desktop_view.drag_right = right;
+    g_desktop_view.drag_moved = FALSE;
+    g_desktop_view.dragged_index = index;
+    g_desktop_view.drag_start = pt;
+}
+
+static void end_item_drag(void)
+{
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++) g_desktop_view.items[i]->dragged = FALSE;
+    g_desktop_view.drag_active = FALSE;
+}
+
+static void place_dragged_items(int dx, int dy)
+{
+    BOOL changed = FALSE;
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (!item->dragged || (item->pos.x == item->drag_from.x + dx && item->pos.y == item->drag_from.y + dy)) continue;
+        item->pos.x = item->drag_from.x + dx;
+        item->pos.y = item->drag_from.y + dy;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        changed = TRUE;
+    }
+    if (changed) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
+}
+
+void desktop_view_move_dragged(POINT pt)
+{
+    place_dragged_items(pt.x - g_desktop_view.drag_start.x, pt.y - g_desktop_view.drag_start.y);
+}
+
+void desktop_view_return_dragged(void)
+{
+    place_dragged_items(0, 0);
+}
+
+void desktop_view_put_dragged(void)
+{
+    DESKTOP_ITEM **dragged = calloc(g_desktop_view.item_count + 1, sizeof(*dragged));
+    int i, j, count = 0;
+
+    if (!dragged) return;
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        if (!g_desktop_view.items[i]->dragged) continue;
+        dragged[count++] = g_desktop_view.items[i];
+        g_desktop_view.items[i]->displaced = g_desktop_view.items[i]->dragged = FALSE;
+    }
+    if (g_desktop_view.auto_arrange)
+    {
+        /* each by where it was dropped: arranging moves those that come later, too */
+        POINT *pos = calloc(count + 1, sizeof(*pos));
+
+        for (i = 0; pos && i < count; i++) pos[i] = dragged[i]->pos;
+        for (i = 0; pos && i < count; i++)
+        {
+            for (j = 0; g_desktop_view.items[j] != dragged[i]; j++) {}
+            dragged[i]->pos = pos[i];
+            insert_dropped_item(j);
+        }
+        free(pos);
+    }
+    else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+    free(dragged);
+    if (count) save_positions();
+    InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
+}
+
+/* Files can be dropped in other windows as well. The special folders stay on the desktop, and so do files that are dragged together
+ * with one. Returns FALSE when the icons are only moved about. */
+static BOOL drag_selected_files(HWND hwnd)
+{
+    WCHAR (*paths)[MAX_PATH], folder[MAX_PATH], parent[MAX_PATH];
+    int i, count = 0;
+    BOOL ret = FALSE;
+    POINT *offsets;
+
+    paths = calloc(g_desktop_view.item_count, sizeof(*paths));
+    offsets = calloc(g_desktop_view.item_count + 1, sizeof(*offsets));
+    if (!paths || !offsets)
+    {
+        free(paths);
+        free(offsets);
+        return FALSE;
+    }
+    offsets[0] = g_desktop_view.drag_start;
+    lstrcpynW(folder, g_desktop_view.items[g_desktop_view.dragged_index]->target_path, ARRAY_SIZE(folder));
+    PathRemoveFileSpecW(folder);
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (g_desktop_view.items[i]->dragged && g_desktop_view.items[i]->type == DESKTOP_ITEM_NAMESPACE) break;
+    if (i == g_desktop_view.item_count)
+    {
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+            if (!item->dragged) continue;
+            lstrcpynW(parent, item->target_path, ARRAY_SIZE(parent));
+            PathRemoveFileSpecW(parent);
+            /* a drag has the files of one folder: not those of all users with the user's own */
+            if (!same_name(parent, folder))
+            {
+                item->dragged = FALSE;
+                continue;
+            }
+            lstrcpyW(paths[count++], item->target_path);
+            offsets[count].x = MulDiv(item->pos.x - g_desktop_view.drag_start.x, GetSystemMetrics(SM_CXICONSPACING), g_desktop_view.grid_cx);
+            offsets[count].y = MulDiv(item->pos.y - g_desktop_view.drag_start.y, GetSystemMetrics(SM_CYICONSPACING), g_desktop_view.grid_cy);
+        }
+        ret = desktop_drag_files(hwnd, paths, offsets, count);
+    }
+    free(paths);
+    free(offsets);
+    return ret;
+}
+
+void desktop_view_mark_drop_item(const WCHAR *path)
+{
+    BOOL changed = FALSE;
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        BOOL here = path && !wcscmp(g_desktop_view.items[i]->target_path, path);
+        if (here == g_desktop_view.items[i]->drop_here) continue;
+        g_desktop_view.items[i]->drop_here = here;
+        changed = TRUE;
+    }
+    if (changed) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
 }
 
 /* The monitor of an item is gone or has become smaller: the item goes to the first free cell of the primary monitor. */
@@ -1983,13 +2303,14 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     BOOL focus = !fg || GetAncestor(fg, GA_ROOT) == GetAncestor(g_desktop_view.hwnd, GA_ROOT);
     BOOL underline = g_desktop_view.single_click && underline_font &&
                      (g_desktop_view.underline_mode == 0 || hovered);
+    BOOL selected = item->selected || item->drop_here;
     HFONT old_font;
 
-    item_layout(hdc, item, font, item->selected, &icon_rc, &label_rc);
+    item_layout(hdc, item, font, selected, &icon_rc, &label_rc);
 
     if (item->icon)
     {
-        if (item->selected)
+        if (selected)
             draw_icon_tinted(hdc, item->icon, icon_rc.left, icon_rc.top, g_desktop_view.icon_size,
                              GetSysColor(focus ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
         else
@@ -2000,7 +2321,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     SetBkMode(hdc, TRANSPARENT);
     text_rc = label_rc;
 
-    if (item->selected)
+    if (selected)
     {
         RECT back = label_rc;
         InflateRect(&back, view_scale(2), view_scale(1));
@@ -2049,7 +2370,7 @@ static BOOL item_hit(HDC hdc, DESKTOP_ITEM *item, HFONT font, POINT pt)
 }
 
 /* topmost item under a screen point, or -1 */
-static int item_at(HWND hwnd, POINT pt)
+static int find_item_at(HWND hwnd, POINT pt, BOOL dragged_too)
 {
     HDC hdc;
     HFONT font;
@@ -2059,10 +2380,21 @@ static int item_at(HWND hwnd, POINT pt)
     hdc = GetDC(hwnd);
     font = create_label_font();
     for (i = g_desktop_view.item_count - 1; i >= 0 && found < 0; i--)
-        if (item_hit(hdc, g_desktop_view.items[i], font, pt)) found = i;
+        if ((dragged_too || !g_desktop_view.items[i]->dragged) && item_hit(hdc, g_desktop_view.items[i], font, pt)) found = i;
     DeleteObject(font);
     ReleaseDC(hwnd, hdc);
     return found;
+}
+
+static int item_at(HWND hwnd, POINT pt)
+{
+    return find_item_at(hwnd, pt, TRUE);
+}
+
+const DESKTOP_ITEM *desktop_view_drop_item(POINT pt)
+{
+    int i = find_item_at(g_desktop_view.hwnd, pt, FALSE);
+    return i < 0 ? NULL : g_desktop_view.items[i];
 }
 
 void desktop_view_paint(HDC hdc, const RECT *clip_rect)
@@ -2161,7 +2493,7 @@ static void probe_desktop_path(void *arg)
     probe->answered = TRUE;
 }
 
-static BOOL desktop_path_answers(const WCHAR *path, BOOL check_link)
+BOOL desktop_path_answers(const WCHAR *path, BOOL check_link)
 {
     struct path_job *job;
     struct desktop_probe *probe = calloc(1, sizeof(*probe));
@@ -2979,16 +3311,16 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         if (hit_idx != -1)
         {
-            /* Item clicked */
-            for (i = 0; i < g_desktop_view.item_count; i++)
-                g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit_idx);
+            /* Item clicked; the others that are selected are dragged with it */
+            BOOL keep = g_desktop_view.items[hit_idx]->selected;
 
-            g_desktop_view.drag_active = TRUE;
-            g_desktop_view.dragged_index = hit_idx;
-            g_desktop_view.drag_start = pt;
-            g_desktop_view.drag_moved = FALSE;
-            g_desktop_view.drag_offset.x = pt.x - g_desktop_view.items[hit_idx]->pos.x;
-            g_desktop_view.drag_offset.y = pt.y - g_desktop_view.items[hit_idx]->pos.y;
+            for (i = 0; i < g_desktop_view.item_count; i++)
+            {
+                if (!keep) g_desktop_view.items[i]->selected = (i == hit_idx);
+                g_desktop_view.items[i]->focused = (i == hit_idx);
+            }
+
+            begin_item_drag(hit_idx, pt, FALSE);
         }
         else
         {
@@ -3006,6 +3338,22 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         return 0;
     }
 
+    case WM_RBUTTONDOWN:
+    {
+        POINT pt = view_point(lparam);
+        int i, hit = item_at(hwnd, pt);
+
+        if (hit < 0 || g_desktop_view.drag_active || g_desktop_view.marquee_active) return 0;
+        SetFocus(hwnd);
+        if (!g_desktop_view.items[hit]->selected)
+            for (i = 0; i < g_desktop_view.item_count; i++)
+                g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit);
+        SetCapture(hwnd);
+        begin_item_drag(hit, pt, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+
     case WM_MOUSEMOVE:
     {
         POINT pt = view_point(lparam);
@@ -3018,13 +3366,21 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0 && g_desktop_view.dragged_index < g_desktop_view.item_count)
         {
-            DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
-            if (abs(pt.x - g_desktop_view.drag_start.x) >= GetSystemMetrics(SM_CXDRAG) ||
-                abs(pt.y - g_desktop_view.drag_start.y) >= GetSystemMetrics(SM_CYDRAG)) g_desktop_view.drag_moved = TRUE;
-            item->pos.x = pt.x - g_desktop_view.drag_offset.x;
-            item->pos.y = pt.y - g_desktop_view.drag_offset.y;
-            update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-            InvalidateRect(hwnd, NULL, FALSE);
+            if (!g_desktop_view.drag_moved && (abs(pt.x - g_desktop_view.drag_start.x) >= GetSystemMetrics(SM_CXDRAG) ||
+                                               abs(pt.y - g_desktop_view.drag_start.y) >= GetSystemMetrics(SM_CYDRAG)))
+            {
+                g_desktop_view.drag_moved = TRUE;
+                ReleaseCapture();
+                if (drag_selected_files(hwnd))   /* until the button is up */
+                {
+                    if (g_desktop_view.hwnd != hwnd) return 0;
+                    desktop_view_return_dragged();
+                    end_item_drag();
+                    return 0;
+                }
+                SetCapture(hwnd);
+            }
+            if (g_desktop_view.drag_moved && !g_desktop_view.drag_right) desktop_view_move_dragged(pt);
         }
         else if (g_desktop_view.marquee_active)
         {
@@ -3131,6 +3487,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         return DefWindowProcW(hwnd, msg, wparam, lparam);
 
     case WM_DESTROY:
+        desktop_drag_revoke(hwnd);
+        forget_expected_files();
         reap_desktop_actions(TRUE);
         KillTimer(hwnd, IDT_DESKTOP_WALLPAPER);
         drop_wallpaper_request();
@@ -3177,28 +3535,20 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DESKTOP_ITEM *clicked = NULL;
 
             clicked_idx = g_desktop_view.dragged_index;
-            g_desktop_view.drag_active = FALSE;
             if (clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count)
             {
-                DESKTOP_ITEM *item = g_desktop_view.items[clicked_idx];
-
-                if (g_desktop_view.drag_moved)
-                {
-                    item->displaced = FALSE;
-                    if (g_desktop_view.auto_arrange) insert_dropped_item(clicked_idx);
-                    else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
-                    save_positions();
-                }
+                if (g_desktop_view.drag_moved) desktop_view_put_dragged();
                 else
                 {
-                    /* a click, not a drag: the icon stays where it was */
-                    item->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
-                    item->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
-                    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                    /* a click, not a drag: only this one is selected now */
+                    int i;
+
+                    for (i = 0; i < g_desktop_view.item_count; i++) g_desktop_view.items[i]->selected = (i == clicked_idx);
                     InvalidateRect(hwnd, NULL, FALSE);
-                    if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT))) clicked = item;
+                    if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT))) clicked = g_desktop_view.items[clicked_idx];
                 }
             }
+            end_item_drag();
             if (clicked)
             {
                 DESKTOP_ITEM copy = *clicked;
@@ -3236,6 +3586,14 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         POINT pt = view_point(lparam);
         int i, hit_idx = -1;
 
+        if (g_desktop_view.drag_active && g_desktop_view.drag_right)
+        {
+            BOOL moved = g_desktop_view.drag_moved;
+
+            ReleaseCapture();
+            end_item_drag();
+            if (moved) return 0;   /* the special folders have no menu for that */
+        }
         SetFocus(hwnd);
 
         hit_idx = item_at(hwnd, pt);
@@ -3522,6 +3880,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
         LPITEMIDLIST bitbucket, desktop;
         HANDLE watcher;
 
+        desktop_drag_register(g_desktop_view.hwnd);
         if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_BITBUCKET, &bitbucket)))
         {
             SHChangeNotifyEntry entry = { bitbucket, TRUE };

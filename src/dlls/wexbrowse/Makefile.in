@@ -2,6 +2,6 @@
 # Copyright 2026 WineExplorer contributors
 MODULE = wexbrowse.dll
 IMPORTS = themeui wexres user32 gdi32 advapi32
-DELAYIMPORTS = shell32 ole32 oleaut32 shlwapi comctl32 uxtheme gdiplus msimg32 version
+DELAYIMPORTS = shell32 ole32 oleaut32 shlwapi comctl32 uxtheme gdiplus msimg32 version shcore
 PARENTSRC = ../wexsearch
 SOURCES = module.c explorer.c browser_ui.c browser_taskpane.c control_categories.c slideshow.c search_dispatch.c

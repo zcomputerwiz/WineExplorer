@@ -535,13 +535,15 @@ static void create_property_sheets( HWND parent, UINT start_page )
 }
 
 /* "desk.cpl desk,@Themes /Action:OpenTheme /file:X" (the .theme open command) and "@<tab>": the parameters as
- * ReactOS's desk.cpl reads them. TRUE when handled, FALSE to let the caller open the sheet as usual. */
+ * ReactOS's desk.cpl reads them; "desk.cpl,,2": the page's number on XP. TRUE when handled, FALSE to let the caller open the sheet as usual. */
 static BOOL start_with_params( HWND hwnd, const WCHAR *params )
 {
     static const struct { const WCHAR *name; UINT page; } tabs[] =
     {
         { L"Themes", 0 }, { L"Desktop", 1 }, { L"Background", 1 }, { L"Appearance", 2 }, { L"Settings", 3 },
     };
+    /* as on XP, where Settings has two numbers and all others open Themes; 1 is Screen Saver there, which there is none of here */
+    static const UINT numbers[] = { 1, 0, 2, 3, 3 };
     const WCHAR *action = NULL, *file = NULL;
     UINT page = 0, i;
     BOOL known = FALSE;
@@ -555,6 +557,12 @@ static BOOL start_with_params( HWND hwnd, const WCHAR *params )
         {
             for (i = 0; i < ARRAY_SIZE(tabs); i++)
                 if (!StrCmpIW( argv[n] + 1, tabs[i].name )) { page = tabs[i].page; known = TRUE; }
+        }
+        else if (argv[n][0] >= '0' && argv[n][0] <= '9' && !argv[n][1])
+        {
+            i = argv[n][0] - '0';
+            page = i < ARRAY_SIZE(numbers) ? numbers[i] : 0;
+            known = TRUE;
         }
         else if (!StrCmpNIW( argv[n], L"/Action:", 8 )) action = argv[n] + 8;
         else if (!StrCmpNIW( argv[n], L"/file:", 6 )) file = argv[n] + 6;
