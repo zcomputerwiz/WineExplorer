@@ -21,6 +21,7 @@ SOURCES = \
 	explorer.rc \
 	linux_windows.c \
 	folders_adapter.c \
+	shell_dpi.c \
 	shellservices.c \
 	search_dispatch.c \
 	startmenu.c \

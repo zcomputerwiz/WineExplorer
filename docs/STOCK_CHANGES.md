@@ -13907,3 +13907,12 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## wineboot: a DPI chosen in Display Properties comes into force at the logon (BINT-143, branch `claude/shell-dpi`, 2026-12-26)
+
+- `programs/wineboot/wineboot.c` (`apply_new_dpi`, with `--init` only): `NewLogPixels` in `HKCU\Software\WineExplorer\Shell`, written by desk.cpl,
+  becomes `LogPixels` in `HKCU\Control Panel\Desktop`. Every process reads LogPixels when it starts (win32u), so a value written at once would
+  give the programs started from then on another size than the desktop. On Windows the DPI belongs to the logon as well. The first program of a session
+  waits for this wineboot, so all of them see the new value; when `Volatile Environment` is there the user is logged on already and nothing is
+  changed. winecfg still writes LogPixels at once, as stock Wine does.
+- Test: `scripts/wexbuild-root/x11-shell-dpi.sh`.

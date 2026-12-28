@@ -37,6 +37,7 @@
 
 #include "wextheme.h"
 #include "tray_clock.h"
+#include "shell_dpi.h"
 #include "taskbar_props.h"
 #include "module.h"
 
@@ -81,7 +82,7 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             COLORREF color = GetSysColor(COLOR_BTNTEXT);
             HTHEME clock = theme_open(hwnd, L"TrayNotify::Clock");
 
-            SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+            shell_nonclient_metrics(&ncm);
             lf = ncm.lfStatusFont;
             if (clock)
             {

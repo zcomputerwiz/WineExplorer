@@ -82,6 +82,8 @@
 #define IDD_WAITSETTINGS    1008
 #define IDD_EFFECTS         1009
 #define IDD_PICKICON        1010
+#define IDD_DPI_GENERAL     1011
+#define IDD_DPI_CUSTOM      1012
 
 /* Control IDs: Common */
 #define IDC_STATIC          -1
@@ -161,6 +163,17 @@
 #define IDC_SET_BPP_COMBO   2404
 #define IDC_SET_ADVANCED    2405
 #define IDC_SET_DISPLAY_COMBO 2406
+
+/* Settings > Advanced > General */
+#define IDC_DPI_SIZE            2420
+#define IDC_DPI_TEXT            2421
+#define IDC_DPI_NOTE            2422
+#define IDC_DPI_COMPAT_RESTART  2423
+#define IDC_DPI_COMPAT_APPLY    2424
+#define IDC_DPI_COMPAT_ASK      2425
+#define IDC_DPI_PERCENT         2426
+#define IDC_DPI_RULER           2427
+#define IDC_DPI_SAMPLE          2428
 
 /* Original Virtual Desktop Dialog Controls */
 #define IDC_VIRTUAL_DESKTOP         2000
