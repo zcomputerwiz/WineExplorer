@@ -13908,3 +13908,16 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## shell32: Undo takes back only what the operation made (BINT-184, Wine branch `claude/undo-own-files`, 2026-12-28)
+
+- `dlls/shell32/shlfileop.c`: a copy or a move records every file and every folder that it makes for Undo, not the outermost folder alone. A folder that was
+  there before is not recorded. So a folder over another of the same name, and an operation that stopped in the middle, can be undone as far as they went.
+- `dlls/shell32/undo.c`: a folder goes back, or away, as a whole when everything in it was made by the operation; else its files go one by one, and what was there
+  before or came since stays, with its folder. What Undo Copy deletes goes to the Recycle Bin; it was deleted for good before. If the source of a moved folder
+  is there again, the files go back into it, no longer into a folder in it.
+- `dlls/shell32/recyclebin.c` (`trash_file`): when the record beside a deleted file cannot be written (the Recycle Bin's folder is gone, the name is too long with
+  its ending) the file stayed where it was, and the caller was told that it was deleted. Now the shell asks whether to delete it for good, as for a file that cannot be moved there.
+- Left as it was: a file that a copy replaced does not come back; a folder on another file system cannot go to the Recycle Bin, a second question says so.
+- Test: `scripts/wexbuild-root/undo-files.sh`.
+
