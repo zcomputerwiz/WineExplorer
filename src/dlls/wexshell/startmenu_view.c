@@ -47,6 +47,7 @@
 #include "desktop_view.h"
 #include "shell_dpi.h"
 #include "shellfolders.h"
+#include "startmenu_acc.h"
 #include "startmenu_view.h"
 #include "startsettings.h"
 #include "startskin.h"
@@ -2872,6 +2873,15 @@ static void panel_set_focus(HWND hwnd, int idx)
     if (idx == g_panel_focus) return;
     g_panel_focus = idx;
     InvalidateRect(hwnd, NULL, FALSE);
+    if (idx >= 0) NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, idx + 1);
+}
+
+/* The user has taken an entry out of the menu */
+static void panel_entries_changed(HWND hwnd)
+{
+    panel_layout();
+    InvalidateRect(hwnd, NULL, FALSE);
+    NotifyWinEvent(EVENT_OBJECT_REORDER, hwnd, OBJID_CLIENT, CHILDID_SELF);
 }
 
 static void show_programs_popup_menu(HWND parent, int x, int y)
@@ -3046,16 +3056,14 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         {
             if (cmd == STARTMENU_CMD_INTERNET) g_start.show_internet = FALSE; else g_start.show_email = FALSE;
             startsettings_save(&g_start);
-            panel_layout();
-            InvalidateRect(hwnd, NULL, FALSE);
+            panel_entries_changed(hwnd);
         }
         else if (cmd >= 4000 && (int)(cmd - 4000) < g_dyn_n)
         {
             START_PROGRAM *p = &g_dyn[cmd - 4000];
             if (p->pinned) startprograms_unpin(p->path);
             else startprograms_pin(p->path, p->title);
-            panel_layout();
-            InvalidateRect(hwnd, NULL, FALSE);
+            panel_entries_changed(hwnd);
         }
         break;
     case PCM_REMOVE:
@@ -3064,8 +3072,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
             START_PROGRAM *p = &g_dyn[cmd - 4000];
             if (p->pinned) startprograms_unpin(p->path);
             startprograms_remove_from_list(p->path);
-            panel_layout();
-            InvalidateRect(hwnd, NULL, FALSE);
+            panel_entries_changed(hwnd);
         }
         break;
     case PCM_OPEN:
@@ -3264,6 +3271,71 @@ static void open_panel_submenu(HWND hwnd, int idx)
         is_panel_submenu_item(&g_panel[g_panel_mouse])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
 }
 
+/* ---- What programs that read the screen are told (startmenu_acc.c) ---- */
+
+#define WM_PANEL_RUN (WM_APP + 1)   /* the number of an item and its command */
+
+static BOOL g_panel_shown;
+
+int startmenu_entry_count(void)
+{
+    return g_panel_shown ? g_panel_n : 0;
+}
+
+void startmenu_menu_entry(struct start_entry *entry)
+{
+    static WCHAR name[128];
+
+    memset(entry, 0, sizeof(*entry));
+    entry->name = L"Start menu";
+    if (!g_panel_shown) return;
+    get_display_user_name(name, ARRAY_SIZE(name));
+    entry->description = name;
+    entry->focus = g_panel_focus < 0;
+    GetWindowRect(g_startmenu_wnd, &entry->rc);
+}
+
+BOOL startmenu_entry(int idx, struct start_entry *entry)
+{
+    const PANEL_ITEM *item = &g_panel[idx];
+
+    memset(entry, 0, sizeof(*entry));
+    if (idx < 0 || idx >= startmenu_entry_count()) return FALSE;
+    entry->rc = item->rc;
+    MapWindowPoints(g_startmenu_wnd, NULL, (POINT *)&entry->rc, 2);
+    if (item->sep) return TRUE;
+    entry->name = item->title;
+    entry->description = item->subtitle;
+    entry->help = panel_tip_text(item->cmd);
+    entry->gray = item->gray;
+    entry->submenu = is_panel_submenu_item(item);
+    entry->submenu_open = idx == g_panel_sub;
+    entry->focus = idx == g_panel_focus;
+    entry->mouse = idx == g_panel_mouse;
+    return TRUE;
+}
+
+BOOL startmenu_entry_set_focus(int idx)
+{
+    if (idx < 0 || idx >= startmenu_entry_count() || !panel_selectable(idx) || g_panel_menu_open || g_panel_sub >= 0) return FALSE;
+    KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+    panel_set_focus(g_startmenu_wnd, idx);
+    return TRUE;
+}
+
+BOOL startmenu_entry_run(int idx)
+{
+    if (idx < 0 || idx >= startmenu_entry_count() || !panel_selectable(idx)) return FALSE;
+    return PostMessageW(g_startmenu_wnd, WM_PANEL_RUN, idx, g_panel[idx].cmd);
+}
+
+/* Enter, or a program that asks for it */
+static void panel_run_item(HWND hwnd, int idx)
+{
+    if (is_panel_submenu_item(&g_panel[idx])) open_panel_submenu(hwnd, idx);
+    else execute_startmenu_command(g_panel[idx].cmd);
+}
+
 /* Two-column Start panel window procedure */
 static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
@@ -3288,6 +3360,15 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
 
     case WM_ERASEBKGND:
         return 1;
+
+    case WM_GETOBJECT:
+        return startmenu_acc_object(hwnd, wparam, lparam);
+
+    case WM_PANEL_RUN:
+        /* the menu may have changed or closed since */
+        if (g_panel_shown && !g_panel_menu_open && g_panel_sub < 0 && (int)wparam < g_panel_n && panel_selectable(wparam) &&
+            g_panel[wparam].cmd == (UINT)lparam) panel_run_item(hwnd, wparam);
+        return 0;
 
     case WM_NOTIFY:
         if (((NMHDR *)lparam)->hwndFrom == g_panel_tip && ((NMHDR *)lparam)->code == TTN_GETDISPINFOW)
@@ -3414,13 +3495,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         }
         if (wparam == VK_RETURN || wparam == VK_SPACE)
         {
-            if (g_panel_focus >= 0)
-            {
-                if (is_panel_submenu_item(&g_panel[g_panel_focus]))
-                    open_panel_submenu(hwnd, g_panel_focus);
-                else
-                    execute_startmenu_command(g_panel[g_panel_focus].cmd);
-            }
+            if (g_panel_focus >= 0) panel_run_item(hwnd, g_panel_focus);
             return 0;
         }
         break;
@@ -3540,6 +3615,8 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
         /* before the menu is shown: that alone can bring it to the front (Wine grants a new window one try) */
         g_return_to = NULL;
         remember_foreground();
+        g_panel_shown = TRUE;
+        NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
         SetWindowPos(g_startmenu_wnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
         take_foreground(g_startmenu_wnd);
         SetFocus(g_startmenu_wnd);
@@ -3563,7 +3640,9 @@ void startmenu_view_hide(void)
     if (g_startmenu_wnd && IsWindowVisible(g_startmenu_wnd))
     {
         KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+        g_panel_shown = FALSE;
         ShowWindow(g_startmenu_wnd, SW_HIDE);
+        NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPEND, g_startmenu_wnd, OBJID_CLIENT, CHILDID_SELF);
     }
     g_startmenu_open = FALSE;
     g_button_pressed = FALSE;
