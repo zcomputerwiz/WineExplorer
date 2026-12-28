@@ -1215,8 +1215,7 @@ static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *
 
 static int program_icon_size(void)
 {
-    UINT dpi = g_startbutton_hwnd ? GetDpiForWindow(g_startbutton_hwnd) : 96;
-    return max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    return max(16, shell_metric(SM_CXSMICON));
 }
 
 static void prefetch_program_icons(const struct file_menu_listing *listing, int size)

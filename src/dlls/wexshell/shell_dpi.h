@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
  *
- * The one place that gives the shell its measures: every constant in pixels in this module is meant for 96 DPI and goes
+ * The one place that gives the shell its measures, for the taskbar's monitor (wexres.h has the plain part, for any window): every constant in pixels in this module is meant for 96 DPI and goes
  * through shell_scale().  At 96 DPI all of them return what they were given, so nothing moves there.
  */
 #ifndef WEX_SHELL_DPI_H

@@ -385,7 +385,7 @@ static UINT view_dpi(void)
 
 static int view_scale(int pixels)
 {
-    return MulDiv(pixels, view_dpi(), USER_DEFAULT_SCREEN_DPI);
+    return wexres_scale(pixels, view_dpi());
 }
 
 /* the size of the icons before scaling: 32, or 48 with "Use large icons" (Display Properties) */

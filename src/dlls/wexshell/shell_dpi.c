@@ -8,14 +8,14 @@
  * system itself.  Fonts and GetSystemMetrics() come out right by themselves, sizes of our own do not.
  */
 #include "shell_dpi.h"
+#include "wexres.h"
 #include <vssym32.h>
 
 static UINT monitor_dpi;
 
 UINT shell_dpi(void)
 {
-    UINT dpi = monitor_dpi ? monitor_dpi : GetDpiForSystem();
-    return dpi ? dpi : USER_DEFAULT_SCREEN_DPI;
+    return monitor_dpi ? monitor_dpi : wexres_dpi(NULL);
 }
 
 void shell_dpi_set(UINT dpi)
@@ -25,12 +25,12 @@ void shell_dpi_set(UINT dpi)
 
 int shell_scale(int pixels)
 {
-    return MulDiv(pixels, shell_dpi(), USER_DEFAULT_SCREEN_DPI);
+    return wexres_scale(pixels, shell_dpi());
 }
 
 int shell_metric(int index)
 {
-    return monitor_dpi ? GetSystemMetricsForDpi(index, monitor_dpi) : GetSystemMetrics(index);
+    return wexres_metric(index, monitor_dpi);
 }
 
 BOOL shell_nonclient_metrics(NONCLIENTMETRICSW *metrics)

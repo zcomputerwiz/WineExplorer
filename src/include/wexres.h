@@ -19,6 +19,11 @@ HICON shellres_module_icon(const WCHAR *module, int id, int size);
 HICON shellres_app_icon(const WCHAR *exe, int size);
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id);
 HBITMAP shellres_style_bitmap(int id);
+/* The DPI a window is shown at, or the system's for NULL; a size for 96 DPI at another one; a system metric (0: the system's
+ * DPI).  See dpi.c. */
+UINT wexres_dpi(HWND hwnd);
+int wexres_scale(int pixels, UINT dpi);
+int wexres_metric(int index, UINT dpi);
 void shellres_premultiply(HBITMAP bitmap);
 HWND shellres_go_button(HWND parent, UINT id);
 int shellres_go_width(HWND go);
