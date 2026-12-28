@@ -123,6 +123,17 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
 * Not done: for a folder that is not there, with arguments behind the name, Windows says "Location is not available"; here it is the box above.
 * Test: `scripts/wexbuild-root/x11-run-missing.sh`, 64 and 32 bit.
 
+## crypt32: stores that several threads use (B435, Wine branch `claude/crypt32-store-races`)
+
+* `dlls/crypt32/store.c` (`MemStore_enumContext()`, `MemStore_releaseContext()`), `context.c` (`Context_Release()`): the reference to the next certificate is taken under
+  the lock of the store. The last reference is dropped under it as well, together with the look whether the certificate has left the store. Therefore `releaseContext` of a
+  store (`crypt32_private.h`, `collectionstore.c`, `provstore.c`) now drops the reference itself and says whether it was the last one.
+* `dlls/crypt32/proplist.c` (`ContextPropertyList_CopyProperty()`, new), `cert.c`, `crl.c`, `ctl.c`, `store.c`: the value of a property is copied under the lock of its
+  list. `msg.c` still uses the value in place: a message is filled by one thread.
+* `store.c` (`MemStore_enumContext()`, `MemStore_deleteContext()`): a memory store does not hold its lock while it releases or frees a context. That may be a link, the last
+  to hold a context of another store, whose lock is then needed; two stores with links to each other waited for each other for good.
+* Tests: `test_threads` and `test_threads_links` in `dlls/crypt32/tests/store.c`.
+
 ## winhttp: why a certificate is refused (B432, Wine branch `claude/winhttp-certificate-reason`)
 
 * `dlls/winhttp/net.c`: `netconn_verify_cert()` returns all reasons, each looked at on its own; one that the program ignores no longer stands for the others. A failed
