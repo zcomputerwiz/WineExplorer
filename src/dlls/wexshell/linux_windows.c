@@ -1072,6 +1072,15 @@ static void handle_event( const WEX_WM_EVENT *event )
     case WEX_WM_CONFIGURE:
         configure_window( lw, event );
         break;
+    case WEX_WM_REHOSTED:
+        if (lw->managed && !lw->gone)
+        {
+            RECT client, screen;
+
+            client_geometry( lw, &client, &screen );
+            WexWmConfigure( lw->window, &client, &screen );
+        }
+        break;
     case WEX_WM_TITLE:
         update_title( lw );
         break;

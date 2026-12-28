@@ -14301,3 +14301,8 @@ takes a path from its caller could be talked into writing where the caller may n
 - `misses_work_area` asks for the primary monitor when a window is on none, as `update_maximized_pos` in win32u does. No result changes: such a window
   covers no monitor's work area.
 - Test: `scripts/wexbuild-root/wayland-menu-glass.sh`, `x11-menu-glass.sh`.
+
+- `dlls/winex11.drv/window.c` (`set_window_visual`, `move_foreign_children`): a window whose visual changes gets its new X window before the old one is destroyed, and X windows in it that are not Wine's
+  (a Linux program in a frame of the shell) move from the one to the other with one request each; they were destroyed with it, and their programs ended (BINT-179). The new X window gets the property
+  `_WEX_REMADE_FRAME` then, the old one's id, by which wexhost knows it as the same frame. A window that shows its parent as its background (`ParentRelative`) cannot be in a parent of another depth and
+  loses that background. Windows without such children: one more request (`XQueryTree`). Test: `scripts/wexbuild-root/x11-hosted-remade.sh`.

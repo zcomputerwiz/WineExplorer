@@ -75,7 +75,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XSync) FUNC(XFlush) FUNC(XPending) FUNC(XNextEvent) FUNC(XQueryTree) FUNC(XGetWindowAttributes) \
     FUNC(XGetWindowProperty) FUNC(XFree) FUNC(XChangeProperty) FUNC(XDeleteProperty) FUNC(XCreateSimpleWindow) \
     FUNC(XDestroyWindow) FUNC(XMapWindow) FUNC(XReparentWindow) FUNC(XMoveResizeWindow) FUNC(XConfigureWindow) \
-    FUNC(XChangeSaveSet) FUNC(XSetInputFocus) FUNC(XGetInputFocus) FUNC(XSendEvent) FUNC(XKillClient) \
+    FUNC(XSetWindowBackgroundPixmap) FUNC(XChangeSaveSet) FUNC(XSetInputFocus) FUNC(XGetInputFocus) FUNC(XSendEvent) FUNC(XKillClient) \
     FUNC(XGrabButton) FUNC(XUngrabButton) FUNC(XGrabKey) FUNC(XUngrabKey) FUNC(XAllowEvents) \
     FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
@@ -102,7 +102,7 @@ enum atom
     NET_WM_WINDOW_TYPE_MENU, NET_WM_WINDOW_TYPE_DROPDOWN_MENU, NET_WM_WINDOW_TYPE_POPUP_MENU,
     NET_WM_WINDOW_TYPE_TOOLTIP, NET_WM_WINDOW_TYPE_NOTIFICATION, NET_WM_WINDOW_TYPE_COMBO, NET_WM_WINDOW_TYPE_DND,
     MOTIF_WM_HINTS, NET_WM_MOVERESIZE, GTK_SHOW_WINDOW_MENU, NET_WM_PID,
-    NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER,
+    NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER, WEX_REMADE_FRAME,
     ATOM_COUNT
 };
 
@@ -119,7 +119,7 @@ static const char * const atom_names[ATOM_COUNT] =
     "_NET_WM_WINDOW_TYPE_POPUP_MENU", "_NET_WM_WINDOW_TYPE_TOOLTIP", "_NET_WM_WINDOW_TYPE_NOTIFICATION",
     "_NET_WM_WINDOW_TYPE_COMBO", "_NET_WM_WINDOW_TYPE_DND",
     "_MOTIF_WM_HINTS", "_NET_WM_MOVERESIZE", "_GTK_SHOW_WINDOW_MENU", "_NET_WM_PID",
-    "_NET_WM_SYNC_REQUEST", "_NET_WM_SYNC_REQUEST_COUNTER",
+    "_NET_WM_SYNC_REQUEST", "_NET_WM_SYNC_REQUEST_COUNTER", "_WEX_REMADE_FRAME",
 };
 
 #define MWM_HINTS_DECORATIONS 2
@@ -616,6 +616,35 @@ static void withdraw( struct client *client, BOOL destroyed )
     push_simple( WEX_WM_WITHDRAW, window, 0 );
 }
 
+/* Wine makes a frame's X window again when its visual changes (a theme with desktop effects) and takes what is inside into the new
+ * one (move_foreign_children() in winex11.drv): follow the window there. The grabs and the save set stay with the window.
+ * TRUE when it is mapped in a frame of ours, so that an UnmapNotify came from such a move and not from its program. */
+static BOOL follow_parent( struct client *client )
+{
+    Window window = client->window, top, parent = 0, focus, *children = NULL;
+    XWindowAttributes attr;
+    unsigned int count;
+    int revert;
+
+    if (!client->managed || !pXQueryTree( display, window, &top, &parent, &children, &count )) return FALSE;
+    if (children) pXFree( children );
+    if (!parent || !pXGetWindowAttributes( display, window, &attr )) return FALSE;
+    if (parent != client->parent)
+    {
+        unsigned long *before;
+
+        if (!get_property( parent, atoms[WEX_REMADE_FRAME], XA_WINDOW, 1, &before )) return FALSE;  /* another program took it */
+        pXFree( before );
+        TRACE( "%lx moved from %lx to %lx\n", window, client->parent, parent );
+        client->parent = parent;
+        pXSelectInput( display, parent, compose_event_mask( parent, FocusChangeMask | SubstructureRedirectMask ) );
+        pXGetInputFocus( display, &focus, &revert );
+        if (focus == parent) focus_client( client );
+        push_simple( WEX_WM_REHOSTED, window, 0 );
+    }
+    return attr.map_state != IsUnmapped;
+}
+
 static void configure_request( XConfigureRequestEvent *request )
 {
     struct client *client = find_client( request->window );
@@ -832,7 +861,12 @@ static void handle_event( XEvent *event )
         if (event->xunmap.event != event->xunmap.window && !event->xunmap.send_event) break;
         if (!(client = find_client( event->xunmap.window ))) break;
         if (client->ignore_unmaps && !event->xunmap.send_event) client->ignore_unmaps--;
-        else withdraw( client, FALSE );
+        else if (event->xunmap.send_event || !follow_parent( client )) withdraw( client, FALSE );
+        break;
+    case ReparentNotify:
+        /* a window that is not mapped (minimized) moves without an UnmapNotify */
+        if (event->xreparent.event == event->xreparent.window && (client = find_client( event->xreparent.window )) &&
+            client->managed && event->xreparent.parent != client->parent && event->xreparent.parent != root) follow_parent( client );
         break;
     case DestroyNotify:
         if ((client = find_client( event->xdestroywindow.window ))) withdraw( client, TRUE );
@@ -1209,6 +1243,15 @@ NTSTATUS x11_wm_manage( void *args )
         pXSelectInput( display, params->parent,
                        compose_event_mask( params->parent, FocusChangeMask | SubstructureRedirectMask ) );
         pXSync( display, False );
+        if (x_error == BadMatch)
+        {
+            /* it shows its parent as its background, and the frame has another depth (a theme with desktop effects) */
+            x_error = 0;
+            pXSetWindowBackgroundPixmap( display, window, None );
+            pXReparentWindow( display, window, params->parent, rc->left, rc->top );
+            pXMoveResizeWindow( display, window, rc->left, rc->top, max( 1, rc->right - rc->left ), max( 1, rc->bottom - rc->top ) );
+            pXSync( display, False );
+        }
         if (x_error)
         {
             /* the host's X window is not on the server yet, or the program's window is gone */
