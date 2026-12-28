@@ -456,6 +456,8 @@ DWORD WINAPI WexDisplaySaveLayout(void);
                                * makes the X window of the foreground window again: call WexWmFocus for that one */
 #define WEX_WM_COMPOSITION 16 /* X11, no window: composition ended by itself; value: the error, as WexCompositionSetEnabled has it */
 
+#define WEX_WM_REHOSTED 17    /* X11: Wine made the frame's X window again and moved the program's window into the new one: place it */
+
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
 #define WEX_WM_TYPE_UTILITY  2

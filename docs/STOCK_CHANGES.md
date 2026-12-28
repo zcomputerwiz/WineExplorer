@@ -13434,3 +13434,7 @@ The theme turns the switches of composition on and off while programs run (`them
 - Requests to the server (`theme-effects-probe.c count`, 200 times, before this change / now): `DwmIsCompositionEnabled` 0 / 1; a painted frame under Classic 18 / 9 (high contrast was asked for each
   time), with the frames of the DWM 44 / 44.
 - Test: `scripts/wexbuild-root/theme-effects.sh`, both sessions, a program of 64 and one of 32 bit that stay open; Safe Mode; effects that cannot be shown.
+- `dlls/winex11.drv/window.c` (`set_window_visual`, `move_foreign_children`): a window whose visual changes gets its new X window before the old one is destroyed, and X windows in it that are not Wine's
+  (a Linux program in a frame of the shell) move from the one to the other with one request each; they were destroyed with it, and their programs ended (BINT-179). The new X window gets the property
+  `_WEX_REMADE_FRAME` then, the old one's id, by which wexhost knows it as the same frame. A window that shows its parent as its background (`ParentRelative`) cannot be in a parent of another depth and
+  loses that background. Windows without such children: one more request (`XQueryTree`). Test: `scripts/wexbuild-root/x11-hosted-remade.sh`.
