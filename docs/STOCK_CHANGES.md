@@ -13,7 +13,9 @@ experimental entry below names its feature.
   store (`crypt32_private.h`, `collectionstore.c`, `provstore.c`) now drops the reference itself and says whether it was the last one.
 * `dlls/crypt32/proplist.c` (`ContextPropertyList_CopyProperty()`, new), `cert.c`, `crl.c`, `ctl.c`, `store.c`: the value of a property is copied under the lock of its
   list. `msg.c` still uses the value in place: a message is filled by one thread.
-* Test: `test_threads` in `dlls/crypt32/tests/store.c`.
+* `store.c` (`MemStore_enumContext()`, `MemStore_deleteContext()`): a memory store does not hold its lock while it releases or frees a context. That may be a link, the last
+  to hold a context of another store, whose lock is then needed; two stores with links to each other waited for each other for good.
+* Tests: `test_threads` and `test_threads_links` in `dlls/crypt32/tests/store.c`.
 
 ## winhttp: why a certificate is refused (B432, Wine branch `claude/winhttp-certificate-reason`)
 
