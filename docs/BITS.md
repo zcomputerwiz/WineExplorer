@@ -308,16 +308,27 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
   folder below `ProgramData` on the way must belong to the service's user, SYSTEM or the Administrators. Otherwise there is no store, with a message in the log. On an
   installed system setup makes `ProgramData\Microsoft` and gives it to `wexadmins`, which is the Administrators here (by reading, not tried). To check there: a machine
   root whose setup had no `wexadmins` account leaves that folder to root, whom our server does not tell from a stranger, and then jobs are not kept.
+* The folders on the way stay open, without the right to rename or delete them, as long as the store is used. Each is opened below the handle of the one before
+  it, and every file of the store below the handle of `wine-jobs` (the reviewer's S1).
+* A `wine-jobs` that lets others in gets its rights again. One that does not is left alone: a new folder is made with the umask, which takes the right to write from the
+  Unix group, and setting the same descriptor later gives it back (seen: 750 became 770). The owner of each job's file is checked like that of the folders, for
+  what somebody has put there while the folder was open.
 * The lock is a range lock, which our server makes with a lock of Unix. It holds between two servers that share the folder; a share mode does not. Tried with two prefixes.
 * Folder and files are for the service's user. Our server gives its Unix group the same rights to read as the user, as with every private file. Such a group can read
-  names and addresses; headers and credentials are encrypted. When they cannot be encrypted, the job is stored without them, with a message.
-* A job of another owner, and a file of a later version, stay where they are, with a message; they are not set aside. Only a damaged file becomes `.bad`. Such a job
+  names and addresses; headers and credentials are encrypted. That is right for the machine's store, whose group is that of the elevated administrators. **A store in a
+  user's profile (X0's note) needs a folder for the user alone** (the reviewer's D2): others may share the group, and an address can carry a key. When they cannot be encrypted, the job is stored without them, with a message.
+* **Step 1 must raise `STORE_VERSION` and must not run files of version 1** (the reviewer's D1). In version 1 every job has the identity of the service as its owner,
+  since the service does everything as itself. Read as the caller's identity it would make them jobs of SYSTEM.
+* A job of another owner, one that cannot be read, and a file of a later version stay where they are, with a message; they are not set aside. Only a damaged file becomes `.bad`. Such a job
   is not visible until its owner's identity is the service's; the waiting in QUEUED needs X0's note.
 * A target's folder that has another identity after the start is taken as it is now: not every file system keeps its numbers. The temporary file must still be the
   one with the known id, else the file starts from the beginning.
 * The count on the disk never belongs to another version of the source: it goes to 0 before a new size or time is noted.
 * A finished file is noted at most once a second, so that a job of a thousand small files does not write the store a thousand times.
-* A job without activity is given up after 90 days, or `JobInactivityTimeout` of the policy; looked at each hour.
+* A job without activity is given up after 90 days, or `JobInactivityTimeout` of the policy; looked at each hour. That goes by the
+  clock: a computer that starts with a date far in the past and then gets the right one gives up the jobs that it made or changed in between.
+* `CreateJob` takes downloads only. Every other type is E_NOTIMPL, which is Windows' answer to a type that it does not know (measured); Windows takes the two
+  types of upload.
 * The start type goes back to "on demand" one minute after the last job, for programs that make one job after the other.
 * When the service stops, its class object is taken back first, so that a new client starts the service again. For a service that was killed nobody does
   that: rpcss gave the dead object to every client from then on, and BITS could not be used until rpcss ended. Changed in rpcss (`STOCK_CHANGES.md`).
@@ -326,18 +337,48 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
 
 | Test | Result |
 |---|---|
-| Service killed (SIGKILL) in `Complete` between two renames, 17 times, jobs of 250 to 300 files | each time all targets complete and right, no temporary file, no job |
-| Killed in the middle of `Cancel`, 17 times | nothing left |
-| Killed four times during each of 17 transfers | every file complete and right |
-| Killed while jobs are made, 17 times | 4 times one empty temporary file stays: the crash in the middle of `AddFile` that step 2 accepts |
-| 12000 damaged store files, most with a right checksum, so that they reach the reader | no crash; every case with a known answer right |
+| Service killed (SIGKILL) in `Complete` between two renames, 22 times, jobs of 250 to 300 files | each time all targets complete and right, no temporary file, no job |
+| Killed in the middle of `Cancel`, 22 times | nothing left |
+| Killed four times during each of 22 transfers | every file complete and right |
+| Killed while jobs are made, 32 times | at most one empty temporary file stays each time: the crash in the middle of `AddFile` that step 2 accepts |
+| 18000 damaged store files, most with a right checksum, so that they reach the reader | no crash; every case with a known answer right |
 | Stop, then a client at once, 25 times | always served |
 | Stop and three clients in the same moment, 25 times | 11 of 75 get an error of RPC or COM. Not solved: they had the old service, or asked while it was ending |
 | 1000 jobs in the store | the service starts in 0.24 seconds |
 | Cost | 2.5 ms for each `AddFile`; nothing measurable for the transfer and for `Complete` |
 
-**Not tried:** a computer that loses its power (only the order was looked at: the content is flushed before the store tells of it), an installed image, HTTPS with a good
-certificate, a real program that updates itself, and how Windows behaves over a restart of its service, which needs administrator rights.
+| HTTPS, a public server with a good certificate | downloaded, the same content as with curl, 64 and 32 bit |
+| HTTPS, a certificate that nobody knows | refused: ERROR, 0x80072f7d. On Windows 0x80072f0d: our WinHTTP finds that reason, but gives a general one to its caller |
+
+**Not tried:** a computer that loses its power (only the order was looked at: the content is flushed before the store tells of it), an installed image, a real program that
+updates itself, and how Windows behaves over a restart of its service, which needs administrator rights.
+
+### On an installed machine
+
+**What to expect first (by reading, not tried).** `services.exe` runs BITS in every session, as the session's user (`default_session_service`). That user may not make
+folders in `ProgramData\Microsoft`, so in a user's session there is no store, and jobs are lost with the service as before, until X0's note decides where theirs go. Only
+the BITS of session 0 can have the machine's store. So the first test below is for session 0. As a user its `start` should end with "The service has no store".
+
+`scripts/bits_image_probe.c` (its head says how to build it) and `scripts/bits-image-server.py`. The server runs on another machine, here HOST. FOLDER is a folder that
+session 0's account may write, on a disk that keeps its content.
+
+*A power cut in the middle of a job:*
+
+1. On HOST: `python3 bits-image-server.py 8393`. It shows every request.
+2. In the machine, as root: `wex-s0-run bits_image_probe.exe start http://HOST:8393/file 'FOLDER'`. After 25 seconds it says "CUT THE POWER NOW"; there are 90 seconds for that.
+   Take the power away, no shutdown.
+3. After the start, as root: `wex-s0-run bits_image_probe.exe after`.
+
+Expected: the job is there; the server shows `GET /file?1 Range: bytes=N-39999999`, with N at most some 10 million below the count that `start` showed last; then `?2` and `?3`
+without a range; three files "right", `PASS`, exit code 0. Without the range the program still passes, but the store has lost the position: please tell. With
+"FAIL: the job is gone", the names in `C:\ProgramData\Microsoft\Network\Downloader\wine-jobs` and session 0's log are what is needed. The files `bits-image-1.bin` to
+`-3.bin` can be deleted then.
+
+*HTTPS, as an ordinary user and in session 0:* `bits_image_probe.exe get https://deb.debian.org/debian/dists/stable/Release 'FOLDER\Release'`. Expected: TRANSFERRED within
+seconds, `PASS`, and the file is the same as `curl` gets. With `bits-image-server.py 8394 --cert CERT --key KEY` and a certificate that the machine does not know:
+ERROR, 0x80072f7d, and no file.
+
+Both were tried in a plain prefix, 64 and 32 bit; in the place of the power everything of Wine was killed at once. The range began at 18501632, with 23097344 bytes there before.
 
 ## Step 4: the stubs
 

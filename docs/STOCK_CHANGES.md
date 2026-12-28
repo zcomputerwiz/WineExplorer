@@ -13,8 +13,9 @@ experimental entry below names its feature.
 * `dlls/qmgr/job.c`, `file.c`: `Suspend`, the retry delay, the no-progress timeout, ranges and changed files, `GetTimes`; every change is stored; `Complete` and `Cancel` are noted
   before they begin and are finished after a crash. A finished job is freed.
 * `dlls/qmgr/qmgr.c`, `service.c`: the jobs are loaded before the first client; a stop keeps them; the class object is revoked first; 90 days without activity.
-* `programs/rpcss/rpcss_main.c`: a registered class object knows the process that it is from. When that has ended, the object is dropped, and the caller starts the
-  server again. Before, `CoCreateInstance` failed with 0x800706ba for ever after a COM server had been killed. Test in `dlls/ole32/tests/compobj.c`.
+* `programs/rpcss/rpcss_main.c`: the two commits of B431 (branch `claude/rpcss-dead-server`), which has its own entry.
+* `CreateJob` refuses everything but downloads with E_NOTIMPL.
+* `scripts/bits_image_probe.c`, `scripts/bits-image-server.py`: a job over a power cut and a download with HTTPS, for an installed machine (`BITS.md`, "On an installed machine").
 * Tests: `dlls/qmgr/tests/http.c` (a stop and a kill in the middle of a transfer, all properties after a restart). On Windows without administrator rights that part is skipped.
 
 ## qmgr: the temporary file is beside the target (Wine branch `claude/bits-step2`, ships with step 3 of `BITS.md`)
