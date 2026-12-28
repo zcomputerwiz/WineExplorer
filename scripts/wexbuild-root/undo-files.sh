@@ -79,6 +79,10 @@ drives, move | s/x/a=1 s/x/in/c=3 y:d/ | move | s/x | y:d | | |
 = | s/ s/x/ s/x/a=1 s/x/in/ s/x/in/c=3 y:d/ |
 drives, move, folder over folder, a file added | s/x/a=1 s/x/in/c=3 y:d/x/z=old | move | s/x | y:d | y | y:d/x/in/mine=m |
 = undo: | s/ s/x/ s/x/a=1 s/x/in/ s/x/in/c=3 y:d/ y:d/x/ y:d/x/in/ y:d/x/in/mine=m y:d/x/z=old |
+a backslash after the target | s/x/a=1 s/x/in/c=3 d/ | copy | s/x | d/x// | | | y
+= yn/ | d/ s/ s/x/ s/x/a=1 s/x/in/ s/x/in/c=3 | x/ x/a=1 x/in/ x/in/c=3
+move, two of one name | s/1/f=1 s/2/f=2 d/ | move | s/1/f s/2/f | d | y | |
+= undo: | d/ s/ s/1/ s/2/ s/2/f=2 |
 no Recycle Bin | s/a=1 s/b=2 d/ | copy | s/a s/b | d | | -bin | yyn
 = yn/yn/yn/ | d/ d/b=2 s/ s/a=1 s/b=2 |
 many files | s/x/f#3000=1 d/x/z=old | copy | s/x | d | y | | y
