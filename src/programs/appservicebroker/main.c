@@ -199,6 +199,25 @@ static BOOL serve_without_screen(void)
     return !found || FAILED(hr);
 }
 
+/* No client for BROKER_IDLE_MS: TRUE when the broker may end. A client may have opened the pipe while the wait timed out
+ * (B433): the pending connect is cancelled, and if it had completed first, that client is served (FALSE; ov's event is
+ * set). A client opening in the moment between this check and the end finds the pipe closed, as one that comes after
+ * the end; the client module then starts a new broker at its next open. */
+static BOOL idle_end( HANDLE pipe, OVERLAPPED *ov )
+{
+    DWORD size;
+
+    CancelIoEx( pipe, ov );
+    if (GetOverlappedResult( pipe, ov, &size, TRUE ) || GetLastError() != ERROR_OPERATION_ABORTED)
+    {
+        TRACE( "a client came as the idle time ended: it is served\n" );
+        return FALSE;
+    }
+    TRACE( "no client for %d ms: the broker ends\n", BROKER_IDLE_MS );
+    CloseHandle( pipe );
+    return TRUE;
+}
+
 int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     WCHAR name[256], sddl[384], *sid_string;
@@ -262,7 +281,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
             if (GetLastError() == ERROR_IO_PENDING)
             {
                 while ((wait = WaitForSingleObject( ov.hEvent, BROKER_IDLE_MS )) == WAIT_TIMEOUT)
-                    if (!active_clients) return 0;
+                    if (!active_clients && idle_end( pipe, &ov )) return 0;
                 if (wait != WAIT_OBJECT_0)
                 {
                     CloseHandle( pipe );
