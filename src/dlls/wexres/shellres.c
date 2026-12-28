@@ -333,6 +333,11 @@ HICON shellres_icon(int id, int size)
     return icon;
 }
 
+HICON wexres_small_icon(int id)
+{
+    return LoadImageW(WexResIconModule(), MAKEINTRESOURCEW(id), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+}
+
 HICON shellres_scaled_icon(HICON icon, int size)
 {
     HICON scaled = NULL;

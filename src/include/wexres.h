@@ -9,6 +9,9 @@
 /* Immutable module identity for Win32 resource APIs; the DLL remains loaded. */
 HMODULE WINAPI WexResModule(void);
 HMODULE WINAPI WexResIconModule(void);
+/* one of that module's icons in the size of the notification area: LoadIcon gives the large one, and many have a drawing of their
+ * own for the small size. The caller destroys it. */
+HICON wexres_small_icon(int id);
 BOOL WINAPI WexResIconPath(WCHAR *path, DWORD count);
 /* the picture of an account, SIZE x SIZE pixels, NULL when the file is none or too large (picture.c); path: the file,
  * unix path: AccountsService's IconFile */

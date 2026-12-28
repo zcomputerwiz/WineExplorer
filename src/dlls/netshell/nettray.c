@@ -259,7 +259,7 @@ static void update_icon(struct tray_icon *icon)
     {
         HICON old = icon->tray.nid.hIcon;
 
-        icon->tray.nid.hIcon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(picture)));
+        icon->tray.nid.hIcon = wexres_small_icon(picture);
         icon->picture = picture;
         lstrcpyW(icon->tray.nid.szTip, tip);
         wex_tray_show(&icon->tray);

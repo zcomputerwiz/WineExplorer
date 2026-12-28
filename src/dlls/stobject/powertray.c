@@ -59,6 +59,7 @@ static BOOL g_power_watch;
 static void update_pwr_tray_icon_and_tooltip(HWND hwnd)
 {
     int new_icon_id;
+    HICON old;
     WCHAR new_tip[128] = {0};
     GLOBAL_USER_POWER_POLICY global;
 
@@ -104,9 +105,11 @@ static void update_pwr_tray_icon_and_tooltip(HWND hwnd)
     if (!g_pwr_tray.added || new_icon_id != g_current_pwr_icon || wcscmp(new_tip, g_pwr_tray.nid.szTip) != 0)
     {
         g_current_pwr_icon = new_icon_id;
-        g_pwr_tray.nid.hIcon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id));
+        old = g_pwr_tray.nid.hIcon;
+        g_pwr_tray.nid.hIcon = wexres_small_icon(new_icon_id);
         lstrcpynW(g_pwr_tray.nid.szTip, new_tip, 128);
         wex_tray_show(&g_pwr_tray);
+        if (old) DestroyIcon(old);
     }
 }
 
