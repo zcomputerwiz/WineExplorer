@@ -1073,7 +1073,8 @@ static void handle_event( const WEX_WM_EVENT *event )
         configure_window( lw, event );
         break;
     case WEX_WM_REHOSTED:
-        if (lw->managed && !lw->gone)
+        /* a minimized frame has no room for it, and places it when it is restored */
+        if (lw->managed && !lw->gone && !IsIconic( lw->host ))
         {
             RECT client, screen;
 
