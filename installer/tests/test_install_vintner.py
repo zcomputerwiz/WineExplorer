@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""Setup over an old WineExplorer: which start-up files install-vintner.sh takes off the boot storage partition (B437).
+"""Setup over an old WineExplorer: which start-up files install-vintner.sh takes off the boot storage partition, and which loader.conf
+it replaces on the EFI system partition (B437).
 
-The function clear_old_installation() of the script runs on a folder; blkid is a stand-in that knows one partition. No root."""
+The functions of the script run on folders; blkid is a stand-in that knows two partitions. No root."""
 import os
 import pathlib
 import re
@@ -19,6 +20,10 @@ OLD_FILES = ["EFI/Linux/vintner-recovery-a+3-0.efi", "EFI/Linux/vintner-recovery
              "grub/grubenv", "loader/entries/vintner-os-1+3-0.conf", "loader/entries/vintner_variant-os-1-advanced.conf",
              "vintner/bios/os-1/vmlinuz", "vintner/bios/recovery-a/initrd.img", "vintner/state/recovery-keymap"]
 FOREIGN = ["EFI/Linux/other-6.1.efi", "loader/entries/other.conf", "loader/loader.conf", "somebody/file.txt"]
+
+
+def function(name):
+    return re.search(r"^%s\(\) \{.*?^\}$" % name, SCRIPT.read_text(encoding="utf-8"), re.M | re.S).group(0)
 
 
 @unittest.skipUnless(os.name == "posix", "runs a shell script")
@@ -39,8 +44,8 @@ class ClearOldInstallation(unittest.TestCase):
                                      % (OURS, OTHER))
         (tools / "blkid").chmod(0o755)
         self.path = "%s:%s" % (tools, os.environ["PATH"])
-        text = SCRIPT.read_text(encoding="utf-8")
-        self.function = re.search(r"^clear_old_installation\(\) \{.*?^\}$", text, re.M | re.S).group(0)
+        (self.top / "by-partuuid").mkdir()
+        self.function = "BY_PARTUUID=%s\n%s" % (self.top / "by-partuuid", function("clear_old_installation"))
 
     def manifest(self, root, name="manifest-a"):
         path = self.storage / "vintner/state" / name
@@ -84,6 +89,19 @@ class ClearOldInstallation(unittest.TestCase):
         self.assertIn("left as it is", self.run_it())
         self.assertEqual(self.left(), sorted(OLD_FILES + FOREIGN + ["vintner/state/manifest-a"]))
 
+    def test_one_of_two_manifests_names_another_partition(self):
+        for first, second in ((OURS, OTHER), (OTHER, OURS), (GONE, OTHER)):
+            self.manifest(first)
+            self.manifest(second, "manifest-b")
+            self.assertIn("left as it is", self.run_it())
+            self.assertEqual(self.left(), sorted(OLD_FILES + FOREIGN + ["vintner/state/manifest-a", "vintner/state/manifest-b"]))
+
+    def test_a_partition_that_only_udev_knows(self):
+        (self.top / "by-partuuid" / GONE).touch()
+        self.manifest(GONE)
+        self.assertIn("left as it is", self.run_it())
+        self.assertEqual(self.left(), sorted(OLD_FILES + FOREIGN + ["vintner/state/manifest-a"]))
+
     def test_without_a_manifest_nothing_is_touched(self):
         self.assertEqual(self.run_it(), "went on\n")
         self.assertEqual(self.left(), sorted(OLD_FILES + FOREIGN))
@@ -98,6 +116,46 @@ class ClearOldInstallation(unittest.TestCase):
         call = text.index('\nclear_old_installation "$TARGET$BS_DIR" "$ROOT_PARTUUID"\n')
         self.assertLess(text.index('mount -t vfat "$BS_PART"'), call)
         self.assertLess(call, text.index("in_target vintner install"))
+        esp = text.index('\n    take_over_loader_conf "$TARGET/boot/efi" ')
+        self.assertLess(text.index('mount -t vfat "$ESP_PART"'), esp)
+        self.assertLess(text.index('dpkg-deb -x "$TARGET$WORK/vintner-platform.deb"'), esp)
+        self.assertLess(esp, text.index("in_target vintner install"))
+
+
+@unittest.skipUnless(os.name == "posix", "runs a shell script")
+class TakeOverLoaderConf(unittest.TestCase):
+    PAYLOAD = "# of this version\ndefault vintner-*\ntimeout 0\neditor no\nauto-entries no\n"
+
+    def run_it(self, before):
+        with tempfile.TemporaryDirectory() as name:
+            top = pathlib.Path(name)
+            (top / "payload.conf").write_text(self.PAYLOAD)
+            (top / "esp/loader").mkdir(parents=True)
+            conf = top / "esp/loader/loader.conf"
+            if before is not None:
+                conf.write_text(before)
+            result = subprocess.run(["sh", "-c", "set -eu\n%s\ntake_over_loader_conf \"$1\" \"$2\"; echo went on" % function("take_over_loader_conf"),
+                                     "sh", str(top / "esp"), str(top / "payload.conf")], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.endswith("went on\n"), result.stdout)
+            self.assertEqual([p.name for p in (top / "esp/loader").iterdir()], [] if before is None else ["loader.conf"])
+            return result.stdout != "went on\n", conf.read_text() if before is not None else None
+
+    def test_the_menu_time_was_changed(self):
+        self.assertEqual(self.run_it(self.PAYLOAD.replace("timeout 0", "timeout 5")), (True, self.PAYLOAD))
+
+    def test_one_of_an_older_version(self):
+        self.assertEqual(self.run_it("# older words\ndefault vintner-*\ntimeout 0\n"), (True, self.PAYLOAD))
+
+    def test_the_same_file(self):
+        self.assertEqual(self.run_it(self.PAYLOAD), (False, self.PAYLOAD))
+
+    def test_another_boot_managers_stays(self):
+        other = "default debian-*\ntimeout 5\n# default vintner-* is somebody else's\n"
+        self.assertEqual(self.run_it(other), (False, other))
+
+    def test_none(self):
+        self.assertEqual(self.run_it(None), (False, None))
 
 
 if __name__ == "__main__":
