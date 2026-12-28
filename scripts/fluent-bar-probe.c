@@ -5,7 +5,12 @@
  *   fluent-bar-probe places          every window of the taskbar: class, left, top, right, bottom in pixels of the screen, its text
  *   fluent-bar-probe program NAME    a window NAME with a picture in one colour, until it is closed; NAME "icon" has an icon in the
  *                                    notification area too
+ *   fluent-bar-probe unaware NAME    the same, as a program that does not know the scale of the screen
  *   fluent-bar-probe flash NAME      lets that window ask for attention, once
+ *   fluent-bar-probe maximize NAME   maximizes it
+ *   fluent-bar-probe busy NAME       lets it answer nothing for five seconds
+ *   fluent-bar-probe bottom NAME     the lower edge of what the window shows inside its frame
+ *   fluent-bar-probe area            the lower edge of the work area
  *   fluent-bar-probe window CLASS    waits for a visible window of that class, 3 seconds at most: its place
  *   fluent-bar-probe settings        tells the taskbar that its settings have changed
  */
@@ -66,6 +71,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         FLASHWINFO info = { sizeof(info), hwnd, FLASHW_ALL, 1, 0 };
         return FlashWindowEx(&info);
     }
+    if (msg == WM_APP + 1) Sleep(5000);
     if (msg == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -95,8 +101,10 @@ static int program(const WCHAR *name)
 int wmain(int argc, WCHAR **argv)
 {
     HWND hwnd;
+    RECT rect;
     int i;
 
+    if (argc > 2 && !wcscmp(argv[1], L"unaware")) return program(argv[2]);
     SetProcessDPIAware();
     if (argc > 1 && !wcscmp(argv[1], L"places"))
     {
@@ -108,7 +116,23 @@ int wmain(int argc, WCHAR **argv)
     if (argc > 1 && !wcscmp(argv[1], L"settings"))      /* it cannot be posted */
         return !SendMessageTimeoutW(FindWindowW(L"Shell_TrayWnd", NULL), WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings", 0, 10000, NULL);
     if (argc > 2 && !wcscmp(argv[1], L"program")) return program(argv[2]);
+    if (argc > 1 && !wcscmp(argv[1], L"area"))
+    {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &rect, 0);
+        printf("%ld\n", rect.bottom);
+        return 0;
+    }
+    if (argc > 2 && !wcscmp(argv[1], L"bottom"))
+    {
+        hwnd = FindWindowW(L"FluentBarProbe", argv[2]);
+        if (!GetClientRect(hwnd, &rect)) return 1;
+        MapWindowPoints(hwnd, NULL, (POINT *)&rect, 2);
+        printf("%ld\n", rect.bottom);
+        return 0;
+    }
     if (argc > 2 && !wcscmp(argv[1], L"flash")) return !PostMessageW(FindWindowW(L"FluentBarProbe", argv[2]), WM_APP, 0, 0);
+    if (argc > 2 && !wcscmp(argv[1], L"busy")) return !PostMessageW(FindWindowW(L"FluentBarProbe", argv[2]), WM_APP + 1, 0, 0);
+    if (argc > 2 && !wcscmp(argv[1], L"maximize")) return !PostMessageW(FindWindowW(L"FluentBarProbe", argv[2]), WM_SYSCOMMAND, SC_MAXIMIZE, 0);
     if (argc > 2 && !wcscmp(argv[1], L"window"))
     {
         struct search search = { argv[2], NULL };
@@ -117,6 +141,6 @@ int wmain(int argc, WCHAR **argv)
         if (search.found) print_window(search.found, 0);
         return !search.found;
     }
-    printf("usage: fluent-bar-probe places | program NAME | flash NAME | window CLASS | settings\n");
+    printf("usage: fluent-bar-probe places | program NAME | unaware NAME | flash NAME | maximize NAME | busy NAME | bottom NAME | area | window CLASS | settings\n");
     return 2;
 }

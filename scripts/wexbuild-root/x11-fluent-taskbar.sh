@@ -5,7 +5,8 @@
 # and colours and places are compared with what Windows 11 shows (docs/FLUENT_TASKBAR.md, section 1).
 # The programs' buttons: normal, under the mouse, held down, active, active under the mouse, wanting attention, in a second row; Start:
 # normal, under the mouse with its tool tip, menu open, from the screen's corner; a toolbar's button; an icon and the clock in the notification
-# area, the clock held down; "Cancel" in "Turn off computer".
+# area, the clock held down; "Cancel" in "Turn off computer". "Beta" is a program that does not know the scale. At the end maximized programs,
+# one of them busy, while the theme and with it the bar's height changes to Classic and back.
 # W: the Wine build under test. BITS=32: the programs are 32-bit. DPIS (default "96 120 144"), about a minute and a half each. OUT,
 # WINEPREFIX (made new, removed at the end). The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -196,6 +197,15 @@ dir=$(ls -d "$WINEPREFIX"/drive_c/windows/[Rr]esources/[Tt]hemes | head -1)
 themes=$SELF_DIR/../../src/resources/themes; mkdir -p "$dir/Fluent"
 python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$dir/Fluent/Fluent.msstyles" >"$OUT/build.log" 2>&1 || { echo "FAIL the style does not build"; exit 1; }
 (cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"
+cp "$themes/Classic.theme" "$dir/"
+theme() { timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1; }
+maximized()     # WHEN: work area and maximized windows end at the bar
+{
+    local top; top=$(bar places | awk '$1 == "Shell_TrayWnd" { print $3 }')
+    check "$1: the work area ends at the bar" "$(bar area)" "$top"
+    check "$1: a maximized program ends there" "$(bar bottom Delta)" "$top"
+    check "$1: a busy one too" "$(bar bottom Epsilon)" "$top"
+}
 for dpi in $DPIS; do
     timeout 30 ./server/wineserver -w || ./server/wineserver -k
     reg 'HKCU\Control Panel\Desktop' LogPixels REG_DWORD "$dpi"
@@ -204,8 +214,11 @@ for dpi in $DPIS; do
     timeout 30 ./server/wineserver -w || ./server/wineserver -k
     (timeout 900 ./wine explorer.exe /desktop=Default,${w}x$h /shell >>"$OUT/shell.log" 2>&1 &)
     bar window Shell_TrayWnd >/dev/null || { echo "FAIL $dpi: no taskbar"; exit 1; }; sleep 5
-    timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\Fluent.theme" >/dev/null 2>&1; sleep 4
-    for p in Alpha Beta icon; do (timeout 900 ./wine "$OUT/bar.exe" program $p >/dev/null 2>&1 &); sleep 2; done; rest; sleep 1
+    theme Fluent; sleep 4
+    for p in Alpha Beta icon; do
+        kind=program; [ $p = Beta ] && kind=unaware
+        (timeout 900 ./wine "$OUT/bar.exe" $kind $p >/dev/null 2>&1 &); sleep 2
+    done; rest; sleep 1
     bar places >"$OUT/places.txt"; cp "$OUT/places.txt" "$OUT/$dpi-places.txt"
     tray=$(place Shell_TrayWnd) band=$(place MSTaskListWClass) start=$(place Start) clock=$(place TrayClockWClass) tool=$(place WineTaskbarToolbar)
     icon=$(awk '$1 == "__wine_tray_icon" { print $2, $3, $4, $5 }' "$OUT/places.txt" | sort -n | head -1)
@@ -262,6 +275,9 @@ for dpi in $DPIS; do
     read -r l t r b <<<"$(place Shell_TrayWnd)"; check "height of two rows" $((b - t)) $(($(px 48) + $(px 44)))
     [ "$(button 7 | cut -d' ' -f2)" -gt "$t" ]; check "the last button is in the second row" $? 0
     check "the active program in the second row" "$(look rows program active active $(button 7))" "as designed"
+    bar maximize Delta; bar maximize Epsilon; sleep 2; before=$(bar area); maximized "two rows"
+    for t in Classic Fluent; do bar busy Epsilon; theme $t; sleep 7; shot "maximized-$t"; maximized "after the change to $t"; done
+    check "the work area is as before" "$(bar area)" "$before"
     timeout 20 ./server/wineserver -k; timeout 20 ./server/wineserver -w
 done
 if [ $fails = 0 ]; then echo "PASS x11 fluent-taskbar"; else echo "FAIL x11 fluent-taskbar: $fails (pictures in $OUT)"; exit 1; fi

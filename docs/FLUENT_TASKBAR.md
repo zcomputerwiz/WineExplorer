@@ -241,7 +241,10 @@ Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-
 - **Pictures** are the window's large one made smaller. At 150 % and more a program that does not know the scale gives 32 pixels, and these are enlarged; taking them from the program's file is left for step 5.
 - **The dark column** is not in the test yet; it comes with step 4.
 
-Not tested: the bar in the Wayland session; toolbars dragged at their left end.
+- **The other styles** are the same to the pixel (`x11-shell-pictures.sh`, one and three rows, twelve programs, the classic menu; 144 DPI with one row), with one exception: Aero's clock stood in a faintly lighter box, because the notification
+  area's own tint was missing under it. It is painted into a buffer now, and its ground is that of the area around it.
+
+In the Wayland session the bar was looked at once, at 100 %, with one program and the mouse away from it; its other states are not tested there. Not tested either: toolbars dragged at their left end.
 
 - Step 1 ships alone:
  it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
