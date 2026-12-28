@@ -2117,13 +2117,9 @@ static int g_panel_n;
 static int g_panel_hot = -1;
 static RECT g_zone[ZONE_COUNT];
 static SIZE g_panel_size = { 380, 440 };
-static BOOL g_panel_skinned;
 
-/* A skin brings pictures and measures of its own, in pixels: its panel keeps its size. */
-static int panel_scale(int pixels)
-{
-    return g_panel_skinned ? pixels : shell_scale(pixels);
-}
+/* A skin follows the DPI as the panel does: startskin_load() gives its pictures and measures at the DPI */
+#define panel_scale shell_scale
 
 static BOOL pane_size(HTHEME theme, int part, int *w, int *h)
 {
@@ -2218,7 +2214,6 @@ static void panel_layout(void)
     unsigned int i;
     int y;
 
-    g_panel_skinned = skin != NULL;
     W = panel_scale(380); hu = panel_scale(64); hp = panel_scale(306); hm = panel_scale(30);
     hpl = panel_scale(336); hl = panel_scale(40); wl = panel_scale(190);
     if (skin)
@@ -2500,8 +2495,8 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
 
     if (skin)
     {
-        int isz = skin->user_image_size > 0 ? skin->user_image_size : 48;
-        int tx = (skin->user_frame_pos.x > 0) ? skin->user_frame_pos.x : 6;
+        int isz = skin->user_image_size > 0 ? skin->user_image_size : panel_scale(48);
+        int tx = (skin->user_frame_pos.x > 0) ? skin->user_frame_pos.x : panel_scale(6);
         int ty = (skin->user_frame_pos.y > 0) ? skin->user_frame_pos.y : (zone.bottom - isz) / 2;
         tx += skin->user_image_offset.x;
         ty += skin->user_image_offset.y;

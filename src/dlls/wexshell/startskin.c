@@ -200,6 +200,7 @@ int startskin_eval_condition(const WCHAR *condition, const WCHAR * const *values
 struct skin_parser
 {
     WCHAR **lines;
+    BOOL   *own_dpi;       /* the line is from a section that the skin has for the DPI in use */
     int     line_count;
     int     line_capacity;
     WCHAR  *raw_buffer;
@@ -219,6 +220,7 @@ static void parser_free(struct skin_parser *parser)
             free(parser->lines[i]);
         free(parser->lines);
     }
+    free(parser->own_dpi);
     if (parser->raw_buffer)
         free(parser->raw_buffer);
     memset(parser, 0, sizeof(*parser));
@@ -231,12 +233,17 @@ static BOOL parser_add_line(struct skin_parser *parser, const WCHAR *line)
     {
         int new_cap = parser->line_capacity ? parser->line_capacity * 2 : 256;
         WCHAR **new_lines = (WCHAR **)realloc(parser->lines, new_cap * sizeof(WCHAR *));
+        BOOL *new_own;
         if (!new_lines) return FALSE;
         parser->lines = new_lines;
+        new_own = (BOOL *)realloc(parser->own_dpi, new_cap * sizeof(BOOL));
+        if (!new_own) return FALSE;
+        parser->own_dpi = new_own;
         parser->line_capacity = new_cap;
     }
     copy = _wcsdup(line);
     if (!copy) return FALSE;
+    parser->own_dpi[parser->line_count] = FALSE;
     parser->lines[parser->line_count++] = copy;
     return TRUE;
 }
@@ -350,7 +357,7 @@ static BOOL parser_load_resource(struct skin_parser *parser, HMODULE hmod, int r
     return parser_load_text_buf(parser, data, (int)size);
 }
 
-static const WCHAR *parser_find_setting(const struct skin_parser *parser, const WCHAR *name)
+static const WCHAR *parser_find_setting_dpi(const struct skin_parser *parser, const WCHAR *name, BOOL *own_dpi)
 {
     int i;
     size_t name_len = wcslen(name);
@@ -369,16 +376,27 @@ static const WCHAR *parser_find_setting(const struct skin_parser *parser, const 
             p++;
             while (*p == L' ' || *p == L'\t')
                 p++;
+            if (own_dpi) *own_dpi = parser->own_dpi[i];
             return p;
         }
     }
+    if (own_dpi) *own_dpi = FALSE;
     return NULL;
+}
+
+static const WCHAR *parser_find_setting(const struct skin_parser *parser, const WCHAR *name)
+{
+    return parser_find_setting_dpi(parser, name, NULL);
 }
 
 static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * const *values, int count)
 {
-    BOOL enabled = TRUE;
-    int i, write_idx = 0;
+    const WCHAR *any_dpi[MAX_COND_VARS];
+    BOOL enabled = TRUE, own_dpi = FALSE;
+    int i, write_idx = 0, any_count = 0;
+
+    for (i = 0; i < count && i < MAX_COND_VARS; i++)
+        if (!wcsstr(values[i], L"_DPI")) any_dpi[any_count++] = values[i];
 
     for (i = 0; i < parser->line_count; i++)
     {
@@ -393,6 +411,7 @@ static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * c
                     enabled = TRUE;
                 else
                     enabled = FALSE;
+                own_dpi = enabled && startskin_eval_condition(line + 1, any_dpi, any_count) != 1;
                 *end = L']';
             }
             free(line);
@@ -401,6 +420,7 @@ static void parser_filter_conditions(struct skin_parser *parser, const WCHAR * c
 
         if (enabled)
         {
+            parser->own_dpi[write_idx] = own_dpi;
             parser->lines[write_idx++] = line;
         }
         else
@@ -483,67 +503,70 @@ static COLORREF parse_color(const WCHAR *str, COLORREF default_color)
     return default_color;
 }
 
-static int parse_numbers(const WCHAR *str, int *out, int max_count, int dpi)
+#define MAX_NUMBERS 9
+
+/* The numbers of a setting.  Percentages behind them say how much of a larger DPI they follow: one is meant for all of them, a second
+ * one for the second number and those after it.  Numbers without any get default_scale. */
+static int parse_numbers(const WCHAR *str, int *out, int max_count, int default_scale, int dpi)
 {
-    int count = 0;
+    int count = 0, percents = 0, i, scale[MAX_NUMBERS];
     const WCHAR *p = str;
 
     if (!str || !out) return 0;
 
-    while (*p && count < max_count)
+    max_count = min(max_count, MAX_NUMBERS);
+    for (i = 0; i < MAX_NUMBERS; i++) scale[i] = default_scale;
+
+    for (;;)
     {
         WCHAR token[64];
         int tlen = 0;
-        int val = 0;
-        int scale = 0;
 
         while (*p == L' ' || *p == L'\t' || *p == L',')
             p++;
         if (!*p) break;
 
-        while (*p && *p != L',' && *p != L' ' && *p != L'\t' && tlen < 63)
-            token[tlen++] = *p++;
+        while (*p && *p != L',' && *p != L' ' && *p != L'\t')
+        {
+            if (tlen < 63) token[tlen++] = *p;
+            p++;
+        }
         token[tlen] = L'\0';
 
-        if (token[0] == L'#')
+        if (token[tlen - 1] == L'%')
+        {
+            for (i = percents++; i < MAX_NUMBERS; i++) scale[i] = min(_wtoi(token), 100);
+        }
+        else if (percents || count >= max_count)
+        {
+            continue;
+        }
+        else if (token[0] == L'#')
         {
             unsigned long num = wcstoul(token + 1, NULL, 16);
-            val = (int)RGB((num >> 16) & 0xFF, (num >> 8) & 0xFF, num & 0xFF);
+            out[count++] = (int)RGB((num >> 16) & 0xFF, (num >> 8) & 0xFF, num & 0xFF);
         }
         else if (token[0] == L'$')
         {
-            val = (int)parse_color(token, RGB(0, 0, 0));
+            out[count++] = (int)parse_color(token, RGB(0, 0, 0));
         }
         else
         {
-            val = _wtoi(token);
+            out[count++] = _wtoi(token);
         }
-
-        /* Check for trailing scale percentage (e.g., 100%) in subsequent token or within */
-        if (*p == L',')
-        {
-            const WCHAR *lookahead = p + 1;
-            while (*lookahead == L' ' || *lookahead == L'\t')
-                lookahead++;
-            if (*lookahead >= L'0' && *lookahead <= L'9')
-            {
-                const WCHAR *pct = lookahead;
-                while (*pct >= L'0' && *pct <= L'9')
-                    pct++;
-                if (*pct == L'%')
-                {
-                    scale = _wtoi(lookahead);
-                    p = pct + 1;
-                }
-            }
-        }
-
-        if (scale > 0)
-            val = scale_skin_element(val, scale, dpi);
-
-        out[count++] = val;
     }
+    for (i = 0; i < count; i++) out[i] = scale_skin_element(out[i], scale[i], dpi);
     return count;
+}
+
+/* Paddings, places and sizes.  What a skin gives in pixels follows the DPI here too, as its pictures do, unless it is from a section that
+ * the skin has for this DPI. */
+static void read_measures(const struct skin_parser *parser, const WCHAR *name, int *out, int count, int dpi)
+{
+    BOOL own_dpi;
+    const WCHAR *str = parser_find_setting_dpi(parser, name, &own_dpi);
+
+    if (str) parse_numbers(str, out, count, own_dpi ? 0 : 100, dpi);
 }
 
 static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, int def_weight, int dpi)
@@ -627,10 +650,8 @@ static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, i
         }
     }
 
-    if (dpi > 96 && scale > 0)
-        size = scale_skin_element(size, scale, dpi);
-
-    return CreateFontW(-MulDiv(size, dpi, 72), 0, 0, 0, weight,
+    /* points, first in pixels at 96 DPI, and then larger once */
+    return CreateFontW(-scale_skin_element(MulDiv(size, 96, 72), min(scale, 100), dpi), 0, 0, 0, weight,
                        italic, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                        DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
@@ -748,6 +769,115 @@ static BOOL load_skin_bitmap(HMODULE hmod, int res_id, struct start_skin_bitmap 
     return TRUE;
 }
 
+/* A side of a picture is made of slices, of which some are stretched later: each is enlarged for itself, so that nothing of one runs into
+ * the next.  What the slices do not cover is one more.  Fills in, for each new pixel, the two old ones it lies between and the part of the
+ * second (0 to 256); the slices become those of the new picture.  Returns the new length, or 0. */
+static int enlarge_side(int *slices, int count, int length, int dpi, int **map)
+{
+    int cells[MAX_NUMBERS + 1][2], i, x, pos = 0, total = 0, *m;
+
+    for (i = 0; i <= count; i++)
+    {
+        int old = i < count ? min(max(slices[i], 0), length - pos) : length - pos;
+
+        cells[i][0] = old;
+        cells[i][1] = old ? max(MulDiv(old, dpi, 96), 1) : 0;
+        if (i < count) slices[i] = cells[i][1];
+        pos += old;
+        total += cells[i][1];
+    }
+    if (total <= 0 || total > 16384 || !(m = malloc(total * 3 * sizeof(*m)))) return 0;
+    *map = m;
+    for (i = 0, pos = 0; i <= count; pos += cells[i++][0])
+    {
+        for (x = 0; x < cells[i][1]; x++, m += 3)
+        {
+            int at = MulDiv(2 * x + 1, cells[i][0] * 128, cells[i][1]) - 128;
+
+            at = min(max(at, 0), (cells[i][0] - 1) * 256);
+            m[0] = pos + at / 256;
+            m[1] = min(m[0] + 1, pos + cells[i][0] - 1);
+            m[2] = at % 256;
+        }
+    }
+    return total;
+}
+
+/* Skins have their pictures for 96 DPI */
+static void enlarge_skin_bitmap(struct start_skin_bitmap *bmp, int *slices_x, int count_x, int *slices_y, int count_y, int dpi)
+{
+    BITMAPINFO info = {{ sizeof(info.bmiHeader), bmp->width, -bmp->height, 1, 32, BI_RGB }};
+    int new_x[MAX_NUMBERS], new_y[MAX_NUMBERS], *map_x = NULL, *map_y = NULL, w, h, x, y, shift;
+    DWORD *old = NULL, *bits;
+    HBITMAP hbmp = NULL;
+    HDC hdc;
+
+    if (dpi <= 96 || !bmp->hbmp || bmp->width <= 0 || bmp->height <= 0) return;
+
+    if (count_x) memcpy(new_x, slices_x, count_x * sizeof(int));
+    if (count_y) memcpy(new_y, slices_y, count_y * sizeof(int));
+    w = enlarge_side(new_x, count_x, bmp->width, dpi, &map_x);
+    h = enlarge_side(new_y, count_y, bmp->height, dpi, &map_y);
+    hdc = CreateCompatibleDC(NULL);
+    if (w && h && (old = malloc((size_t)bmp->width * bmp->height * 4)) &&
+        GetDIBits(hdc, bmp->hbmp, 0, bmp->height, old, &info, DIB_RGB_COLORS))
+    {
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biSizeImage = 0;
+        hbmp = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    }
+    if (hbmp)
+    {
+        for (y = 0; y < h; y++)
+        {
+            const int *my = map_y + 3 * y;
+            const DWORD *row0 = old + (size_t)my[0] * bmp->width, *row1 = old + (size_t)my[1] * bmp->width;
+
+            for (x = 0; x < w; x++)
+            {
+                const int *mx = map_x + 3 * x;
+                DWORD pixel = 0;
+
+                for (shift = 0; shift < 32; shift += 8)
+                {
+                    int top = ((row0[mx[0]] >> shift) & 0xff) * (256 - mx[2]) + ((row0[mx[1]] >> shift) & 0xff) * mx[2];
+                    int bottom = ((row1[mx[0]] >> shift) & 0xff) * (256 - mx[2]) + ((row1[mx[1]] >> shift) & 0xff) * mx[2];
+
+                    pixel |= (DWORD)((top * (256 - my[2]) + bottom * my[2] + 0x8000) >> 16) << shift;
+                }
+                *bits++ = pixel;
+            }
+        }
+        DeleteObject(bmp->hbmp);
+        bmp->hbmp = hbmp;
+        bmp->width = w;
+        bmp->height = h;
+        if (count_x) memcpy(slices_x, new_x, count_x * sizeof(int));
+        if (count_y) memcpy(slices_y, new_y, count_y * sizeof(int));
+    }
+    DeleteDC(hdc);
+    free(old);
+    free(map_x);
+    free(map_y);
+}
+
+/* Loads the picture that a setting names and the slices of the two settings behind it, at the skin's DPI.  A picture or slices from a
+ * section that the skin has for this DPI stay as they are. */
+static BOOL read_bitmap(const struct start_skin *skin, const struct skin_parser *parser, const WCHAR *name, struct start_skin_bitmap *bmp,
+                        const WCHAR *name_x, int *slices_x, int count_x, const WCHAR *name_y, int *slices_y, int count_y)
+{
+    BOOL own_dpi, own_x = FALSE, own_y = FALSE;
+    const WCHAR *str = parser_find_setting_dpi(parser, name, &own_dpi);
+
+    if (!str || _wtoi(str) <= 0) return TRUE;
+    if (!load_skin_bitmap(skin->hmod, _wtoi(str), bmp)) return FALSE;
+    if (name_x) parse_numbers(parser_find_setting_dpi(parser, name_x, &own_x), slices_x, count_x, 0, 96);
+    if (name_y) parse_numbers(parser_find_setting_dpi(parser, name_y, &own_y), slices_y, count_y, 0, 96);
+    if (!own_dpi && !own_x && !own_y) enlarge_skin_bitmap(bmp, slices_x, count_x, slices_y, count_y, skin->dpi);
+    return TRUE;
+}
+
 /* -------------------------------------------------------------------------
  * Skin loading & orchestration
  * ------------------------------------------------------------------------- */
@@ -764,7 +894,6 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     const WCHAR *str;
     const WCHAR *cond_values[MAX_COND_VARS];
     int cond_count = 0;
-    int res_main_bmp = 0;
     WCHAR dpi_token[32];
     WCHAR resolved_path[MAX_PATH];
 
@@ -1064,34 +1193,18 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
         parser_find_setting(&parser, L"Main2_background"), skin->main_background);
 
     /* Main background bitmap */
-    str = parser_find_setting(&parser, L"Main_bitmap");
-    if (str && _wtoi(str) > 0)
+    if (!read_bitmap(skin, &parser, L"Main_bitmap", &skin->main_bitmap, L"Main_bitmap_slices_X", skin->main_bitmap_slices_x, 9,
+                     L"Main_bitmap_slices_Y", skin->main_bitmap_slices_y, 6))
     {
-        res_main_bmp = _wtoi(str);
-        if (!load_skin_bitmap(hmod, res_main_bmp, &skin->main_bitmap))
-        {
-            /* Clean fallback on missing or malformed required bitmap */
-            startskin_free(skin);
-            parser_free(&parser);
-            return NULL;
-        }
-
-        /* Slices */
-        str = parser_find_setting(&parser, L"Main_bitmap_slices_X");
-        if (str)
-            parse_numbers(str, skin->main_bitmap_slices_x, 9, skin->dpi);
-        str = parser_find_setting(&parser, L"Main_bitmap_slices_Y");
-        if (str)
-            parse_numbers(str, skin->main_bitmap_slices_y, 6, skin->dpi);
+        /* Clean fallback on missing or malformed required bitmap */
+        startskin_free(skin);
+        parser_free(&parser);
+        return NULL;
     }
 
     /* Margins / Paddings */
-    str = parser_find_setting(&parser, L"Main_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->main_padding, 4, skin->dpi);
-    str = parser_find_setting(&parser, L"Main2_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->main2_padding, 4, skin->dpi);
+    read_measures(&parser, L"Main_padding", (int *)&skin->main_padding, 4, skin->dpi);
+    read_measures(&parser, L"Main2_padding", (int *)&skin->main2_padding, 4, skin->dpi);
 
     /* Fonts and item text colors */
     skin->main_item.font = parse_font(
@@ -1107,7 +1220,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, skin->dpi);
+        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
         skin->main_item.text_color[0] = (n > 0) ? cols[0] : GetSysColor(COLOR_MENUTEXT);
         skin->main_item.text_color[1] = (n > 1) ? cols[1] : GetSysColor(COLOR_HIGHLIGHTTEXT);
         skin->main_item.text_color[2] = (n > 2) ? cols[2] : GetSysColor(COLOR_GRAYTEXT);
@@ -1125,7 +1238,7 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, skin->dpi);
+        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
         skin->main2_item.text_color[0] = (n > 0) ? cols[0] : skin->main_item.text_color[0];
         skin->main2_item.text_color[1] = (n > 1) ? cols[1] : skin->main_item.text_color[1];
         skin->main2_item.text_color[2] = (n > 2) ? cols[2] : skin->main_item.text_color[2];
@@ -1137,51 +1250,22 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     }
 
     /* Selection bitmaps */
-    str = parser_find_setting(&parser, L"Main_selection");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->main_item.bmp_selection);
-        str = parser_find_setting(&parser, L"Main_selection_slices_X");
-        if (str) parse_numbers(str, skin->main_item.sel_slices_x, 6, skin->dpi);
-        str = parser_find_setting(&parser, L"Main_selection_slices_Y");
-        if (str) parse_numbers(str, skin->main_item.sel_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Main_selection", &skin->main_item.bmp_selection, L"Main_selection_slices_X", skin->main_item.sel_slices_x, 6,
+                L"Main_selection_slices_Y", skin->main_item.sel_slices_y, 3);
 
-    str = parser_find_setting(&parser, L"Main2_selection");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->main2_item.bmp_selection);
-        str = parser_find_setting(&parser, L"Main2_selection_slices_X");
-        if (str) parse_numbers(str, skin->main2_item.sel_slices_x, 6, skin->dpi);
-        str = parser_find_setting(&parser, L"Main2_selection_slices_Y");
-        if (str) parse_numbers(str, skin->main2_item.sel_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Main2_selection", &skin->main2_item.bmp_selection, L"Main2_selection_slices_X", skin->main2_item.sel_slices_x, 6,
+                L"Main2_selection_slices_Y", skin->main2_item.sel_slices_y, 3);
 
     /* Separators */
-    str = parser_find_setting(&parser, L"Main_separator");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->main_item.bmp_separator);
-        str = parser_find_setting(&parser, L"Main_separator_slices_X");
-        if (str) parse_numbers(str, skin->main_item.sep_slices_x, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Main_separator", &skin->main_item.bmp_separator, L"Main_separator_slices_X", skin->main_item.sep_slices_x, 3,
+                NULL, NULL, 0);
 
-    str = parser_find_setting(&parser, L"Main2_separator");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->main2_item.bmp_separator);
-        str = parser_find_setting(&parser, L"Main2_separator_slices_X");
-        if (str) parse_numbers(str, skin->main2_item.sep_slices_x, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Main2_separator", &skin->main2_item.bmp_separator, L"Main2_separator_slices_X", skin->main2_item.sep_slices_x, 3,
+                NULL, NULL, 0);
 
     /* Vertical column separator */
-    str = parser_find_setting(&parser, L"Main_separatorV");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->main_separator_v);
-        str = parser_find_setting(&parser, L"Main_separator_slices_Y");
-        if (str) parse_numbers(str, skin->main_separator_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Main_separatorV", &skin->main_separator_v, NULL, NULL, 0,
+                L"Main_separator_slices_Y", skin->main_separator_slices_y, 3);
 
     /* Caption properties */
     skin->caption_font = parse_font(
@@ -1192,37 +1276,23 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     skin->caption_background = parse_color(
         parser_find_setting(&parser, L"Caption_background"), skin->main_background);
 
-    str = parser_find_setting(&parser, L"Caption_bitmap");
-    if (str && _wtoi(str) > 0)
-        load_skin_bitmap(hmod, _wtoi(str), &skin->caption_bitmap);
+    read_bitmap(skin, &parser, L"Caption_bitmap", &skin->caption_bitmap, NULL, NULL, 0, NULL, NULL, 0);
 
-    str = parser_find_setting(&parser, L"Caption_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->caption_padding, 4, skin->dpi);
+    read_measures(&parser, L"Caption_padding", (int *)&skin->caption_padding, 4, skin->dpi);
 
     /* User account tile & avatar */
-    str = parser_find_setting(&parser, L"User_bitmap");
-    if (str && _wtoi(str) > 0)
-        load_skin_bitmap(hmod, _wtoi(str), &skin->user_bitmap);
+    read_bitmap(skin, &parser, L"User_bitmap", &skin->user_bitmap, NULL, NULL, 0, NULL, NULL, 0);
 
-    str = parser_find_setting(&parser, L"User_mask");
-    if (str && _wtoi(str) > 0)
-        load_skin_bitmap(hmod, _wtoi(str), &skin->user_mask);
+    read_bitmap(skin, &parser, L"User_mask", &skin->user_mask, NULL, NULL, 0, NULL, NULL, 0);
 
-    str = parser_find_setting(&parser, L"User_image_size");
-    skin->user_image_size = str ? _wtoi(str) : (skin_type == STARTSKIN_TYPE_WIN7 ? 48 : 0);
+    if (skin_type == STARTSKIN_TYPE_WIN7) skin->user_image_size = scale_skin_element(48, 100, skin->dpi);
+    read_measures(&parser, L"User_image_size", &skin->user_image_size, 1, skin->dpi);
 
-    str = parser_find_setting(&parser, L"User_frame_position");
-    if (str)
-        parse_numbers(str, (int *)&skin->user_frame_pos, 2, skin->dpi);
+    read_measures(&parser, L"User_frame_position", (int *)&skin->user_frame_pos, 2, skin->dpi);
 
-    str = parser_find_setting(&parser, L"User_image_offset");
-    if (str)
-        parse_numbers(str, (int *)&skin->user_image_offset, 2, skin->dpi);
+    read_measures(&parser, L"User_image_offset", (int *)&skin->user_image_offset, 2, skin->dpi);
 
-    str = parser_find_setting(&parser, L"User_name_position");
-    if (str)
-        parse_numbers(str, (int *)&skin->user_name_pos, 4, skin->dpi);
+    read_measures(&parser, L"User_name_position", (int *)&skin->user_name_pos, 4, skin->dpi);
 
     skin->user_font = parse_font(
         parser_find_setting(&parser, L"User_font"), L"Segoe UI", 16, FW_BOLD, skin->dpi);
@@ -1232,19 +1302,10 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
         parser_find_setting(&parser, L"User_text_color"), GetSysColor(COLOR_MENUTEXT));
 
     /* Search box */
-    str = parser_find_setting(&parser, L"Search_background");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->search_background);
-        str = parser_find_setting(&parser, L"Search_background_slices_X");
-        if (str) parse_numbers(str, skin->search_background_slices_x, 9, skin->dpi);
-        str = parser_find_setting(&parser, L"Search_background_slices_Y");
-        if (str) parse_numbers(str, skin->search_background_slices_y, 9, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Search_background", &skin->search_background, L"Search_background_slices_X", skin->search_background_slices_x, 9,
+                L"Search_background_slices_Y", skin->search_background_slices_y, 9);
 
-    str = parser_find_setting(&parser, L"Search_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->search_padding, 4, skin->dpi);
+    read_measures(&parser, L"Search_padding", (int *)&skin->search_padding, 4, skin->dpi);
 
     skin->search_hint_font = parse_font(
         parser_find_setting(&parser, L"Search_hint_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
@@ -1256,29 +1317,18 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
         parser_find_setting(&parser, L"Search_text_background"), GetSysColor(COLOR_WINDOW));
 
     /* Shutdown / Logoff buttons */
-    str = parser_find_setting(&parser, L"Shutdown_bitmap");
-    if (str && _wtoi(str) > 0)
-        load_skin_bitmap(hmod, _wtoi(str), &skin->shutdown_bitmap);
+    read_bitmap(skin, &parser, L"Shutdown_bitmap", &skin->shutdown_bitmap, NULL, NULL, 0, NULL, NULL, 0);
 
-    str = parser_find_setting(&parser, L"Shutdown_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->shutdown_padding, 4, skin->dpi);
+    read_measures(&parser, L"Shutdown_padding", (int *)&skin->shutdown_padding, 4, skin->dpi);
 
-    str = parser_find_setting(&parser, L"Shutdown_selection");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->shutdown_btn.bmp_selection);
-        str = parser_find_setting(&parser, L"Shutdown_selection_slices_X");
-        if (str) parse_numbers(str, skin->shutdown_btn.sel_slices_x, 6, skin->dpi);
-        str = parser_find_setting(&parser, L"Shutdown_selection_slices_Y");
-        if (str) parse_numbers(str, skin->shutdown_btn.sel_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Shutdown_selection", &skin->shutdown_btn.bmp_selection, L"Shutdown_selection_slices_X", skin->shutdown_btn.sel_slices_x, 6,
+                L"Shutdown_selection_slices_Y", skin->shutdown_btn.sel_slices_y, 3);
 
     str = parser_find_setting(&parser, L"Shutdown_text_color");
     if (str)
     {
         COLORREF cols[4] = {0};
-        int n = parse_numbers(str, (int *)cols, 4, skin->dpi);
+        int n = parse_numbers(str, (int *)cols, 4, 0, 96);
         skin->shutdown_btn.text_color[0] = (n > 0) ? cols[0] : RGB(255, 255, 255);
         skin->shutdown_btn.text_color[1] = (n > 1) ? cols[1] : RGB(255, 255, 255);
     }
@@ -1289,15 +1339,8 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
     }
 
     /* Submenus */
-    str = parser_find_setting(&parser, L"Submenu_bitmap");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->submenu_bitmap);
-        str = parser_find_setting(&parser, L"Submenu_bitmap_slices_X");
-        if (str) parse_numbers(str, skin->submenu_slices_x, 6, skin->dpi);
-        str = parser_find_setting(&parser, L"Submenu_bitmap_slices_Y");
-        if (str) parse_numbers(str, skin->submenu_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Submenu_bitmap", &skin->submenu_bitmap, L"Submenu_bitmap_slices_X", skin->submenu_slices_x, 6,
+                L"Submenu_bitmap_slices_Y", skin->submenu_slices_y, 3);
     skin->submenu_background = parse_color(
         parser_find_setting(&parser, L"Submenu_background"), skin->main_background);
 
@@ -1305,19 +1348,10 @@ struct start_skin *startskin_load(const WCHAR *skin_path, const WCHAR *variation
         parser_find_setting(&parser, L"Submenu_font"), L"Segoe UI", 9, FW_NORMAL, skin->dpi);
     skin->submenu_item.own_font = TRUE;
 
-    str = parser_find_setting(&parser, L"Submenu_selection");
-    if (str && _wtoi(str) > 0)
-    {
-        load_skin_bitmap(hmod, _wtoi(str), &skin->submenu_item.bmp_selection);
-        str = parser_find_setting(&parser, L"Submenu_selection_slices_X");
-        if (str) parse_numbers(str, skin->submenu_item.sel_slices_x, 6, skin->dpi);
-        str = parser_find_setting(&parser, L"Submenu_selection_slices_Y");
-        if (str) parse_numbers(str, skin->submenu_item.sel_slices_y, 3, skin->dpi);
-    }
+    read_bitmap(skin, &parser, L"Submenu_selection", &skin->submenu_item.bmp_selection, L"Submenu_selection_slices_X", skin->submenu_item.sel_slices_x, 6,
+                L"Submenu_selection_slices_Y", skin->submenu_item.sel_slices_y, 3);
 
-    str = parser_find_setting(&parser, L"Submenu_padding");
-    if (str)
-        parse_numbers(str, (int *)&skin->submenu_padding, 4, skin->dpi);
+    read_measures(&parser, L"Submenu_padding", (int *)&skin->submenu_padding, 4, skin->dpi);
 
     parser_free(&parser);
     return skin;
@@ -1805,22 +1839,23 @@ BOOL startskin_get_panel_metrics(struct start_skin *skin,
                                  int *out_left_w, int *out_prog_h,
                                  int *out_places_h, int *out_logoff_h)
 {
-    int left_w, right_w;
+    int left_w, right_w, dpi;
 
     if (!skin) return FALSE;
+    dpi = skin->dpi;
 
     left_w = skin->main_bitmap_slices_x[0] + skin->main_bitmap_slices_x[1] + skin->main_bitmap_slices_x[2];
-    if (left_w < 150) left_w = 190;
+    if (left_w < MulDiv(150, dpi, 96)) left_w = MulDiv(190, dpi, 96);
 
     right_w = skin->main_bitmap_slices_x[3] + skin->main_bitmap_slices_x[4] + skin->main_bitmap_slices_x[5];
-    if (right_w < 150) right_w = 190;
+    if (right_w < MulDiv(150, dpi, 96)) right_w = MulDiv(190, dpi, 96);
 
     if (out_w) *out_w = left_w + right_w;
     if (out_left_w) *out_left_w = left_w;
-    if (out_user_h) *out_user_h = (skin->user_image_size > 48) ? (skin->user_image_size + 16) : 64;
-    if (out_prog_h) *out_prog_h = 306;
-    if (out_places_h) *out_places_h = 336;
-    if (out_logoff_h) *out_logoff_h = 40;
+    if (out_user_h) *out_user_h = (skin->user_image_size > MulDiv(48, dpi, 96)) ? (skin->user_image_size + MulDiv(16, dpi, 96)) : MulDiv(64, dpi, 96);
+    if (out_prog_h) *out_prog_h = MulDiv(306, dpi, 96);
+    if (out_places_h) *out_places_h = MulDiv(336, dpi, 96);
+    if (out_logoff_h) *out_logoff_h = MulDiv(40, dpi, 96);
 
     return TRUE;
 }
@@ -1867,7 +1902,7 @@ void startskin_paint_panel(HDC hdc, struct start_skin *skin,
         RECT sep_rc;
         sep_rc.left   = left_col.right;
         sep_rc.top    = left_col.top;
-        sep_rc.right  = left_col.right + (skin->main_separator_width > 0 ? skin->main_separator_width : 2);
+        sep_rc.right  = left_col.right + (skin->main_separator_width > 0 ? skin->main_separator_width : shell_scale(2));
         sep_rc.bottom = left_col.bottom;
         startskin_draw_slices(hdc, &skin->main_separator_v, &sep_rc, &sep_rc, NULL, TRUE);
     }
@@ -1921,7 +1956,7 @@ void startskin_paint_banner(HDC hdc, struct start_skin *skin,
     {
         LOGFONTW lf;
         memset(&lf, 0, sizeof(lf));
-        lf.lfHeight = -18;
+        lf.lfHeight = -shell_scale(18);
         lf.lfWeight = FW_BOLD;
         lf.lfEscapement = 900;
         lf.lfOrientation = 900;
@@ -1933,7 +1968,7 @@ void startskin_paint_banner(HDC hdc, struct start_skin *skin,
     SetTextColor(hdc, skin ? skin->caption_text_color : RGB(255, 255, 255));
 
     old_font = (HFONT)SelectObject(hdc, font);
-    TextOutW(hdc, rc->left + 4, h - 8, text, (int)wcslen(text));
+    TextOutW(hdc, rc->left + shell_scale(4), h - shell_scale(8), text, (int)wcslen(text));
     SelectObject(hdc, old_font);
 
     if (!skin || !skin->caption_font)
