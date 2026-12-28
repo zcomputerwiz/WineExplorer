@@ -266,12 +266,12 @@ for dpi in $DPIS; do
     shot attention; check "a program that wants attention" "$(look attention program attention attention $(button 1))" "as designed"
     middle $(button 1); shot attention-hot; check "the same under the mouse" "$(look attention-hot program attention-hot attention $(button 1))" "as designed"
     xdotool click 1; sleep 1; rest; shot answered; check "the same after a click" "$(look answered program active active $(button 1))" "as designed"
-    # one button for all windows of a program: one of them is active and another wants attention
+    # one button for all windows of a program, the only one then: one of them is active and another wants attention
     for p in Delta Epsilon Zeta Eta Theta; do (timeout 900 ./wine "$OUT/bar.exe" program $p >/dev/null 2>&1 &); sleep 1.5; done
     reg "$explorer\\Advanced" TaskbarGlomming REG_DWORD 1; bar settings; sleep 2; rest; shot group
-    check "a group with the active program" "$(look group program active active $(button 1))" "as designed"
-    bar flash Beta; sleep 9; shot group-attention; check "a group in which another program wants attention" "$(look group-attention program attention attention $(button 1))" "as designed"
-    middle $(button 1); shot group-hot; check "the same under the mouse" "$(look group-hot program attention-hot attention $(button 1))" "as designed"
+    check "a group with the active program" "$(look group program active active $(button 0))" "as designed"
+    bar flash Beta; sleep 9; shot group-attention; check "a group in which another program wants attention" "$(look group-attention program attention attention $(button 0))" "as designed"
+    middle $(button 0); shot group-hot; check "the same under the mouse" "$(look group-hot program attention-hot attention $(button 0))" "as designed"
     rest; reg "$explorer\\Advanced" TaskbarGlomming REG_DWORD 0; bar settings; sleep 2
     # a second row: the taskbar unlocked and its upper edge dragged
     reg "$explorer\\Advanced" TaskbarSizeMove REG_DWORD 1; bar settings; sleep 2
