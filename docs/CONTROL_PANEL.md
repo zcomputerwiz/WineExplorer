@@ -93,12 +93,24 @@ server's stand-in device (`auto_null`, "Dummy Output") does not count as one.
 | Hard disks, power button, lid | not ours: gray, with the reason in the page |
 
 A full-screen program that plays sound keeps the monitor on, and so do Linux programs through the X server. Windows
-programs in a window ask with `SetThreadExecutionState`, which Wine does not carry out yet; the shell already looks at
-`NtPowerInformation(SystemExecutionState)`, so a change there is enough. In a Wayland session monitor, standby and hibernation
+programs ask with `SetThreadExecutionState` or `PowerSetRequest` (OS-22). The wineserver keeps the requests and sets an event at
+a change; `powerpolicy.c` waits for it and passes them on, at most once a second:
+
+| Asked for | The shell |
+|---|---|
+| the display, held | holds the monitor (`WexMonitorHold`: `XScreenSaverSuspend`, without libXss DPMS is off meanwhile) and does what stands in the next line |
+| the system or the away mode, held | no standby by itself, and logind's lock `idle` in block mode (`WexIdleInhibit`), which other sessions see. Not `sleep`: Stand by and the lid work as before |
+| one call without `ES_CONTINUOUS` | the time without input starts again (display: `WexIdleReset`, which does not switch on a monitor that is off) |
+
+A service on an installed computer runs under session 0's own wineserver. There the service `Power` (`src/programs/wexpower`, in
+session 0 only) holds the same lock while a service asks for the system; a request for the display counts for nothing there (Windows was
+not measured). logind gives this lock to every account without a question, also when nobody is logged on, and takes it back when
+the process ends (looked at on Debian 13, systemd 257). In a Wayland session monitor, standby and hibernation
 are gray: `wexcomp` has the protocols (`ext-idle-notify-v1`, `wlr-output-power-management-v1`), `wexhost` no client yet.
 
 Test of both: `scripts/audio-power-check.sh` (a PulseAudio of its own, Xorg with the dummy driver, and
-`scripts/power-fake-bus.py` for logind, UPower, power-profiles-daemon and LightDM).
+`scripts/power-fake-bus.py` for logind, UPower, power-profiles-daemon and LightDM). What programs ask for:
+`scripts/wexbuild-root/x11-power-requests.sh`.
 
 ## User Accounts, Change Password, Windows Security (2026-12-23)
 
