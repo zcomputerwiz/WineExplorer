@@ -314,7 +314,7 @@ programs that ask for them:
 
 What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
 and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips,
-the items of lists and trees, and task dialogs (slice 3); the dark parts (slice 4).
+the items of lists and trees, and task dialogs (slice 3); the dark parts (slice 4); the taskbar in light (`FLUENT_TASKBAR.md`).
 
 - **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
   the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps

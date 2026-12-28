@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # The taskbar and the Start menu with Fluent (OS-41): numbers and design
 
-With Fluent the windows, controls and menus look like Windows 11's, but the taskbar and the Start menu like Windows Classic's: the style has
-no parts for them, and the shell then draws as without a style. This document has what Windows 11 shows, measured, and what is proposed for
-ours. No code yet: the shell changes in batch 1275.
+With Fluent the windows, controls and menus look like Windows 11's, but the taskbar and the Start menu like Windows Classic's: the style had
+no parts for them, and the shell then drew as without a style. This document has what Windows 11 shows, measured, and the design of
+ours. Steps 1 and 2 are done: the bar is as here, in light. "Step 2 as it was built" in section 5 says where it differs.
 
 In short:
 
@@ -218,13 +218,33 @@ The sizes are estimates of changed lines, without pictures and tests.
 
 | Step | What | Where, how much | How it is tested |
 |---|---|---|---|
-| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked. At 125 % the rounding is compared with today's, not with an ideal |
-| 2 | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button; "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
+| 1, done | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked. At 125 % the rounding is compared with today's, not with an ideal |
+| 2, done | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button; "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
 | 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners, its largest height. [FLUENT_START_MENU.md](FLUENT_START_MENU.md) replaces this row: five steps, the first without need of step 2 | Style 150, shell 250 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before; 1024x768 at 150 % with a full list |
 | 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
 | 5 | The rest, each on its own: the bar at the other three edges, a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
 
-- Step 1 ships alone: it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
+### Step 2 as it was built
+
+Branch `claude/fluent-bar`, 2026-12-28. Test: `scripts/wexbuild-root/x11-fluent-taskbar.sh`, with section 1's light column as data. What differs from sections 2 to 4:
+
+- **Sizes.** The style names one size, the bar's height (`Height` of `TaskBar.BackgroundBottom`); uxtheme has no names for most of the others. A style that names a height from 32 to 96 gets the sizes of the modern bar, a second
+  table in `theme_engine.c` that follows this height; any other style keeps Luna's, and no style Classic's.
+- **Start while its menu is open** is a fourth state of `Start::Button`, because Windows shows it like the active program and not as held down.
+- **The Start menu** is drawn as with Classic until step 3, because the style has no `StartPanel`. Which menu is the default follows `StartPanel` only for a style with the modern bar: Aero has no `StartPanel` either and keeps the menu it had.
+- **Attention.** The button changes between the two colours in steps, every 0.8 seconds, six times, then it keeps the colour. A program that flashes again meanwhile does not start it anew. The other styles still change with every flash
+  of the program.
+- **Held down.** The picture keeps its size (step 5). What a button that wants attention looks like held down is not measured in light; it looks as under the mouse.
+- **Font.** The bar takes the style's own font for messages. A program that is running keeps the system fonts from its start (BINT-173), and so would the shell.
+- **The clock** is as wide as the longest time and date of the user's format, at least 70.
+- **Several rows.** The buttons keep 180 as long as the rows have room for all of them. With the other styles they can get wider than one row allows (BINT-174).
+- **Pictures** are the window's large one made smaller. At 150 % and more a program that does not know the scale gives 32 pixels, and these are enlarged; taking them from the program's file is left for step 5.
+- **The dark column** is not in the test yet; it comes with step 4.
+
+Not tested: the bar in the Wayland session; toolbars dragged at their left end.
+
+- Step 1 ships alone:
+ it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
 - No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.
 - Step 1 starts from 1276, which changes `appbar.c` and `startmenu_view.c`. Several changes for 1277 touch `systray.c` or the menu as well; which of them are in is settled at the start.
 - The new picture for Start comes before step 1, on its own branch. It shows in Luna and Classic too, so step 1's pictures "before" are taken with it.
