@@ -12996,7 +12996,10 @@ rm -f "$CH/fake.log.slow"
 [ "$(st < "$CH/mid.out")" = 7 ] && [ "$took" -lt 25 ] || { cat "$CH/mid.out" >&2; chain_fail "chain: a request in flight when the helper went away did not give UNAVAILABLE in time (status [$(st < "$CH/mid.out")] after $took s)"; }
 ok st_chain_helper_restart_in_flight_gives_unavailable
 start_helper
-[ "$(as_chain "$STD" read alice | st)" = 0 ] || chain_fail "chain: the chain did not recover after the helper came back"
+# the stand-in for the accounts service still sleeps in the request from before (12 s in all) and answers nobody; the helper gives a
+# read 5 s and then says busy (6). On a busy computer more than that is left (batch 1276's second check). Nothing but busy until then
+for i in $(seq 1 6); do ST=$(as_chain "$STD" read alice | st); [ "$ST" = 6 ] || break; done
+[ "$ST" = 0 ] || chain_fail "chain: the chain did not recover after the helper came back (status $ST)"
 ok st_chain_recovers_after_the_helper_returns
 # the same through netapi32 (NetUser*, NetLocalGroup*: Local Users and Groups). A reader sees the accounts and the two groups;
 # only an elevated administrator changes; a new password reaches AccountsService as a SHA-512 crypt hash, never as text
