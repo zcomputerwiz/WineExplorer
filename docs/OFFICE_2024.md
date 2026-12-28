@@ -16,14 +16,14 @@ saving are untested: without a licence Office allows viewing only.
 | Install, with "You're all set!", shortcuts and the entry in Add or Remove Programs | works, about 2.5 minutes | |
 | The service starts again with the machine | works, in session 0 | |
 | Word and Excel open a document | works | |
-| Update, started by an ordinary user | hangs; with the fix for batch 1279 it goes in, see below | B439, B442 |
+| Update, started by an ordinary user | hangs; with the fix for batch 1279 it goes in with whole files, about 1 GB | B439, B443 |
 | Quick Repair | works, when started with administrator rights | B441 |
 | Uninstall | works, when started with administrator rights | B441 |
 | Edit and save | not testable: Office turns editing off | needs a licence |
 
 **Update.** Office's updates come as deltas, which Wine cannot apply. With the fix of B439 the call fails instead of ending a
 thread of Office's service, and Office fetches the whole files (about 1 GB). Afterwards the new version is in place and Word
-opens. Office's last step fails (B442) and it notes the update as failed; the next one says that all is well.
+opens. Office's last step fails (B443) and it notes the update as failed; the next one says that all is well.
 
 **Repair and removal from Add or Remove Programs** do nothing visible, because the panel does not ask for administrator rights
 (B441). Office's own commands with the consent prompt work. After the removal the service, the entry and the programs are
