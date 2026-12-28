@@ -333,10 +333,19 @@ static void kind_text(const RESULT *r, WCHAR *text, int len)
     }
 }
 
+/* the pane at the right: half way from the buttons' colour to the window's, so it stays dark in a dark theme */
+static COLORREF preview_color(void)
+{
+    COLORREF face = GetSysColor(COLOR_BTNFACE), window = GetSysColor(COLOR_WINDOW);
+
+    return RGB((GetRValue(face) + GetRValue(window) + 1) / 2, (GetGValue(face) + GetGValue(window) + 1) / 2,
+               (GetBValue(face) + GetBValue(window) + 1) / 2);
+}
+
 static void draw_link(HDC hdc, RECT *rc, const WCHAR *text, BOOL enabled)
 {
     HFONT old = SelectObject(hdc, g.font);
-    SetTextColor(hdc, enabled ? theme_link_color(GetSysColor(COLOR_WINDOW)) : GetSysColor(COLOR_GRAYTEXT));
+    SetTextColor(hdc, enabled ? theme_link_color(preview_color()) : GetSysColor(COLOR_GRAYTEXT));
     DrawTextW(hdc, text, -1, rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, old);
 }
@@ -421,8 +430,7 @@ static void paint(HDC hdc)
 
     /* the preview: the selected item described, with what can be done with it */
     SetRect(&part, LIST_WIDTH, 0, rc.right, rc.bottom);
-    brush = CreateSolidBrush(RGB(GetRValue(GetSysColor(COLOR_BTNFACE)) / 2 + 128, GetGValue(GetSysColor(COLOR_BTNFACE)) / 2 + 128,
-                                 GetBValue(GetSysColor(COLOR_BTNFACE)) / 2 + 128));
+    brush = CreateSolidBrush(preview_color());
     FillRect(hdc, &part, brush);
     DeleteObject(brush);
     SetRectEmpty(&g.open_rc);
