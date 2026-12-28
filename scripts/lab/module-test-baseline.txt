@@ -178,6 +178,7 @@ uxtheme:glass                    0    0
 uxtheme:ncframe                  0    0   serial
 uxtheme:system                   0    0
 uxtheme:v4                       1    1
+urlmon:filter                    0    0
 user32:clipboard                 0    0   core serial inter
 user32:dde                    0    0
 user32:input                     0    0   core serial

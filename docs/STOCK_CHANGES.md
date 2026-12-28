@@ -14318,3 +14318,11 @@ takes a path from its caller could be talked into writing where the caller may n
 - `include/wine/wex_command_image.h` (new, `include/Makefile.in`), `dlls/shell32/shlexec.c`: the function that finds the program of a command line moved from
   shell32 into the header, for both.
 - Test: by hand on an installed machine, with the cases that were measured on Windows 10 (row B441); `shell32:shlexec` 1891 checks in each size, no failure.
+
+## urlmon: a MIME filter is released once it is terminated and nobody reads from it (B443, Wine branches `claude/urlmon-filter-release` and `-2`, 2026-12-28)
+
+- `dlls/urlmon/bindprot.c`, `urlmon_main.h`: the filter was released only with the binding's protocol, which a filter may hold itself. It now goes with `Terminate`,
+  or with the last lock after it. As on Windows 11, a second `Terminate` of a binding with a filter gives `E_FAIL`, and `Read` gives `E_ABORT` once the filter is gone.
+  Every call into the filter holds a reference of its own, because the binding can end inside of it.
+- `dlls/urlmon/binding.c`: a stream that reads through the binding counts as a lock until it is released.
+- `dlls/urlmon/tests/filter.c` (new): 456 checks in each size. The tests `protocol`, `misc`, `stream`, `sec_mgr` and `uri` of urlmon and six of msxml3 have the same failures before and after.
