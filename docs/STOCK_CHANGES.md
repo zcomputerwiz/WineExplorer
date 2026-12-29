@@ -14306,3 +14306,33 @@ takes a path from its caller could be talked into writing where the caller may n
   (a Linux program in a frame of the shell) move from the one to the other with one request each; they were destroyed with it, and their programs ended (BINT-179). The new X window gets the property
   `_WEX_REMADE_FRAME` then, the old one's id, by which wexhost knows it as the same frame. A window that shows its parent as its background (`ParentRelative`) cannot be in a parent of another depth and
   loses that background. Windows without such children: one more request (`XQueryTree`). Test: `scripts/wexbuild-root/x11-hosted-remade.sh`.
+
+
+## Chromium's window keeps its picture; a popup is raised again (BGFX-13, BGFX-14, Wine branch `claude/x11-chromium-pictures`, 2026-12-28)
+
+Chromium's GPU process draws into a child window of the browser's window (`WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`, another process).
+On X11 its picture is copied from a redirected X window into the browser's. Six things painted over it or copied the wrong picture:
+
+- `dlls/dxgi/swapchain.c`, `dlls/wined3d/swapchain.c`, `wined3d.spec`, `include/wine/wined3d.h` (62a7da9d): Commit activates a target's new content and then
+  revokes the old, which presented the bare underlay over the new picture. Chromium changes swapchains when its size changes. `wined3d_swapchain_revoke_target_scene`
+  gets a parameter, `replaced`: the scene is dropped without a present. dxgi knows it by the repaint sink that the newer swapchain has put on the target. This
+  is BNPAD-15 too; its three `todo_wine` in `dcomp/tests` are gone (4f2bdbf0).
+- `server/window.c` (18fa4ebe), `clip_pixel_format_children`: a transparent child that is drawn directly (pixel format) is cut out of its parent's window
+  surface like any other. What is below a transparent child without a pixel format is still painted.
+- `dlls/win32u/window.c`, `include/wine/gdi_driver.h` (c8c23c13): `present_client_surfaces` presents only the surface that was presented last. It went through all
+  of the window's, also a new one that nothing was drawn into.
+- `dlls/win32u/window.c`, `apply_surface_region`: the clip region of a window surface is set before its shape, because the shape flushes the surface.
+- `dlls/win32u/dce.c`, `update_visible_region`: what is drawn with GDI into a child that is layered and has no redirection bitmap reaches no screen, with
+  composition and without. Measured on Windows 11, 64 and 32 bit (`scripts/child-redirection-probe.c`): the screen shows the parent, `GetPixel` on the child's DC gives
+  `CLR_INVALID`; one of the two styles alone changes nothing. Chromium's window has a black class brush and erased itself at each change of its size.
+- `dlls/winex11.drv/opengl.c` (86899e15), `x11drv_egl_surface_swap`: with DRI3 the X server carries out a swap with an interval at a later refresh. The copy waits for it now
+  (`EGL_CHROMIUM_sync_control`, a round trip for each query, at most about 0.1 s), as the GLX path does. Without the extension, or when the CPU draws, nothing changes.
+  `scripts/swap-child-probe.c` on a server that carries out swaps late (WineExplorer-FX, Mesa svga, Xorg with a blanked screen, where it does one a second; the
+  limit raised for the test): 0 of 24 frames of a child window were right before, 24 of 24 after. On that machine with the screen on, all were right before as well: it has no
+  refresh signal. Not measured on a display that has one.
+
+`dlls/winex11.drv/window.c` (ee9ddec6), `window_set_config`: in a virtual desktop a window is raised also when it was raised before and X did not confirm that (BGFX-14).
+
+Checks, wexgpo3, batch 1277 against the change, 64 and 32 bit each: X11 `dcomp` (10 more runs of 64 bit, no failure), `dxgi:dxgi`, `d3d11:d3d11`, `opengl32:opengl`, `dwmapi`, `win32u`, `user32`
+`win`, `msg`, `input`, `sysparams`, `graphicscapture:capture`: the same results, `dcomp` without its three `todo`. Wayland (the compositor of batch 1265) `dcomp`, `opengl32:opengl`, `dwmapi`, `user32:win`, `win32u`: the same
+results (`dcomp` reads the screen, which fails there in both). `x11-fullscreen-taskbar.sh` (three rows), `x11-remade-focus.sh` pass; `x11-remade-order.sh`: running, result to come.

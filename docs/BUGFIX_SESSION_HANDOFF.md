@@ -6,6 +6,17 @@ has finished or left open. Master has rounds 1 to 12 and the Wine 11.23 merge (r
 rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows are `BGFX-<n>`, its own series
 (KNOWN_BUGS, "Numbering"), so it needs no more ranges.
 
+## Round 13 (2026-12-28, for a batch): Chromium's pictures on X11, the Start menu behind windows
+
+- Findings of the first installation on a real computer. Rows BGFX-13, BGFX-14 (fixed) and BGFX-15 (open, low) in KNOWN_BUGS; BNPAD-15 is fixed by the same change.
+- Branches, both from batch 1277 and not pushed: Wine `claude/x11-chromium-pictures` 4f2bdbf0 (from 338216cb, six commits), WineExplorer
+  `claude/x11-chromium-pictures` (from bd16e735: documents, `x11-start-menu-front.sh`, two probes). No protocol change. `wined3d.h` and `gdi_driver.h` change:
+  wined3d, dxgi, win32u and the drivers have to be built together.
+- To be looked at on the real computer with the batch that has it: Edge while it is resized, with and without effects; a window dragged over Edge without
+  effects (the empty blocks did not come up in the lab); parts of pages that came only under the pointer.
+- Lab: wexgpo3 `/root/b13` (build layers over `/root/m77`, results), WineExplorer-FX `/opt/b13-old`, `/opt/b13-new` with their prefixes, and an X server package.
+- The state below is that of 2026-12-05. Its worktree `WE-b231` is gone.
+
 ## State for returning agents (2026-12-05)
 
 - Pins: Wine `development` ca2accdb (BGFX-5 pbuffer fix on top of 9bda22f9: Wine 11.23, opaque layers, BGFX-8/9),
