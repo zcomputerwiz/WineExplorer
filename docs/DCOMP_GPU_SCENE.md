@@ -347,6 +347,13 @@ to claim it. The CS threads' CPU is dominated by the application's own rendering
 composition's share (F left about 72 ms per launch). So the per-launch saving is under what this measurement can
 resolve, and there is no regression.
 
+## D-GPU 1d: clips at whole pixels (2026-12-28)
+
+Wine `claude/dcomp-gpu-clip` 0de0f7c4. A clip, and those of the ancestors, become one rectangle per content layer in whole target pixels (`dcomp_gpu_clip_edge`: the first pixel whose
+centre is inside, as `dcomp_inside_clip` tests). A SOFT edge has to be at a whole pixel; radii go to the CPU. The rule for a scene is now separate from that for its frames, because a
+present has to know it too: only the narrow route's scenes kept their frame on the GPU, so that the target's own swapchain, presenting into any other scene, had a CPU frame (reason
+`frame`). That was every present of Copilot, whose scenes are never opaque, and of Edge while it is resized. Numbers: `STOCK_CHANGES.md`, BGFX-17.
+
 ## D-GPU 1c: dropped after its diagnosis (2026-12-10)
 
 1c was to upload Chromium's CPU-only main-window frame. Its trace (folded into Wine `claude/dcomp-narrow-layered`

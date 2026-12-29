@@ -14336,3 +14336,29 @@ On X11 its picture is copied from a redirected X window into the browser's. Six 
 Checks, wexgpo3, batch 1277 against the change, 64 and 32 bit each: X11 `dcomp` (10 more runs of 64 bit, no failure), `dxgi:dxgi`, `d3d11:d3d11`, `opengl32:opengl`, `dwmapi`, `win32u`, `user32`
 `win`, `msg`, `input`, `sysparams`, `graphicscapture:capture`: the same results, `dcomp` without its three `todo`. Wayland (the compositor of batch 1265) `dcomp`, `opengl32:opengl`, `dwmapi`, `user32:win`, `win32u`: the same
 results (`dcomp` reads the screen, which fails there in both). `x11-fullscreen-taskbar.sh` (three rows), `x11-remade-focus.sh` and `x11-remade-order.sh` pass.
+
+## Chromium's and Copilot's frames stay on the GPU (BGFX-16, BGFX-17, Wine branch `claude/dcomp-gpu-clip` on `claude/x11-chromium-pictures`, 2026-12-28)
+
+All in `dlls/wined3d/swapchain.c`; tests in `dlls/dcomp/tests/dcomp.c`.
+
+- 225b9cbd, `dcomp_gpu_scene_after_present`: the shader backend forgets its current program before the scene program is compiled (`shader_disable`). See BGFX-16.
+- 0de0f7c4: the GPU scene route (`DCOMP_GPU_SCENE.md`, D-GPU 1a) takes clips that cut at whole pixels, those of the ancestors included. The scene's part of the rule is a function
+  of its own (`dcomp_gpu_scene_layers`), and a present into such a scene keeps its frame on the GPU (`dcomp_gpu_scene_capture`). Before, only the narrow opaque route's scenes did; every
+  other frame went to the CPU, and the route then turned the scene down because of it. Rounded clips, and soft ones inside a pixel, still go to the CPU compositor.
+- fd672dd7, `dcomp_shape_region`: the shape of a glass sheet target (without DwmAlpha) is computed at every present. It ran the CPU compositor for each pixel, about 60 ms for 1000x695.
+  For the scenes of the GPU route it reads the frames' alpha, a row at a time (`dcomp_row_alpha`).
+
+Frames a second of a page that moves all the time, wexgpo3 (Xvfb, llvmpipe), before and after:
+
+| | before | after |
+|---|---|---|
+| Copilot, effects off | 14 to 15 | 58 |
+| Copilot, effects on | 13 to 14 | 58 |
+| Copilot resized, effects off | 4 to 8 | 58 |
+| Copilot resized, effects on | 10 to 12 | 58 |
+| Edge | 58 | 58 |
+| Edge resized | 10 to 16 | 57 to 58 |
+
+Checks, X11, 64 and 32 bit: `dcomp` without a failure (new: the clip scene equal to the CPU compositor's in every pixel, the shape of a sheet by both ways, the application's shaders after the compile),
+`d3d11:d3d11`, `dwmapi`, `graphicscapture:capture` without a failure, `dxgi:dxgi` with the 67 it has on 1277. 404 shapes of Copilot computed both ways: no pixel differs. Edge resized with
+and without effects: no empty picture. Not run: Wayland, a real GPU.
