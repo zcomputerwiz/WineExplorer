@@ -14373,3 +14373,16 @@ the left-out shadow goes to the window below. With a compositor, and on Wayland,
 
 Test: `dlls/user32/tests/win.c`, `test_layered_shadow` (two failures without the change). X11, 64 and 32 bit: `user32:win` and `win32u` without a failure, `user32:msg` with the 187 it has on 1277; Wayland `user32:win`
 with the 22 it had (the new test cannot read the screen there and skips).
+
+
+## dwmapi, uxtheme: frames only where Windows shows them (BGFX-18, BGFX-19, Wine branch `claude/custom-frame-edges` on `claude/x11-layered-shadow`, 2026-12-28)
+
+- `dlls/dwmapi/dwmapi_main.c` (20278999), `window_has_frame`: only a window with a caption or a sizing border, or with `DWMWA_NCRENDERING_POLICY` set to enabled, gets a composed frame
+  (`__wine_dwm_frame`: border, corners, shadow). The policy counts also when it is set after the margins. Measured on Windows 11 with `scripts/popup-frame-probe.c`: a popup without either has none,
+  whatever its margins, layered or not. Its glass is as before.
+- `dlls/uxtheme/window.c` (5410a1e7), `has_own_caption`, `paint_plain_edges`: under a theme with frames of its own (Luna; Aero without glass) a window whose client area begins above where the caption
+  would end has plain edges, a line of one pixel and the colour of a modern frame within it, and no region with the theme's round corners. Light or dark: `DWMWA_USE_IMMERSIVE_DARK_MODE`, else
+  `AppsUseLightTheme`, as Chromium sets no attribute.
+
+Checks, X11, 64 and 32 bit, with Luna and with the effects on: `uxtheme:ncframe` (new tests, three failures without the change), `dwmapi:dwmapi`, `uxtheme:glass` without a failure, `uxtheme:system` the same as before
+(51 failures with Luna, 0 with the effects). Edge and Copilot with Luna, light and dark: no blue; Edge is still sized by its edge; Notepad has Luna's frame.
