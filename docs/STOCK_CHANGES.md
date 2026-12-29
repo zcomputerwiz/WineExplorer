@@ -14362,3 +14362,14 @@ Frames a second of a page that moves all the time, wexgpo3 (Xvfb, llvmpipe), bef
 Checks, X11, 64 and 32 bit: `dcomp` without a failure (new: the clip scene equal to the CPU compositor's in every pixel, the shape of a sheet by both ways, the application's shaders after the compile),
 `d3d11:d3d11`, `dwmapi`, `graphicscapture:capture` without a failure, `dxgi:dxgi` with the 67 it has on 1277. 404 shapes of Copilot computed both ways: no pixel differs. Edge resized with
 and without effects: no empty picture. Not run: Wayland, a real GPU.
+
+
+## winex11: no black rim round a layered window's soft shadow (BGFX-15, Wine branch `claude/x11-layered-shadow` on `claude/dcomp-gpu-clip`, d1feda3d, 2026-12-28)
+
+`dlls/winex11.drv/bitblt.c`, `x11drv_surface_flush`, `get_unblended_shape`: the X shape of a window with a picture of its own alpha (`UpdateLayeredWindow`) has every pixel that is not fully transparent.
+Without a compositor they are seen as they are, and a soft shadow (black, little alpha) was solid black. While no compositor owns `_NET_WM_CM_S<n>`, black pixels with an alpha below
+one half are left out. Others stay: a dark panel that is mostly opaque, and faint pixels with a colour. The owner is asked at each flush, so that effects can be switched while the window is there. A click on
+the left-out shadow goes to the window below. With a compositor, and on Wayland, nothing changes.
+
+Test: `dlls/user32/tests/win.c`, `test_layered_shadow` (two failures without the change). X11, 64 and 32 bit: `user32:win` and `win32u` without a failure, `user32:msg` with the 187 it has on 1277; Wayland `user32:win`
+with the 22 it had (the new test cannot read the screen there and skips).
