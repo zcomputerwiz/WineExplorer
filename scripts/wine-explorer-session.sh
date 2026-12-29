@@ -107,17 +107,14 @@ REFRESH="${REFRESH:-60}"
 wex_prepare_prefix || { echo 'Session setup failed.' >&2; exit 1; }
 
 # --- Winlogon: which shell?  (no prefix yet = first boot = the default)
-SHELL_CMD=$(wex_winlogon_value Shell)
-SHELL_CMD="${SHELL_CMD:-explorer.exe}"
-SHELL_BASE=$(basename "${SHELL_CMD//\\//}" | tr 'A-Z' 'a-z')
-echo "Winlogon Shell=$SHELL_CMD"
+wex_read_shell
 
 if [ "$SHELL_BASE" = "explorer.exe" ]; then
     SHELL_ARGS=(/shell)
     # with several monitors the desktop has them all, not one of the given size (Safe Mode and VGA Mode keep one)
     if [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != vga ]; then SHELL_ARGS+=(/monitors); fi
 else
-    SHELL_ARGS=("$SHELL_CMD")
+    SHELL_ARGS=("${SHELL_WORDS[@]}")
 fi
 
 LAUNCH=("$WINE" explorer.exe "/desktop=${DESKTOP_NAME},${WIDTH}x${HEIGHT}" "${SHELL_ARGS[@]}")

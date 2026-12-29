@@ -25,6 +25,7 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
 - On top of that (2026-12-29), stacked in this order: Wine `claude/video-memory-size` (BXAML-154), `claude/wayland-screen-capture` (BINT-180), `claude/hook-alt-flag` (BGFX-25), `claude/hook-key-order` (BGFX-26); WineExplorer
   `claude/wayland-screen-read` (Print Screen, BGFX-24, and the tests). The last branch of each has all of them. No protocol change; the server, win32u and winewayland change.
 - On top of that: Wine `claude/wayland-cursor-position`, WineExplorer and **wexcomp** branches of the same name (BINT-129; `wex_window_manager_v1` 25, so wexcomp has to be pinned to it; old and new work together).
+- On top of that: WineExplorer `claude/restore-keeps-size` (BINT-64, BXSRV-15; the shell and the session scripts, no change to Wine or wexcomp).
 - The owner wants Wayland to become the default session in time (2026-12-29): its bugs are worked on with the X11 ones, and what both sessions need is written once, in shared code.
 - Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and
   `wayland-mouse-resize.sh` fail on 1277 itself. Copilot comes up blank now and then (1 of 8 starts before BGFX-20's change, 0 of 8 with it, more often on a loaded machine): its page is not shown

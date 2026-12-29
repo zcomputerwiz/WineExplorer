@@ -213,7 +213,7 @@ wex_winlogon_value()
     local hive="$WINEPREFIX/system.reg" values rc=0
     if [ -r "$hive" ]; then
         wex_reg_section "$hive" 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 2>/dev/null | case "$1" in
-            Shell) awk '/^"Shell"=/ { sub(/^"Shell"="/, ""); sub(/"[ \t\r]*$/, ""); gsub(/\\\\/, "\\"); print; exit }' ;;
+            Shell) awk '/^"Shell"=/ { sub(/^"Shell"="/, ""); sub(/"[ \t\r]*$/, ""); gsub(/\\\\/, "\001"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print; exit }' ;;
             *) awk '/^"AutoRestartShell"=dword:/ { sub(/^"AutoRestartShell"=dword:/, ""); sub(/[ \t\r].*$/, ""); print; exit }' ;;
         esac
         return 0
@@ -225,6 +225,25 @@ wex_winlogon_value()
         3) ;;   # the hive was read and has neither value
         *) echo "warning: Winlogon's $1 could not be read from the machine registry (status $rc); using the default" >&2 ;;
     esac
+}
+
+# Winlogon's Shell, for both sessions: SHELL_WORDS, the program and its arguments, and SHELL_BASE, the program's name in small
+# letters without its folder (explorer.exe when there is no value: no prefix yet, the first boot).
+# The value is a command line: a path with spaces is in quotes, or it is the whole value.
+wex_read_shell()
+{
+    local command
+    command=$(wex_winlogon_value Shell)
+    command="${command:-explorer.exe}"
+    echo "Winlogon Shell=$command"
+    case "$command" in
+        *\"*) mapfile -t SHELL_WORDS < <(printf '%s' "$command" | tr '\\' '\001' | xargs -n1 printf '%s\n' | tr '\001' '\\') ;;
+        *.[Ee][Xx][Ee]) SHELL_WORDS=("$command") ;;
+        *) read -ra SHELL_WORDS <<<"$command" ;;
+    esac
+    [ -n "${SHELL_WORDS[0]:-}" ] || SHELL_WORDS=("$command")   # a quote without its other one
+    SHELL_BASE=$(basename "${SHELL_WORDS[0]//\\//}" | tr 'A-Z' 'a-z')
+    [ "$SHELL_BASE" != explorer ] || SHELL_BASE=explorer.exe
 }
 
 # Winlogon's AutoRestartShell (a DWORD, 1 when the value is absent): prints 1 or 0.

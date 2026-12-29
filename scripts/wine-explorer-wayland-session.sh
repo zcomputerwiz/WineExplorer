@@ -209,11 +209,12 @@ wex_prepare_prefix || { echo 'Session setup failed.' >&2; exit 1; }
 # before starting Explorer as the shell; do not force a reinstall on every login.
 wex_stop_wine || true
 wex_refresh_policy_after_logon
-# Safe Mode, an administrator: the desktop runs elevated, as in the X11 session (docs/SAFE_MODE_ELEVATED_DESKTOP.md);
+wex_read_shell
+# Safe Mode, an administrator, Explorer as the shell: the desktop runs elevated, as in the X11 session (docs/SAFE_MODE_ELEVATED_DESKTOP.md);
 # when the launcher refuses (77) or the desktop ends within 15 seconds, it starts as usual
 SYSRUN="${WEX_SYSRUN:-/usr/local/libexec/wineexplorer/wex-sysrun}"
 IS_ADMIN="${WEX_IS_ADMIN_HELPER:-/usr/local/libexec/wineexplorer/wex-is-admin}"
-if [ "$WEXMODE" != normal ] && [ -x "$SYSRUN" ] && [ -x "$IS_ADMIN" ] && "$IS_ADMIN" "$USER" >/dev/null 2>&1; then
+if [ "$WEXMODE" != normal ] && [ "$SHELL_BASE" = explorer.exe ] && [ -x "$SYSRUN" ] && [ -x "$IS_ADMIN" ] && "$IS_ADMIN" "$USER" >/dev/null 2>&1; then
     echo "Safe Mode: the administrator's desktop runs elevated"
     started=$SECONDS
     rc=0; "$SYSRUN" safe-shell-wayland || rc=$?
@@ -221,5 +222,10 @@ if [ "$WEXMODE" != normal ] && [ -x "$SYSRUN" ] && [ -x "$IS_ADMIN" ] && "$IS_AD
     echo "Safe Mode: no elevated desktop (status $rc); starting it as usual"
 fi
 # Winlogon starts the shell again when it ends alone (AutoRestartShell, wex_run_shell); the session ends with the shell otherwise
-wex_run_shell "$WINE" explorer.exe /shell
+if [ "$SHELL_BASE" = explorer.exe ]; then
+    wex_run_shell "$WINE" explorer.exe /shell
+else
+    # another program as the shell: the compositor's screen is its desktop, as the X11 session's plain desktop is there
+    wex_run_shell "$WINE" "${SHELL_WORDS[@]}"
+fi
 exit $?
