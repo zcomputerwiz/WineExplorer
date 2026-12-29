@@ -9,13 +9,13 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
 ## Round 13 (2026-12-28, for a batch): Chromium's pictures on X11, the Start menu behind windows
 
 - Findings of the first installation on a real computer. Rows BGFX-13, BGFX-14 (fixed) and BGFX-15 (open, low) in KNOWN_BUGS; BNPAD-15 is fixed by the same change.
-- Branches, both from batch 1277 and not pushed: Wine `claude/x11-chromium-pictures` 4f2bdbf0 (from 338216cb, six commits), WineExplorer
+- Branches, both from batch 1277 (their commits are on origin as part of `claude/dcomp-gpu-clip`): Wine `claude/x11-chromium-pictures` 4f2bdbf0 (from 338216cb, six commits), WineExplorer
   `claude/x11-chromium-pictures` (from bd16e735: documents, `x11-start-menu-front.sh`, two probes). No protocol change. `wined3d.h` and `gdi_driver.h` change:
   wined3d, dxgi, win32u and the drivers have to be built together.
 - To be looked at on the real computer with the batch that has it: Edge while it is resized, with and without effects; a window dragged over Edge without
   effects (the empty blocks did not come up in the lab); parts of pages that came only under the pointer.
 - Lab: wexgpo3 `/root/b13` (build layers over `/root/m77`, results), WineExplorer-FX `/opt/b13-old`, `/opt/b13-new` with their prefixes, and an X server package.
-- On top of these, for the same batch or a later one: Wine `claude/dcomp-gpu-clip` fd672dd7 (three commits on 4f2bdbf0) and WineExplorer `claude/dcomp-gpu-clip`, not pushed. Rows
+- On top of these, for the same batch or a later one: Wine `claude/dcomp-gpu-clip` fd672dd7 (three commits on 4f2bdbf0) and WineExplorer `claude/dcomp-gpu-clip`, both pushed on 2026-12-28. Rows
   BGFX-16 and BGFX-17 (Copilot's slow drawing; next free row BGFX-18). Only wined3d changes. Owed: Wayland, and Copilot on the real computer. If it is still slow there without
   desktop effects, look first at the read-back for the shape (`dcomp_shape_region`).
 - The state below is that of 2026-12-05. Its worktree `WE-b231` is gone.
