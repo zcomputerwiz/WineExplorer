@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- bmp-bpp: 32 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="6" height="4" viewBox="0 0 6 4">
+  <defs>
+  </defs>
+  <rect x="1" y="1" width="2" height="2" fill="#FFFFFF" fill-opacity="0.45"/>
+  <rect x="2" y="2" width="2" height="2" fill="#000000" fill-opacity="0.45"/>
+</svg>

@@ -52,7 +52,7 @@ for t in luna:Luna:Luna aero:AeroOpen:Aero fluent:Fluent:Fluent; do
     python3 "$SELF_DIR/../build_msstyles.py" "$themes/$src-open" "$dir/$folder/$name.msstyles" >"$OUT/build-$src.log" 2>&1 ||
         { echo "FAIL the $name style does not build"; exit 1; }
 done
-sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
+cp "$themes/AeroOpen.theme" "$dir/AeroOpen.theme"
 cp "$themes/Classic.theme" "$themes/Luna.theme" "$dir/"
 # with the frame that scripts/build_iconpack.py gives the installed one
 (cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"

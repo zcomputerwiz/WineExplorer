@@ -53,7 +53,7 @@ ScreenSaveActive=0
 StartMenuStyle=1
 
 [VisualStyles]
-Path=%ResourceDir%\Themes\Aero\Aero.msstyles
+Path=%ResourceDir%\Themes\AeroOpen\Aero.msstyles
 ColorStyle=NormalColor
 Size=NormalSize
 ColorizationColor=0X6B74B8FC

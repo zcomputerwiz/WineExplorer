@@ -209,7 +209,8 @@ src/dlls/desk.cpl/*                     image,desk:effects,desk:shell-dpi
 src/dlls/mmsys.cpl/*                    image,desk:sound
 src/programs/sndvol32/*                 image,desk:sound
 src/dlls/stobject/*                     image,desk:sound
-src/resources/themes/*                  image,desk:effects,desk:theme-hosted
+src/resources/themes/*                  image,desk:effects,desk:theme-hosted,py:scripts/test_theme_files.py
+scripts/test_theme_files.py            py:scripts/test_theme_files.py
 
 # the system tier: server, accounts, registry, services, elevation
 wine:server/*                           normalsuite,t1suite,lab

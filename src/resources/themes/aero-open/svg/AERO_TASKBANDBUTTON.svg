@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- bmp-bpp: 32 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="144" viewBox="0 0 24 144">
+  <defs>
+    <linearGradient id="norm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#9CC4E0" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
+      <stop offset="48%" stop-color="#BFE0F5" stop-opacity="0.26"/>
+      <stop offset="52%" stop-color="#5AA0CC" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#8AD0F5" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="press" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#000000" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#5AA0CC" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="check" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="48%" stop-color="#D5E9F5" stop-opacity="0.30"/>
+      <stop offset="52%" stop-color="#8DB8D2" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#B5D8EC" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="checkhot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="48%" stop-color="#D5EEFB" stop-opacity="0.42"/>
+      <stop offset="52%" stop-color="#7FC0E6" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#A5DEFA" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="flash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE2B0" stop-opacity="0.95"/>
+      <stop offset="48%" stop-color="#F7B54F" stop-opacity="0.92"/>
+      <stop offset="52%" stop-color="#E08A1C" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#F9B24A" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0, 0)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#norm)" stroke="#000000" stroke-opacity="0.45"/>
+    <rect x="1.5" y="1.5" width="21.0" height="21.0" rx="2" fill="none" stroke="#FFFFFF" stroke-opacity="0.16"/>
+  </g>
+  <g transform="translate(0, 24)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#hot)" stroke="#06131C" stroke-opacity="0.7"/>
+    <rect x="1.5" y="1.5" width="21.0" height="21.0" rx="2" fill="none" stroke="#FFFFFF" stroke-opacity="0.4"/>
+  </g>
+  <g transform="translate(0, 48)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#press)" stroke="#000000" stroke-opacity="0.8"/>
+  </g>
+  <g transform="translate(0, 72)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#norm)" stroke="#000000" stroke-opacity="0.25"/>
+  </g>
+  <g transform="translate(0, 96)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#check)" stroke="#06131C" stroke-opacity="0.75"/>
+    <rect x="1.5" y="1.5" width="21.0" height="21.0" rx="2" fill="none" stroke="#FFFFFF" stroke-opacity="0.45"/>
+  </g>
+  <g transform="translate(0, 120)">
+    <rect x="0.5" y="0.5" width="23.0" height="23.0" rx="3" fill="url(#checkhot)" stroke="#06131C" stroke-opacity="0.8"/>
+    <rect x="1.5" y="1.5" width="21.0" height="21.0" rx="2" fill="none" stroke="#FFFFFF" stroke-opacity="0.6"/>
+  </g>
+</svg>

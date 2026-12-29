@@ -201,12 +201,12 @@ python3 "$ROOT_DIR/scripts/build_msstyles.py" \
     "$ROOT_DIR/src/resources/themes/luna-open" \
     "$STAGE_WINE/usr/local/share/wineexplorer/themes/Luna/Luna.msstyles"
 
-# Build open Aero visual style
+# Build open Aero visual style (not into a folder Aero: Wine's own style is in aero, and names that differ in case only are one name to Windows)
 echo "Building open Aero theme package..."
-mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes/Aero"
+mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes/AeroOpen"
 python3 "$ROOT_DIR/scripts/build_msstyles.py" \
     "$ROOT_DIR/src/resources/themes/aero-open" \
-    "$STAGE_WINE/usr/local/share/wineexplorer/themes/Aero/Aero.msstyles"
+    "$STAGE_WINE/usr/local/share/wineexplorer/themes/AeroOpen/Aero.msstyles"
 
 # Build open icon pack (Fluent) if tools are available
 echo "Building Fluent theme package..."
