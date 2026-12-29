@@ -14335,4 +14335,4 @@ On X11 its picture is copied from a redirected X window into the browser's. Six 
 
 Checks, wexgpo3, batch 1277 against the change, 64 and 32 bit each: X11 `dcomp` (10 more runs of 64 bit, no failure), `dxgi:dxgi`, `d3d11:d3d11`, `opengl32:opengl`, `dwmapi`, `win32u`, `user32`
 `win`, `msg`, `input`, `sysparams`, `graphicscapture:capture`: the same results, `dcomp` without its three `todo`. Wayland (the compositor of batch 1265) `dcomp`, `opengl32:opengl`, `dwmapi`, `user32:win`, `win32u`: the same
-results (`dcomp` reads the screen, which fails there in both). `x11-fullscreen-taskbar.sh` (three rows), `x11-remade-focus.sh` pass; `x11-remade-order.sh`: running, result to come.
+results (`dcomp` reads the screen, which fails there in both). `x11-fullscreen-taskbar.sh` (three rows), `x11-remade-focus.sh` and `x11-remade-order.sh` pass.
