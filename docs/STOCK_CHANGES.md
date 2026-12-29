@@ -14473,3 +14473,18 @@ Checks: `scripts/white-flash-probe.c` on X11 and Wayland, 64 and 32 bit; `x11-tw
 
 Checks: `dcomp:dcomp` on X11 and Wayland, 64 and 32 bit (the new case fails without the change); `kernel32:thread` (also 32 bit), `sync`, `process`, `pipe`, `ntdll:thread`, `threadpool`, `file`, `user32:input` with the limit and without: the same results.
 Copilot: more than 700 starts in the lab, 8 recorded on Windows 11.
+
+
+## winewayland, wined3d, win32u: popups of DirectComposition keep their soft shadow (BGFX-33, Wine branch `claude/wayland-popup-shadows` on `claude/copilot-start`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`: `dcomp_target_wants_argb`, the rule that was winex11's `client_surface_wants_argb`, for both drivers; `WINE_DCOMP_ARGB_PROP`, 1 on X11 (its window has to have alpha as well), 2 on Wayland (the surface is
+  blended by itself); `WINE_DWM_SHEET_PROP`.
+- `dlls/winewayland.drv/wayland_surface.c`, `opengl.c`: the client surface of such a target has no `EGL_PRESENT_OPAQUE_EXT`. All others keep it. Vulkan needs only the property.
+- `dlls/wined3d/swapchain.c`: `dcomp_underlay`, nothing of the parent is composed into a target that keeps its alpha; `dcomp_shape_root`, without DwmAlpha the shape cuts the window's own surface, but not a system backdrop.
+- `dlls/win32u/dce.c`: the surface of a sheet of glass is transparent until it is painted, not white, also when the window was shown before it became glass. `include/wine/gdi_driver.h`: `clear` in `struct window_surface`,
+  `WINE_GDI_DRIVER_VERSION` 112, so win32u and the drivers have to be built together.
+
+Checks: `scripts/wexbuild-root/dcomp-popup.sh` (new; `scripts/dwm-popup-probe.cpp` has the cases `foreign`, `late`, `backdrop`) with `SESSION=x11|wayland`, `RENDERER=gl|vulkan`, `EFFECTS=0|1`, `BITS=64|32`: the same pixels in both sessions,
+except on X11 without effects, where the popup is cut as before. Edge's favourites bubble in both sessions. `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `win32u`, `graphicscapture`, `user32:win`, `user32:dce`, `uxtheme:ncframe` as before;
+`wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`,
+`wayland-menu-glass.sh`, `x11-menu-glass.sh`, `wayland-frameless-windows.sh`, `wayland-class-shadow.sh`. Copilot: 48 starts, none blank, idle as before.
