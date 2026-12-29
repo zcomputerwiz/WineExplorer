@@ -10,7 +10,7 @@ choices come from installed Classic `.theme` files. Invalid or missing visual st
 The VM's installed themes are Windows XP, Windows XP (Olive Green), Windows XP (Silver), Windows Classic, and
 Windows Server 2003. Luna exposes Default (blue), Silver, and Olive Green, each with Normal, Large Fonts, and Extra
 Large Fonts. The repository also has a Royale theme description, but the VM does not have a Royale visual style:
-descriptions in the repository are not treated as installed styles.
+descriptions in the repository are not treated as installed styles, and a theme whose style is not installed is not listed.
 
 Applying Appearance writes an ordinary per-user `WineExplorer Custom.theme`, preserving the current theme's other
 sections and the live wallpaper. Applying Themes applies the selected file in the calling process

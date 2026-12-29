@@ -14386,3 +14386,14 @@ with the 22 it had (the new test cannot read the screen there and skips).
 
 Checks, X11, 64 and 32 bit, with Luna and with the effects on: `uxtheme:ncframe` (new tests, three failures without the change), `dwmapi:dwmapi`, `uxtheme:glass` without a failure, `uxtheme:system` the same as before
 (51 failures with Luna, 0 with the effects). Edge and Copilot with Luna, light and dark: no blue; Edge is still sized by its edge; Notepad has Luna's frame.
+
+
+## win32u: the first DirectComposition frame after a change of size is asked for again (BGFX-20, Wine branch `claude/resize-stale-frame` on `claude/custom-frame-edges`, e57d5167, 2026-12-28)
+
+`dlls/win32u/opengl.c`, `opengl_drawable_swap` (`include/wine/opengl_driver.h`: `swapped_size`; `window.c`, `vulkan.c`, `win32u_private.h`: `client_surface_update` can return the size): when the size
+of a client surface is another one than at its last swap, the window's repaint sink (dxgi, only for DirectComposition targets) is asked to draw the scene again. The reason is in BGFX-20. One more frame for each
+change of size. The header is used by opengl32, win32u and the drivers: they have to be built together.
+
+Checks: Wayland (headless wexcomp of batch 1265), Edge with Luna and with the effects on, Copilot: the picture is at its place, no black while the window is sized. Frames a second of a moving page on Wayland, batch 1277
+and now: Edge sized with effects on 4 and 56, Copilot 9 and 54, Copilot sized 5 and 57. Module tests on Wayland, 64 and 32 bit, with the changes of BGFX-15 to 19: the same failures as 1277 in `d3d11:d3d11` (35), `dxgi:dxgi` (7),
+`graphicscapture:capture` (3), `user32:win` (22), `win32u` (4), `uxtheme:ncframe` with the effects on (2), none in `opengl32:opengl` and `dwmapi:dwmapi`; `dcomp` does not end within its time there, on 1277 either.
