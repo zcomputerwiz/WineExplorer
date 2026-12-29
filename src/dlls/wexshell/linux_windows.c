@@ -1485,10 +1485,16 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
         int cx = screen.right - screen.left, cy = screen.bottom - screen.top, intent_w, intent_h;
         /* review, finding 2: a restore's size is the restore rectangle (the size the frame last followed, or the driver's
          * conversion of it while maximized), not a new intent, when it is within one snap of the intent */
-        BOOL restore_snap = lw->zoomed && !zoomed && intended_pixels( lw, &intent_w, &intent_h ) &&
-                            wex_within_snap( intent_w, intent_h, cx, cy, 15 );
+        BOOL near_intent = !zoomed && intended_pixels( lw, &intent_w, &intent_h ) &&
+                           wex_within_snap( intent_w, intent_h, cx, cy, 15 );
+        BOOL restore_snap = lw->zoomed && near_intent;
+        /* The shell has asked for the intent, and before it saw the answer the window gets a size within one snap of it: that is
+         * the answer, which the driver has applied (after a restore; a terminal then lost a row, BINT-64). */
+        BOOL answer = near_intent && lw->geometry_pending && !lw->interactive &&
+                      lw->requested_geometry.right - lw->requested_geometry.left == intent_w &&
+                      lw->requested_geometry.bottom - lw->requested_geometry.top == intent_h;
 
-        if (!lw->sizing_internal && !restore_snap && lw->dpi && !zoomed && !(pos->flags & SWP_NOSIZE))
+        if (!lw->sizing_internal && !restore_snap && !answer && lw->dpi && !zoomed && !(pos->flags & SWP_NOSIZE))
             set_intended( lw, cx, cy );
         lw->zoomed = zoomed;
         if (!lw->reconciling && (pos->flags & (SWP_NOMOVE|SWP_NOSIZE)) != (SWP_NOMOVE|SWP_NOSIZE))
@@ -1531,6 +1537,30 @@ static void restore_to_intent( struct linux_window *lw, WINDOWPOS *pos )
     pos->cy = intent_h + margin_h;
 }
 
+/* After a scale change a maximized window's restore rectangle has the client's intended size at the new scale, at the same top
+ * left. What it had was the size the client last answered with, converted: a terminal asked for that one lost a row (B231 with
+ * per-monitor DPI, BINT-64 without, where the driver converts the rectangle before the shell hears of the scale). The scale (120ths) is
+ * the message's: the window's placement scale can still be the old one, when the taskbar heard of the change first. */
+static void restore_rect_to_intent( struct linux_window *lw, UINT scale )
+{
+    WINDOWPLACEMENT placement = { sizeof(placement) };
+    ULONG_PTR kept = (ULONG_PTR)GetPropW( lw->host, L"__wex_dip_client" );
+    RECT window, area;
+    BOOL previous;
+
+    if (!(wm_caps & WEX_WM_CAP_OBSERVE) || !lw->managed || (lw->flags & WEX_WM_NO_BORDER) || !IsZoomed( lw->host ) ||
+        !kept || !scale) return;
+    /* Wine's frame margins are the same maximized or not, at every DPI (host_frame_rect) */
+    if (!GetWindowPlacement( lw->host, &placement ) || !GetWindowRect( lw->host, &window ) || !GetClientRect( lw->host, &area )) return;
+    placement.rcNormalPosition.right = placement.rcNormalPosition.left + MulDiv( LOWORD( kept ), scale, 120 ) + (window.right - window.left) - area.right;
+    placement.rcNormalPosition.bottom = placement.rcNormalPosition.top + MulDiv( HIWORD( kept ), scale, 120 ) + (window.bottom - window.top) - area.bottom;
+    placement.showCmd = SW_SHOWNA;   /* stays maximized; SW_SHOWMAXIMIZED would activate it */
+    TRACE( "host %p restores to %s\n", lw->host, wine_dbgstr_rect( &placement.rcNormalPosition ) );
+    previous = internal_begin( lw, TRUE );
+    SetWindowPlacement( lw->host, &placement );
+    internal_end( lw, previous );
+}
+
 static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     struct linux_window *lw = host_window( hwnd );   /* NULL before WM_NCCREATE */
@@ -1545,6 +1575,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
          * before the driver's coordinated layout update can complete. */
         TRACE( "host %p scale message %Iu\n", hwnd, wp );
         wex_scale_changed( wp );   /* converts every window's placement (once per change); this frame's included */
+        restore_rect_to_intent( lw, wp );
         /* Every hosted frame, whether its group is active or not at this moment: a native client that commits at the
          * new scale drops the group, and following its rectangle (the other scale's logical place) is what the hold
          * prevents. */
@@ -1648,29 +1679,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             internal_end( lw, previous );
         }
         /* A maximized window keeps its size, and Windows shrinks its restore rectangle by old/new DPI
-         * (WINDOWS_MONITOR_DPI.md rule 7); a per-monitor-aware program sets its own. The frame restores to the
-         * client's intended size at the new DPI, at the same top left (B231). */
-        if (lw && dpi && (wm_caps & WEX_WM_CAP_OBSERVE) && lw->managed && wex_dpi_switch() && lw->intended.cx && lw->intended.cy &&
-            !(lw->flags & WEX_WM_NO_BORDER) && IsZoomed( hwnd ))
-        {
-            WINDOWPLACEMENT placement = { sizeof(placement) };
-            RECT window, area;
-            BOOL previous;
-
-            /* Wine's frame margins are the same maximized or not, at every DPI (host_frame_rect) */
-            if (GetWindowPlacement( hwnd, &placement ) && GetWindowRect( hwnd, &window ) && GetClientRect( hwnd, &area ))
-            {
-                placement.rcNormalPosition.right = placement.rcNormalPosition.left +
-                    MulDiv( lw->intended.cx, dpi, USER_DEFAULT_SCREEN_DPI ) + (window.right - window.left) - area.right;
-                placement.rcNormalPosition.bottom = placement.rcNormalPosition.top +
-                    MulDiv( lw->intended.cy, dpi, USER_DEFAULT_SCREEN_DPI ) + (window.bottom - window.top) - area.bottom;
-                placement.showCmd = SW_SHOWNA;   /* stays maximized; SW_SHOWMAXIMIZED would activate it */
-                TRACE( "host %p restores to %s\n", hwnd, wine_dbgstr_rect( &placement.rcNormalPosition ) );
-                previous = internal_begin( lw, TRUE );
-                SetWindowPlacement( hwnd, &placement );
-                internal_end( lw, previous );
-            }
-        }
+         * (WINDOWS_MONITOR_DPI.md rule 7); a per-monitor-aware program sets its own. */
+        if (lw && wex_dpi_switch()) restore_rect_to_intent( lw, MulDiv( dpi, 120, USER_DEFAULT_SCREEN_DPI ) );
         lw = host_window( hwnd );
         if (lw)
         {
