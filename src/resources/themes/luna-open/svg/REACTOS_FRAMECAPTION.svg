@@ -18,29 +18,35 @@
       <stop offset="85%" stop-color="#7892d8"/>
       <stop offset="100%" stop-color="#7188ce"/>
     </linearGradient>
+    <!-- The shape of the corners, in whole pixels: the window's region is cut from this picture, and it has one bit per
+         pixel. A pixel that is only partly covered would be part of the window and let through what was there before,
+         which is black. -->
+    <clipPath id="actShape">
+      <path d="M 0 29 V 4 H 1 V 2 H 2 V 1 H 4 V 0 H 62 V 1 H 64 V 2 H 65 V 4 H 66 V 29 Z"/>
+    </clipPath>
+    <clipPath id="inactShape">
+      <path d="M 0 58 V 33 H 1 V 31 H 2 V 30 H 4 V 29 H 62 V 30 H 64 V 31 H 65 V 33 H 66 V 58 Z"/>
+    </clipPath>
   </defs>
 
-  <!-- Active Window Caption (Top half, y=0..29) -->
-  <!-- Body with rx=6 rounded top corners -->
-  <path d="M 0.5 29 L 0.5 6 Q 0.5 0.5 6 0.5 L 60 0.5 Q 65.5 0.5 65.5 6 L 65.5 29 Z" fill="url(#actGrad)"/>
-  <!-- Top-left corner highlight shine: curves around left shoulder -->
-  <path d="M 0.5 7 Q 0.5 0.5 7 0.5 L 35 0.5" fill="none" stroke="#7eb2ff" stroke-width="1.2" opacity="0.9"/>
-  <path d="M 1.5 7 Q 1.5 1.5 7 1.5 L 25 1.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.6"/>
-  <!-- Left window border continuation -->
-  <line x1="0.5" y1="6" x2="0.5" y2="29" stroke="#0054e3" stroke-width="1"/>
-  <!-- Top horizontal specular shine -->
-  <line x1="7" y1="1.5" x2="56" y2="1.5" stroke="#7eb2ff" stroke-width="1" opacity="0.7"/>
-  <line x1="7" y1="2.5" x2="56" y2="2.5" stroke="#9bc6ff" stroke-width="1" opacity="0.4"/>
-  <!-- Top-right corner shadow border: darker navy curving down into right window border -->
-  <path d="M 46 0.5 L 60 0.5 Q 65.5 0.5 65.5 6 L 65.5 29" fill="none" stroke="#001850" stroke-width="1"/>
-  <path d="M 51 1.5 L 60 1.5 Q 64.5 1.5 64.5 6 L 64.5 29" fill="none" stroke="#00248e" stroke-width="1" opacity="0.6"/>
+  <!-- Active window (top half, y=0..29) -->
+  <g clip-path="url(#actShape)">
+    <rect x="0" y="0" width="66" height="29" fill="url(#actGrad)"/>
+    <!-- The shine along the top edge, from one side to the other -->
+    <line x1="7" y1="1.5" x2="59" y2="1.5" stroke="#7eb2ff" stroke-width="1" opacity="0.7"/>
+    <line x1="7" y1="2.5" x2="59" y2="2.5" stroke="#9bc6ff" stroke-width="1" opacity="0.4"/>
+    <!-- The left shoulder is the lightest part -->
+    <path d="M 1.5 7 Q 1.5 1.5 7 1.5 L 25 1.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.6"/>
+    <!-- The right shoulder is a little darker than the bar -->
+    <path d="M 59 1.5 Q 64.5 1.5 64.5 7 V 29" fill="none" stroke="#003ab8" stroke-width="1" opacity="0.6"/>
+    <!-- The outline: the colour of the frame's sides (REACTOS_FRAMESIDES.svg) -->
+    <path d="M 0.5 29 V 6 Q 0.5 0.5 6 0.5 H 60 Q 65.5 0.5 65.5 6 V 29" fill="none" stroke="#0054e3" stroke-width="1.6"/>
+  </g>
 
-  <!-- Inactive Window Caption (Bottom half, y=29..58) -->
-  <path d="M 0.5 58 L 0.5 35 Q 0.5 29.5 6 29.5 L 60 29.5 Q 65.5 29.5 65.5 35 L 65.5 58 Z" fill="url(#inactGrad)"/>
-  <!-- Inactive top-left shine -->
-  <path d="M 0.5 36 Q 0.5 29.5 7 29.5 L 35 29.5" fill="none" stroke="#e0e8f2" stroke-width="1.2" opacity="0.8"/>
-  <!-- Inactive left border -->
-  <line x1="0.5" y1="35" x2="0.5" y2="58" stroke="#7892d8" stroke-width="1"/>
-  <!-- Inactive top-right shadow -->
-  <path d="M 46 29.5 L 60 29.5 Q 65.5 29.5 65.5 35 L 65.5 58" fill="none" stroke="#586cad" stroke-width="1"/>
+  <!-- Inactive window (bottom half, y=29..58) -->
+  <g clip-path="url(#inactShape)">
+    <rect x="0" y="29" width="66" height="29" fill="url(#inactGrad)"/>
+    <path d="M 1.5 36 Q 1.5 30.5 7 30.5 H 59" fill="none" stroke="#e0e8f2" stroke-width="1" opacity="0.5"/>
+    <path d="M 0.5 58 V 35 Q 0.5 29.5 6 29.5 H 60 Q 65.5 29.5 65.5 35 V 58" fill="none" stroke="#819cdf" stroke-width="1.6"/>
+  </g>
 </svg>

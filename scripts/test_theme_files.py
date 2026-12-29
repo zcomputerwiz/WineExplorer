@@ -4,8 +4,11 @@
 """The theme files and visual styles as the package has them: no name twice (BGFX-22), no style in a folder of Wine's, and a
 style that paints the taskbar paints what stands on it too (BGFX-21). python3 scripts/test_theme_files.py"""
 
+import io
 import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -63,6 +66,18 @@ class ThemeFiles(unittest.TestCase):
             painted += 1
             self.assertEqual(needed - parts, set(), ini.name)
         self.assertGreaterEqual(painted, 2)
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "no rsvg-convert")
+    def test_corners_of_the_title_bar_are_whole_pixels(self):
+        # a window's region is cut from this picture; a half transparent pixel shows what was in the window before: black
+        from PIL import Image
+        svg = THEMES / "luna-open/svg/REACTOS_FRAMECAPTION.svg"
+        png = subprocess.run(["rsvg-convert", str(svg)], check=True, capture_output=True).stdout
+        picture = Image.open(io.BytesIO(png)).convert("RGBA")
+        self.assertEqual({a for _, a in picture.getchannel("A").getcolors()}, {0, 255})
+        for y in (0, 29):   # the outline is one colour from corner to corner
+            top = [picture.getpixel((x, y)) for x in range(8, 58)]
+            self.assertEqual(len(set(top)), 1, top)
 
     def test_pictures_are_there(self):
         """every ImageFile of the Aero style is in its .rc file and drawn"""

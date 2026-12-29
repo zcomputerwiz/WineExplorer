@@ -242,7 +242,7 @@ The following 39 SVG files provide editable vector sources compiled into the vis
 
 ### Summary of Drawn Part Groups
 1. **Window Frame & Caption Buttons (Part 1)**:
-   - `REACTOS_FRAMECAPTION.svg` (52x52): Royal blue active title bar gradient with curved top shine and crisp 1px corner cutouts; slate blue inactive state.
+   - `REACTOS_FRAMECAPTION.svg` (52x52): Royal blue active title bar gradient with a shine along the top; slate blue inactive state. The outline has the colour of the frame's sides. The corners are cut in whole pixels (`clipPath`): the window's region is made from this picture, and a half transparent pixel in it shows black (BGFX-27).
    - `REACTOS_CAPTIONBUTTON_BACKGROUND.svg` (15x128): Blue rounded buttons with white glyphs for minimize, maximize, restore.
    - `REACTOS_CLOSEBUTTON_BACKGROUND.svg` (15x128): Red rounded buttons with white glyphs for window close.
    - `REACTOS_CAPTIONBUTTON_BACKGROUNDSMALL.svg` & `REACTOS_CLOSEBUTTON_BACKGROUNDSMALL.svg` (13x128): Tool window variants.
