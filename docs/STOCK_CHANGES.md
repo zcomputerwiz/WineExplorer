@@ -14398,3 +14398,33 @@ Checks: Wayland (headless wexcomp b177244a, as batch 1277 has it), Edge with Lun
 `wayland-mouse-resize.sh` (55) pass. Frames a second of a moving page on Wayland, batch 1277 and now: Edge sized with effects on 6 and 58, Copilot 11 to 14 and 33 to 47, Copilot sized 6 to 7 and 54 to 58. Module tests on Wayland
 (wexcomp of batch 1265), 64 and 32 bit, with the changes of BGFX-15 to 19: the same failures as 1277 in `d3d11:d3d11` (35), `dxgi:dxgi` (7),
 `graphicscapture:capture` (3), `user32:win` (22), `win32u` (4), `uxtheme:ncframe` with the effects on (2), none in `opengl32:opengl` and `dwmapi:dwmapi`; `dcomp` does not end within its time there, on 1277 either.
+
+
+## win32u: the video memory of a software renderer is unknown (BXAML-154, Wine branch `claude/video-memory-size` on `claude/resize-stale-frame`, 3cf33d6e, 2026-12-29)
+
+`dlls/win32u/opengl.c`, `init_device_info`: `GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX` counts only from a device that is a graphics card; Mesa's software renderers leave the number uninitialized (a native probe got
+back what it had put on the stack before). `get_opengl_gpus`: the size in bytes, as the registry's `HardwareInformation.qwMemorySize` has it; it was in megabytes, seen only without a Vulkan driver.
+Checked with software rendering, 64 and 32 bit: DXGI says 1280 MB (the card wined3d describes) at each start. Not checked: a real card.
+
+
+## winewayland: programs can read the screen (BINT-180, Wine branch `claude/wayland-screen-capture` on `claude/video-memory-size`, 897cfaba, e5243126, 2026-12-29)
+
+- New `dlls/winewayland.drv/wayland_screen.c`: `GetImage` for a DC without a window surface (`GetDC(NULL)`, the DC of another process's window) takes a picture of the outputs from the compositor (`wlr-screencopy`, new
+  protocol file) and gives the part to win32u, as winex11 does with `XGetImage`. All else (clipping, stretching, formats) is win32u's, the same for both drivers. Outputs of any scale and rotation;
+  `display.c`, `wayland_output_capture_rect` has their places. Drawing on the screen's DC still does nothing.
+- The desktop window has no surface (`window.c`, `window_surface.c`), as with winex11: the shell, whose process owns it, got a black picture.
+- Who may read: every program, as on Windows and X11. The compositor refuses it to sandboxed programs, and to all while the administrator's consent prompt has the screen; the copy fails then.
+- A read waits for the output's next frame, about 16 ms, and copies the whole output, also for one `GetPixel`. A program that reads many single pixels is slow (50 took 0.8 s).
+
+Checks: `scripts/wexbuild-root/wayland-screen-read.sh` (66 rows; two monitors side by side, at 150 %, turned by 90 and 270 degrees, 64 and 32 bit: each pixel is that of `grim`'s picture; none passes without the change),
+`print-screen.sh`, `wayland-dwm-frame.sh` (82). Module tests on Wayland, 64 and 32 bit: `graphicscapture:capture` without a failure (it had 3), `gdi32:bitmap`, `dc`, `dib`, `clipping`, `user32:win`, `dce`, `cursoricon`, `input` the same as 1277, `msg` 262 (it had 269).
+
+
+## server: low-level keyboard hooks see Alt, and later keys wait for them (BGFX-25, BGFX-26, Wine branches `claude/hook-alt-flag` 480c1d92 and `claude/hook-key-order` on `claude/wayland-screen-capture`, 2026-12-29)
+
+- `server/queue.c`, `queue_keyboard_message`: `LLKHF_ALTDOWN` where the hook's message is `WM_SYSKEYDOWN` or `WM_SYSKEYUP` (so not with Ctrl); the release of Alt is `WM_KEYUP` for the hook, also where the window gets
+  `WM_SYSKEYUP`; `LLKHF_UP` for a Unicode character too. The values are those of Wine's own tests, where they were `todo` (39 lines in `user32:input`, one in `user32:msg`).
+- `queue_keyboard_input`, `hooked_key_done`: a key of the keyboard waits while a hook has not answered for the one before it. It was looked at with the key state from before that one, and a hook's thread takes sent
+  messages while it is in the hook, so the last key was answered first. A hook has two seconds, as before. No protocol change.
+
+Checks: `print-screen.sh` (its last row, with `scripts/hook-key-order.c`) on X11 and Wayland; `user32:input` without a failure on X11, `win`, `menu` too, `msg` the 187 it has on 1277.
