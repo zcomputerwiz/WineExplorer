@@ -391,9 +391,14 @@ static int shell_icon_size(void)
     return ret >= 16 && ret <= 256 ? ret : 32;
 }
 
+static int view_dpi(void)
+{
+    return g_desktop_view.dpi ? g_desktop_view.dpi : GetDpiForSystem();
+}
+
 static void measure_grid(void)
 {
-    UINT dpi = g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI;
+    UINT dpi = view_dpi();
     int size = shell_icon_size();
 
     g_desktop_view.icon_size = MulDiv(size, dpi, USER_DEFAULT_SCREEN_DPI);
@@ -1251,8 +1256,7 @@ static void refresh_items(DWORD budget)
 
     desktop_load_click_settings();
     desktop_load_settings();
-    if (g_desktop_view.icon_size != MulDiv(shell_icon_size(), g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI,
-                                           USER_DEFAULT_SCREEN_DPI))
+    if (g_desktop_view.icon_size != MulDiv(shell_icon_size(), view_dpi(), USER_DEFAULT_SCREEN_DPI))
     {
         rescale_grid();
         keep_items_visible();
@@ -1781,9 +1785,7 @@ static void draw_safe_mode(HDC hdc, int screen_w, int screen_h)
 
     FillRect(hdc, &screen_rc, GetStockObject(BLACK_BRUSH));
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) work = screen_rc;
-    if (g_desktop_view.dpi
-            ? SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, g_desktop_view.dpi)
-            : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+    if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, view_dpi()))
     {
         ncm.lfCaptionFont.lfQuality = ANTIALIASED_QUALITY;
         if ((font = CreateFontIndirectW(&ncm.lfCaptionFont))) SelectObject(hdc, font);
@@ -1875,18 +1877,18 @@ static void draw_wallpaper(HDC hdc, const RECT *view)
 /* Icon and label rectangles of an item; the label is as wide as its (wrapped) text */
 static void item_layout(HDC hdc, DESKTOP_ITEM *item, HFONT font, BOOL full_text, RECT *icon_rc, RECT *label_rc)
 {
-    int cell = g_desktop_view.grid_cx, size = g_desktop_view.icon_size, lines;
+    int cell = g_desktop_view.grid_cx, size = g_desktop_view.icon_size, lines, gap = MulDiv(4, view_dpi(), USER_DEFAULT_SCREEN_DPI);
     RECT avail, calc;
     HFONT old = SelectObject(hdc, font);
     TEXTMETRICW tm;
 
     GetTextMetricsW(hdc, &tm);
     icon_rc->left = item->pos.x + (cell - size) / 2;
-    icon_rc->top = item->pos.y + 4;
+    icon_rc->top = item->pos.y + gap;
     icon_rc->right = icon_rc->left + size;
     icon_rc->bottom = icon_rc->top + size;
 
-    SetRect(&avail, item->pos.x + 3, icon_rc->bottom + 4, item->pos.x + cell - 3, 0);
+    SetRect(&avail, item->pos.x + 3, icon_rc->bottom + gap, item->pos.x + cell - 3, 0);
     avail.bottom = avail.top + 1000;
     calc = avail;
     DrawTextW(hdc, item->display_name, -1, &calc, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
@@ -2019,10 +2021,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
 static HFONT create_label_font(void)
 {
     LOGFONTW lf;
-    if (g_desktop_view.dpi)
-        SystemParametersInfoForDpi(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0, g_desktop_view.dpi);
-    else
-        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
+    SystemParametersInfoForDpi(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0, view_dpi());
     return CreateFontIndirectW(&lf);
 }
 

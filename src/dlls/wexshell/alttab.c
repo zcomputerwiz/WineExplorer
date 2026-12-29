@@ -39,16 +39,16 @@
 #include "module.h"
 
 
-#define DIALOG_MARGIN   8
-#define CX_ICON         32
-#define CY_ICON         32
-#define ICON_MARGIN     4
+#define DIALOG_MARGIN   shell_scale(8)
+#define CX_ICON         shell_scale(32)
+#define CY_ICON         shell_scale(32)
+#define ICON_MARGIN     shell_scale(4)
 #define CX_ITEM         (CX_ICON + 2 * ICON_MARGIN)
 #define CY_ITEM         (CY_ICON + 2 * ICON_MARGIN)
-#define ITEM_MARGIN     4
+#define ITEM_MARGIN     shell_scale(4)
 #define CX_ITEM_SPACE   (CX_ITEM + 2 * ITEM_MARGIN)
 #define CY_ITEM_SPACE   (CY_ITEM + 2 * ITEM_MARGIN)
-#define CY_TEXT_MARGIN  4
+#define CY_TEXT_MARGIN  shell_scale(4)
 #define MAX_WINDOWS     120
 
 static const WCHAR switch_class[] = L"WineExplorerTaskSwitch";
@@ -65,7 +65,7 @@ static int font_height;
 /* DWM P11b: a live thumbnail of the selected window above the icons, only with composition and
  * HKCU\Software\WineExplorer\Shell\AltTabThumbnails non-zero; otherwise the XP switcher is unchanged.
  * A minimized window shows the last picture the compositor kept of it. */
-#define PREVIEW_HEIGHT 160
+#define PREVIEW_HEIGHT shell_scale(160)
 static int preview_height;
 static HTHUMBNAIL preview_thumb;
 static HBITMAP preview_bitmap;   /* the window's own iconic picture (P9) */

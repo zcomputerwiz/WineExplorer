@@ -5,6 +5,7 @@
 #ifndef WEX_RES_H
 #define WEX_RES_H
 #include <windows.h>
+#include <commctrl.h>
 
 /* Immutable module identity for Win32 resource APIs; the DLL remains loaded. */
 HMODULE WINAPI WexResModule(void);
@@ -18,6 +19,7 @@ HICON shellres_icon(int id, int size);
 HICON shellres_module_icon(const WCHAR *module, int id, int size);
 HICON shellres_app_icon(const WCHAR *exe, int size);
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id);
+HIMAGELIST shellres_image_strip(const WCHAR *module, int id, int fallback_id, int icon, COLORREF key);
 HBITMAP shellres_style_bitmap(int id);
 void shellres_premultiply(HBITMAP bitmap);
 HWND shellres_go_button(HWND parent, UINT id);

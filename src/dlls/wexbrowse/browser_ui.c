@@ -668,7 +668,7 @@ static LRESULT CALLBACK address_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         HWND combo = GetWindow(hwnd, GW_CHILD);
         HWND go = combo ? GetWindow(combo, GW_HWNDNEXT) : NULL;
         int w = LOWORD(lparam), go_w = go ? shellres_go_width(go) : 50;
-        if (combo) SetWindowPos(combo, NULL, 0, 0, max(20, w - go_w - 4), 240, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (combo) SetWindowPos(combo, NULL, 0, 0, max(20, w - go_w - 4), theme_scale(240), SWP_NOZORDER | SWP_NOACTIVATE);
         if (go) SetWindowPos(go, NULL, max(20, w - go_w - 2), 0, go_w, HIWORD(lparam), SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
@@ -749,11 +749,11 @@ static LRESULT CALLBACK brand_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
             BITMAP bm;
             UINT frame = info && info->navigating ? info->brand_frame % frames : 0;
-            int x = (rc.right - size) / 2, y = (rc.bottom - size) / 2;
+            int shown = theme_scale(size), x = (rc.right - shown) / 2, y = (rc.bottom - shown) / 2;
 
             GetObjectW(strip, sizeof(bm), &bm);
-            if (bm.bmBitsPixel == 32) AlphaBlend(hdc, x, y, size, size, mem, 0, frame * size, size, size, blend);
-            else BitBlt(hdc, x, y, size, size, mem, 0, frame * size, SRCCOPY);
+            if (bm.bmBitsPixel == 32) AlphaBlend(hdc, x, y, shown, shown, mem, 0, frame * size, size, size, blend);
+            else StretchBlt(hdc, x, y, shown, shown, mem, 0, frame * size, size, size, SRCCOPY);
             SelectObject(mem, prev);
             DeleteDC(mem);
         }
@@ -767,32 +767,6 @@ static LRESULT CALLBACK brand_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 }
 
 /* ---- bars ---- */
-
-/* The picture strip of the Standard Buttons: the genuine shell32 bitmap if installed, else the built-in one.  Both
- * have the same 47 pictures in the same order. */
-static HIMAGELIST load_strip(int shell32_id, int builtin_id)
-{
-    HBITMAP bmp = shellres_bitmap(L"shell32", shell32_id, builtin_id);
-    HIMAGELIST list = NULL;
-
-    if (bmp)
-    {
-        BITMAP bm;
-        GetObjectW(bmp, sizeof(bm), &bm);
-        if (bm.bmBitsPixel == 32)
-        {
-            list = ImageList_Create(TB_ICON, TB_ICON, ILC_COLOR32, bm.bmWidth / TB_ICON, 0);
-            ImageList_Add(list, bmp, NULL);
-        }
-        else
-        {
-            list = ImageList_Create(TB_ICON, TB_ICON, ILC_COLOR24 | ILC_MASK, bm.bmWidth / TB_ICON, 0);
-            ImageList_AddMasked(list, bmp, RGB(0, 0, 0));
-        }
-        DeleteObject(bmp);
-    }
-    return list;
-}
 
 void browser_create_bars(explorer_info *info, const WCHAR *address_label)
 {
@@ -825,8 +799,9 @@ void browser_create_bars(explorer_info *info, const WCHAR *address_label)
     SendMessageW(info->rebar, WM_SETFONT, SendMessageW(info->toolbar, WM_GETFONT, 0, 0), FALSE);
     SendMessageW(info->toolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
     SendMessageW(info->toolbar, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS | TBSTYLE_EX_DRAWDDARROWS);
-    info->tb_normal = load_strip(214, IDB_BROWSER_TB);
-    info->tb_hot = load_strip(215, IDB_BROWSER_TB_HOT);
+    /* the genuine shell32 strip if installed, else the built-in one: both have the same 47 pictures in the same order */
+    info->tb_normal = shellres_image_strip(L"shell32", 214, IDB_BROWSER_TB, TB_ICON, RGB(0, 0, 0));
+    info->tb_hot = shellres_image_strip(L"shell32", 215, IDB_BROWSER_TB_HOT, TB_ICON, RGB(0, 0, 0));
     if (info->tb_normal) SendMessageW(info->toolbar, TB_SETIMAGELIST, 0, (LPARAM)info->tb_normal);
     if (info->tb_hot) SendMessageW(info->toolbar, TB_SETHOTIMAGELIST, 0, (LPARAM)info->tb_hot);
 
@@ -861,29 +836,29 @@ void browser_create_bars(explorer_info *info, const WCHAR *address_label)
     band.fMask = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_SIZE;
     band.fStyle = RBBS_GRIPPERALWAYS | RBBS_CHILDEDGE;
     band.hwndChild = info->toolbar;
-    band.cyMinChild = band.cyChild = max(rc.bottom - rc.top, 38) ;
+    band.cyMinChild = band.cyChild = max(rc.bottom - rc.top, theme_scale(38));
     band.cxMinChild = 0;
-    band.cx = 600;
+    band.cx = theme_scale(600);
     SendMessageW(info->rebar, RB_INSERTBANDW, -1, (LPARAM)&band);
 
     /* activity logo, at the right end of the same row */
     {
         int size, frames;
         brand_bitmap(&size, &frames);
-        size = max(size, 22);
-        info->brand = CreateWindowExW(0, BRAND_CLASS, NULL, WS_CHILD | WS_VISIBLE, 0, 0, size + 18, band.cyChild, info->rebar, NULL, wexbrowse_module(), NULL);
+        size = theme_scale(max(size, 22));
+        info->brand = CreateWindowExW(0, BRAND_CLASS, NULL, WS_CHILD | WS_VISIBLE, 0, 0, size + theme_scale(18), band.cyChild, info->rebar, NULL, wexbrowse_module(), NULL);
         SetWindowLongPtrW(info->brand, GWLP_USERDATA, (LONG_PTR)info);
         band.fStyle = RBBS_FIXEDSIZE | RBBS_NOGRIPPER;
         band.hwndChild = info->brand;
         band.cyMinChild = band.cyChild = max(band.cyChild, size + 4);
-        band.cxMinChild = band.cx = size + 18;
+        band.cxMinChild = band.cx = size + theme_scale(18);
     }
     SendMessageW(info->rebar, RB_INSERTBANDW, -1, (LPARAM)&band);
 
     /* Address bar: label, path box, Go */
     info->address_band = CreateWindowExW(0, ADDRESS_CLASS, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
                                          0, 0, 400, 24, info->rebar, NULL, wexbrowse_module(), NULL);
-    info->path_box = CreateWindowW(WC_COMBOBOXEXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN, 0, 0, 300, 240,
+    info->path_box = CreateWindowW(WC_COMBOBOXEXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN, 0, 0, 300, theme_scale(240),
                                    info->address_band, NULL, wexbrowse_module(), NULL);
     shellres_go_button(info->address_band, GO_BUTTON);
     GetWindowRect(info->path_box, &rc);
@@ -891,9 +866,9 @@ void browser_create_bars(explorer_info *info, const WCHAR *address_label)
     band.fStyle = RBBS_GRIPPERALWAYS | RBBS_CHILDEDGE | RBBS_BREAK;
     band.lpText = (WCHAR *)address_label;
     band.hwndChild = info->address_band;
-    band.cyMinChild = band.cyChild = max(rc.bottom - rc.top, 24);
+    band.cyMinChild = band.cyChild = max(rc.bottom - rc.top, theme_scale(24));
     band.cxMinChild = 0;
-    band.cx = 600;
+    band.cx = theme_scale(600);
     SendMessageW(info->rebar, RB_INSERTBANDW, -1, (LPARAM)&band);
 
     info->taskpane = taskpane_create(info);
@@ -914,7 +889,7 @@ void browser_layout(explorer_info *info, int width, int height)
         ShowWindow(info->status, info->show_status ? SW_SHOW : SW_HIDE);
         if (info->show_status)
         {
-            int parts[2] = { max(100, width - 180), -1 };
+            int parts[2] = { max(100, width - theme_scale(180)), -1 };
             SendMessageW(info->status, WM_SIZE, 0, 0);
             SendMessageW(info->status, SB_SETPARTS, 2, (LPARAM)parts);
             GetWindowRect(info->status, &rect);

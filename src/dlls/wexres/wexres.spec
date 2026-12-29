@@ -6,6 +6,7 @@
 @ cdecl shellres_module_icon(wstr long long)
 @ cdecl shellres_app_icon(wstr long)
 @ cdecl shellres_bitmap(wstr long long)
+@ cdecl shellres_image_strip(wstr long long long long)
 @ cdecl shellres_style_bitmap(long)
 @ cdecl shellres_premultiply(ptr)
 @ cdecl shellres_go_button(ptr long)

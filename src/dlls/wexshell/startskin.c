@@ -22,6 +22,7 @@
 #include <wctype.h>
 
 #include "startskin.h"
+#include "module.h"
 
 #define MAX_OP_STACK  32
 #define MAX_VAL_STACK 32
@@ -1707,8 +1708,7 @@ struct start_skin *startskin_get_active(enum start_skin_type preferred_type)
     WCHAR opts_val[256] = {0};
     WCHAR full_path[MAX_PATH] = {0};
     DWORD type, size;
-    int dpi = 96;
-    HDC hdc;
+    int dpi = shell_dpi();
     enum start_skin_type actual_type;
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\StartMenu", 0, KEY_READ, &hkey) == ERROR_SUCCESS)
@@ -1736,15 +1736,6 @@ struct start_skin *startskin_get_active(enum start_skin_type preferred_type)
         startskin_invalidate_active();
         return NULL;
     }
-
-    /* Screen DPI */
-    hdc = GetDC(NULL);
-    if (hdc)
-    {
-        dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-        ReleaseDC(NULL, hdc);
-    }
-    if (dpi <= 0) dpi = 96;
 
     {
         const WCHAR *ext = wcsrchr(full_path, L'.');
@@ -1819,17 +1810,17 @@ BOOL startskin_get_panel_metrics(struct start_skin *skin,
     if (!skin) return FALSE;
 
     left_w = skin->main_bitmap_slices_x[0] + skin->main_bitmap_slices_x[1] + skin->main_bitmap_slices_x[2];
-    if (left_w < 150) left_w = 190;
+    if (left_w < 150) left_w = shell_scale(190);
 
     right_w = skin->main_bitmap_slices_x[3] + skin->main_bitmap_slices_x[4] + skin->main_bitmap_slices_x[5];
-    if (right_w < 150) right_w = 190;
+    if (right_w < 150) right_w = shell_scale(190);
 
     if (out_w) *out_w = left_w + right_w;
     if (out_left_w) *out_left_w = left_w;
-    if (out_user_h) *out_user_h = (skin->user_image_size > 48) ? (skin->user_image_size + 16) : 64;
-    if (out_prog_h) *out_prog_h = 306;
-    if (out_places_h) *out_places_h = 336;
-    if (out_logoff_h) *out_logoff_h = 40;
+    if (out_user_h) *out_user_h = (skin->user_image_size > 48) ? (skin->user_image_size + 16) : shell_scale(64);
+    if (out_prog_h) *out_prog_h = shell_scale(306);
+    if (out_places_h) *out_places_h = shell_scale(336);
+    if (out_logoff_h) *out_logoff_h = shell_scale(40);
 
     return TRUE;
 }
@@ -1930,7 +1921,7 @@ void startskin_paint_banner(HDC hdc, struct start_skin *skin,
     {
         LOGFONTW lf;
         memset(&lf, 0, sizeof(lf));
-        lf.lfHeight = -18;
+        lf.lfHeight = -shell_scale(18);
         lf.lfWeight = FW_BOLD;
         lf.lfEscapement = 900;
         lf.lfOrientation = 900;

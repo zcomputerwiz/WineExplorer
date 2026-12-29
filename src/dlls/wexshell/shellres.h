@@ -26,6 +26,7 @@
 #define __WINE_EXPLORER_SHELLRES_H
 
 #include <windows.h>
+#include <commctrl.h>
 
 /* shell32 icon by resource id at the requested size; the caller destroys it.  NULL if neither set has it. */
 HICON shellres_icon(int id, int size);
@@ -42,6 +43,10 @@ void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size);
 /* Bitmap by (module, id) from the genuine pack, else from explorer.exe's resource fallback_id (0 = none).  Caller
  * deletes it. */
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id);
+
+/* The pictures of a strip (each icon pixels wide, 0: as wide as high) as an image list, enlarged with the DPI; key is the color that
+ * is transparent in a strip without alpha */
+HIMAGELIST shellres_image_strip(const WCHAR *module, int id, int fallback_id, int icon, COLORREF key);
 
 /* Make the pixels of a 32 bit bitmap with straight alpha premultiplied (what AlphaBlend wants); a bitmap that stores
  * no alpha at all becomes opaque. */

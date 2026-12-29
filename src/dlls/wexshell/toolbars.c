@@ -49,17 +49,18 @@ static BOOL tb_locked(void);
 static int gripper_w(void)
 {
     if (tb_locked()) return 1;         /* a locked taskbar has no grippers: the bands start right after each other */
-    return theme_is_visual_styles_active() ? 9 : 12;   /* the classic gripper is a 3 pixel raised bar with room around it */
+    return shell_scale(theme_is_visual_styles_active() ? 9 : 12);   /* the classic gripper is a 3 pixel raised bar with room around it */
 }
 #define GRIPPER_W       gripper_w()
-#define BUTTON_W        23    /* 16 pixel icon with 3 pixels either side, like a Luna toolbar button */
-#define CHEVRON_W       13
+#define ICON_SIZE       shell_scale(16)
+#define BUTTON_W        shell_scale(23)   /* 16 pixel icon with 3 pixels either side, like a Luna toolbar button */
+#define CHEVRON_W       shell_scale(13)
 #define MAX_ITEMS       64
 #define IDC_ADDRESS     1
 #define IDC_GO          2
 #define GO_W            (tb->go ? shellres_go_width(tb->go) : 50)   /* needs tb in scope */
 #define IDC_SEARCHBOX   3
-#define SEARCH_ICON_W   20    /* the magnifier in front of the search box */
+#define SEARCH_ICON_W   shell_scale(20)   /* the magnifier in front of the search box */
 #define IDM_CLOSE       1
 #define IDM_SHOWTEXT    2
 #define IDM_OPENFOLDER  3
@@ -339,13 +340,13 @@ static void rebuild_items(TOOLBAR *tb)
     switch (tb->kind)
     {
     case TOOLBAR_QUICKLAUNCH:
-        add_item(tb, L"", L"Show Desktop", shellres_module_icon(L"explorer", 103, 16));
+        add_item(tb, L"", L"Show Desktop", shellres_module_icon(L"explorer", 103, ICON_SIZE));
         append_toolbar_listing(tb, tb->folders[0].visible);
         if (tb->count == 1)
         {
             /* a fresh profile: "Launch Internet Explorer Browser", like the default Quick Launch of Windows */
-            HICON icon = shellres_app_icon(L"iexplore.exe", 16);
-            add_item(tb, L"iexplore.exe", L"Launch Internet Explorer Browser", icon ? icon : shellres_icon(3, 16));
+            HICON icon = shellres_app_icon(L"iexplore.exe", ICON_SIZE);
+            add_item(tb, L"iexplore.exe", L"Launch Internet Explorer Browser", icon ? icon : shellres_icon(3, ICON_SIZE));
         }
         break;
     case TOOLBAR_LINKS:
@@ -365,7 +366,7 @@ static void rebuild_items(TOOLBAR *tb)
         {
             if (!shellfolder_name(csidls[i], name, ARRAY_SIZE(name))) continue;
             int before = tb->count;
-            add_item(tb, L"", name, shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, 16));
+            add_item(tb, L"", name, shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, ICON_SIZE));
             if (tb->count > before) tb->items[before].csidl = csidls[i];
         }
     }
@@ -454,7 +455,7 @@ static int item_width(HDC hdc, const TB_ITEM *item, BOOL show_text)
     SIZE size;
     if (!show_text) return BUTTON_W;
     GetTextExtentPoint32W(hdc, item->name, lstrlenW(item->name), &size);
-    return min(3 + 16 + 4 + size.cx + 6, 140);
+    return min(shell_scale(3 + 16 + 4 + 6) + size.cx, shell_scale(140));
 }
 
 /* Toolbars other than Quick Launch show their name in front of the buttons, in the style's band text */
@@ -474,7 +475,7 @@ static int title_width(TOOLBAR *tb)
     SelectObject(hdc, old);
     DeleteObject(font);
     ReleaseDC(NULL, hdc);
-    return size.cx + 8;
+    return size.cx + shell_scale(8);
 }
 
 /* Icon toolbars: gripper and buttons.  Returns the width they want. */
@@ -485,8 +486,8 @@ static int preferred_width(TOOLBAR *tb)
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     int i, width;
 
-    if (tb->kind == TOOLBAR_ADDRESS) return GRIPPER_W + title_width(tb) + 190;
-    if (tb->kind == TOOLBAR_SEARCH) return GRIPPER_W + SEARCH_ICON_W + 180;
+    if (tb->kind == TOOLBAR_ADDRESS) return GRIPPER_W + title_width(tb) + shell_scale(190);
+    if (tb->kind == TOOLBAR_SEARCH) return GRIPPER_W + SEARCH_ICON_W + shell_scale(180);
     hdc = GetDC(NULL);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
     font = CreateFontIndirectW(&ncm.lfMessageFont);
@@ -534,8 +535,8 @@ static RECT item_rect(const TOOLBAR *tb, int i)
     GetClientRect(tb->hwnd, &rc);
     rc.left = tb->items[i].x;
     rc.right = rc.left + tb->items[i].w;
-    rc.top += 3;
-    rc.bottom = min(rc.bottom, theme_taskbar_first_row()) - 3;   /* a taller taskbar keeps the buttons in the first row */
+    rc.top += shell_scale(3);
+    rc.bottom = min(rc.bottom, shell_scale(theme_taskbar_first_row())) - shell_scale(3);   /* a taller taskbar keeps the buttons in the first row */
     return rc;
 }
 
@@ -544,8 +545,8 @@ static RECT chevron_rect(const TOOLBAR *tb)
     RECT rc;
     GetClientRect(tb->hwnd, &rc);
     rc.left = rc.right - CHEVRON_W;
-    rc.top += 3;
-    rc.bottom = min(rc.bottom, theme_taskbar_first_row()) - 3;
+    rc.top += shell_scale(3);
+    rc.bottom = min(rc.bottom, shell_scale(theme_taskbar_first_row())) - shell_scale(3);
     return rc;
 }
 
@@ -570,7 +571,7 @@ static int hit_test(const TOOLBAR *tb, int x, int y)
 
 static void draw_show_desktop(HDC hdc, const RECT *rc)
 {
-    RECT sky = { rc->left, rc->top, rc->left + 14, rc->top + 10 }, desk;
+    RECT sky = { rc->left, rc->top, rc->left + shell_scale(14), rc->top + shell_scale(10) }, desk;
 
     FillRect(hdc, &sky, GetSysColorBrush(COLOR_BACKGROUND));
     FrameRect(hdc, &sky, GetSysColorBrush(COLOR_BTNSHADOW));
@@ -596,7 +597,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
 
     /* a locked taskbar only shows a thin separator, an unlocked one the gripper handle */
     grip = rc;
-    grip.left += 1; grip.right = grip.left + 6; grip.top += 2; grip.bottom -= 2;
+    grip.left += 1; grip.right = grip.left + shell_scale(6); grip.top += 2; grip.bottom -= 2;
     if (tb_locked())
     {
         /* nothing: Windows draws no handle and no separator on a locked taskbar */
@@ -605,7 +606,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
     else
     {
         /* Windows Classic: a raised bar, 3 pixels wide and 18 high */
-        RECT bar = { rc.left + 1, rc.top + 6, rc.left + 4, rc.top + 24 };
+        RECT bar = { rc.left + 1, rc.top + shell_scale(6), rc.left + 1 + shell_scale(3), rc.top + shell_scale(24) };
         DrawEdge(hdc, &bar, BDR_RAISEDINNER, BF_RECT);
     }
 
@@ -618,7 +619,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
     {
         RECT box;
         GetClientRect(tb->hwnd, &box);
-        DrawIconEx(hdc, GRIPPER_W + 1, (min(box.bottom, theme_taskbar_first_row()) - 16) / 2, tb->search_icon, 16, 16, 0, NULL, DI_NORMAL);
+        DrawIconEx(hdc, GRIPPER_W + 1, (min(box.bottom, shell_scale(theme_taskbar_first_row())) - ICON_SIZE) / 2, tb->search_icon, ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
     }
     if (tb->kind != TOOLBAR_QUICKLAUNCH && tb->kind != TOOLBAR_SEARCH)
     {
@@ -650,16 +651,16 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
             else DrawEdge(hdc, &item, state == 3 ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
         }
         if (tb->items[i].icon)
-            shellres_draw_icon(hdc, item.left + 3 + off, item.top + (item.bottom - item.top - 16) / 2 + off, tb->items[i].icon, 16);
+            shellres_draw_icon(hdc, item.left + shell_scale(3) + off, item.top + (item.bottom - item.top - ICON_SIZE) / 2 + off, tb->items[i].icon, ICON_SIZE);
         else
         {
-            RECT glyph = { item.left + 4 + off, item.top + 4 + off, item.left + 18 + off, item.top + 16 + off };
+            RECT glyph = { item.left + shell_scale(4) + off, item.top + shell_scale(4) + off, item.left + shell_scale(18) + off, item.top + shell_scale(16) + off };
             draw_show_desktop(hdc, &glyph);
         }
         if (tb->show_text)
         {
             text = item;
-            text.left += 3 + 16 + 4 + off; text.right -= 3; text.top += off;
+            text.left += shell_scale(3 + 16 + 4) + off; text.right -= shell_scale(3); text.top += off;
             SetTextColor(hdc, buttons ? RGB(255, 255, 255) : GetSysColor(COLOR_BTNTEXT));
             DrawTextW(hdc, tb->items[i].name, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
@@ -715,12 +716,12 @@ static void show_overflow_menu(TOOLBAR *tb)
         {
             HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
             HBITMAP old;
-            RECT r = { 0, 0, 20, 16 };   /* room between the picture and the name */
+            RECT r = { 0, 0, shell_scale(20), ICON_SIZE };   /* room between the picture and the name */
 
-            bitmaps[i] = CreateCompatibleBitmap(screen, 20, 16);
+            bitmaps[i] = CreateCompatibleBitmap(screen, r.right, r.bottom);
             old = SelectObject(dc, bitmaps[i]);
             FillRect(dc, &r, GetSysColorBrush(COLOR_MENU));
-            shellres_draw_icon(dc, 0, 0, tb->items[i].icon, 16);
+            shellres_draw_icon(dc, 0, 0, tb->items[i].icon, ICON_SIZE);
             SelectObject(dc, old);
             DeleteDC(dc);
             ReleaseDC(NULL, screen);
@@ -875,9 +876,9 @@ static void position_combo(TOOLBAR *tb)
     RECT rc;
     if (!tb->combo) return;
     GetClientRect(tb->hwnd, &rc);
-    SetWindowPos(tb->combo, NULL, GRIPPER_W + title_width(tb) + 2, (rc.bottom - 22) / 2, max(20, rc.right - GRIPPER_W - title_width(tb) - 2 - GO_W - 4), 200,
+    SetWindowPos(tb->combo, NULL, GRIPPER_W + title_width(tb) + 2, (rc.bottom - shell_scale(22)) / 2, max(20, rc.right - GRIPPER_W - title_width(tb) - 2 - GO_W - 4), shell_scale(200),
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(tb->go, NULL, rc.right - GO_W - 2, (rc.bottom - 22) / 2, GO_W, 22, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(tb->go, NULL, rc.right - GO_W - 2, (rc.bottom - shell_scale(22)) / 2, GO_W, shell_scale(22), SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     SetWindowPos(tb->combo, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     RedrawWindow(tb->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
     RedrawWindow(tb->combo, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
@@ -887,11 +888,11 @@ static void position_combo(TOOLBAR *tb)
 static void position_search(TOOLBAR *tb)
 {
     RECT rc;
-    int h = 20, top;
+    int h = shell_scale(20), top;
 
     if (!tb->edit) return;
     GetClientRect(tb->hwnd, &rc);
-    top = (min(rc.bottom, theme_taskbar_first_row()) - h) / 2;
+    top = (min(rc.bottom, shell_scale(theme_taskbar_first_row())) - h) / 2;
     SetWindowPos(tb->edit, NULL, GRIPPER_W + SEARCH_ICON_W, top, max(20, rc.right - GRIPPER_W - SEARCH_ICON_W - 4), h,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -910,8 +911,8 @@ static int band_index(int band)
 
 static int minimum_band_width(TOOLBAR *tb)
 {
-    if (tb->kind == TOOLBAR_SEARCH) return GRIPPER_W + SEARCH_ICON_W + 24;
-    if (tb->kind == TOOLBAR_ADDRESS) return GRIPPER_W + title_width(tb) + GO_W + 26;
+    if (tb->kind == TOOLBAR_SEARCH) return GRIPPER_W + SEARCH_ICON_W + shell_scale(24);
+    if (tb->kind == TOOLBAR_ADDRESS) return GRIPPER_W + title_width(tb) + GO_W + shell_scale(26);
     return GRIPPER_W + CHEVRON_W + 2;
 }
 
@@ -960,7 +961,7 @@ static void drag_band(int kind, HWND tray, int screen_x)
 {
     int dx = screen_x - g_drag_start, pos = band_index(kind), step, other;
     RECT rc;
-    int min = kind == TASK_BAND ? 120 : minimum_band_width(&g_tb[kind]);
+    int min = kind == TASK_BAND ? shell_scale(120) : minimum_band_width(&g_tb[kind]);
 
     if (pos < 0) return;
     for (step = -1; step <= 1; step += 2)
@@ -992,7 +993,7 @@ static void drag_band(int kind, HWND tray, int screen_x)
          * its right edge is resized with the following band's gripper. */
         if (g_drag_previous < 0) return;
         if (w < min) w = min;
-        if (kind != TASK_BAND && w > 700) w = 700;
+        if (kind != TASK_BAND && w > shell_scale(700)) w = shell_scale(700);
         if (g_drag_previous != TASK_BAND)
         {
             int previous_min = minimum_band_width(&g_tb[g_drag_previous]);
@@ -1040,7 +1041,7 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             SendMessageW(tb->edit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
             SendMessageW(tb->edit, EM_SETCUEBANNER, TRUE, (LPARAM)L"Type here to search");
             EnableWindow(tb->edit, wexsearch_available());
-            tb->search_icon = shellres_icon(23, 16);
+            tb->search_icon = shellres_icon(23, ICON_SIZE);
         }
         return 0;
 
@@ -1339,7 +1340,7 @@ static void create_one(HWND tray, int kind)
     read_text_flag(tb);
     load_items(tb);
     tb->hwnd = CreateWindowExW(0, TB_CLASS, tb_name(kind), WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                               0, 0, preferred_width(tb), 28, tray, NULL, explorer_hInstance, (void *)(INT_PTR)kind);
+                               0, 0, preferred_width(tb), shell_scale(28), tray, NULL, explorer_hInstance, (void *)(INT_PTR)kind);
     if (tb->hwnd && (tb->folders[0].job || tb->folders[0].reload || tb->folders[1].job || tb->folders[1].reload))
         SetTimer(tb->hwnd, IDT_FOLDER_LIST, 50, NULL);
     if (!tb->hwnd)
@@ -1595,7 +1596,7 @@ static int band_width(TOOLBAR *tb)
 
 void toolbars_layout(HWND tray, int x, int tray_left, int top, int height, int *task_x, int *task_w)
 {
-    int i, total = 0, avail, widths[TOOLBAR_COUNT + 1] = { 0 }, min_task = 120, cursor;
+    int i, total = 0, avail, widths[TOOLBAR_COUNT + 1] = { 0 }, min_task = shell_scale(120), cursor;
     int gap = theme_is_visual_styles_active() ? 2 : 0;
 
     load_bands();
@@ -1706,7 +1707,7 @@ void toolbars_draw_task_gripper(HWND tray, HDC hdc, int top, int height)
 
     if (tb_locked()) return;
     rebar = theme_open(tray, L"TaskBar::Rebar");
-    SetRect(&grip, g_task_x - gripper_w() + 1, top + 2, g_task_x - gripper_w() + 7, top + height - 2);
+    SetRect(&grip, g_task_x - gripper_w() + 1, top + 2, g_task_x - gripper_w() + 1 + shell_scale(6), top + height - 2);
     if (rebar)
     {
         DrawThemeBackground(rebar, hdc, RP_GRIPPER, 0, &grip, NULL);
@@ -1714,7 +1715,7 @@ void toolbars_draw_task_gripper(HWND tray, HDC hdc, int top, int height)
     }
     else
     {
-        RECT bar = { g_task_x - gripper_w() + 1, top + 6, g_task_x - gripper_w() + 4, top + 24 };
+        RECT bar = { g_task_x - gripper_w() + 1, top + shell_scale(6), g_task_x - gripper_w() + 1 + shell_scale(3), top + shell_scale(24) };
         DrawEdge(hdc, &bar, BDR_RAISEDINNER, BF_RECT);
     }
 }

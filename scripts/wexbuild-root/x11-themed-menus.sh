@@ -5,6 +5,7 @@
 # - All Programs: the pictures, the texts and the arrows of the folders have columns of their own, and nothing is cut off
 # - the classic Start menu with its big pictures: the same
 # - the desktop's and the taskbar's menu: the text starts behind the column of the check marks
+# - the Start panel is as wide as the DPI says
 # Then scripts/menu-bitmap-probe.c in 64 and 32 bit, with a style that draws menus: the places it measured on Windows 11.
 # The styles: plain (Wine's own aero, as a new prefix has it), Classic (none), Luna, AeroOpen, Fluent, HighContrastBlack.
 # W: the Wine build under test. STYLES, DPIS (default "96 144"), OUT, WINEPREFIX (made new, removed at the end).
@@ -128,13 +129,15 @@ for dpi in ${DPIS:-96 144}; do
         # in high contrast the check mark has a box that reaches to the text: a picture only
         before=$(windows); xdotool mousemove 1000 $((1200 - 14 * dpi / 96)) click 3
         case $style in High*) sleep 1.5; import -window root "$OUT/$name-taskbar.png" ;; *) look taskbar text 0 ;; esac; close_menus
-        # the Start panel, which has one size; All Programs is the last row of its left column, above the one with Turn Off
+        # the Start panel; All Programs is the last row of its left column, above the one with Turn Off
         start_style 1; before=$(windows); xdotool mousemove 20 $((1200 - 14 * dpi / 96)) click 1; sleep 2
         IFS='x+' read -r w h x y <<<"$(new_window "$before")"
-        before=$(windows); xdotool mousemove $((${x:-0} + 60)) $((${y:-0} + ${h:-0} - 54)); sleep 0.3; xdotool click 1
+        # everything of the shell grows with the DPI, as on Windows 10 (BINT-143)
+        [ "${w:-0}" = $((380 * dpi / 96)) ] && ok "$name: the Start panel is $w wide" || bad "$name: the Start panel is ${w:-0} wide, not $((380 * dpi / 96))"
+        before=$(windows); xdotool mousemove $((${x:-0} + 60)) $((${y:-0} + ${h:-0} - 54 * dpi / 96)); sleep 0.3; xdotool click 1
         look programs pictures $((16 * dpi / 96)); import -window root "$OUT/$name-screen.png"; close_menus
         start_style 0; before=$(windows); xdotool mousemove 20 $((1200 - 14 * dpi / 96)) click 1; sleep 0.5; away
-        look classic pictures 32; close_menus
+        look classic pictures $((32 * dpi / 96)); close_menus
     done
     ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
 done

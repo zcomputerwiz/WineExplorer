@@ -21,6 +21,7 @@
 #ifndef __WINE_EXPLORER_BROWSER_H
 #define __WINE_EXPLORER_BROWSER_H
 
+#include "wextheme.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -78,7 +79,7 @@ enum
 #define IDT_BROWSER_BRAND  2
 #define WM_BROWSER_FOLDER_CHANGED (WM_APP + 60)
 
-#define TASKPANE_WIDTH 210   /* Windows XP's */
+#define TASKPANE_WIDTH theme_scale(210)  /* Windows XP's */
 
 HWND taskpane_create(explorer_info *info);
 void taskpane_update(explorer_info *info);

@@ -112,6 +112,8 @@ void theme_set_desktop_effects(BOOL on);
 BOOL theme_resolve_path(const WCHAR *in_path, WCHAR *out_path, DWORD out_len);
 
 BOOL theme_is_visual_styles_active(void);
+/* a measure given for 96 DPI at the DPI the program is shown at */
+static inline int theme_scale(int px) { return MulDiv(px, GetDpiForSystem(), USER_DEFAULT_SCREEN_DPI); }
 int theme_taskbar_first_row(void);   /* height of the first row of the taskbar */
 int theme_taskbar_row_pitch(void);   /* every further row */
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */

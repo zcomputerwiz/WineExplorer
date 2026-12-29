@@ -40,7 +40,7 @@
 
 #define TASKPANE_CLASS L"BrowserTaskPane"
 #define MAX_LINES  40
-#define LINK_ICON  16
+#define LINK_ICON  theme_scale(16)
 
 #include "module.h"
 
@@ -506,7 +506,7 @@ static void rebuild(explorer_info *info)
         HBITMAP preview = NULL;
         UINT cx = 0, cy = 0;
 
-        if (selected_path(info, file)) preview = picture_preview(file, TASKPANE_WIDTH - 60, 150, &cx, &cy);
+        if (selected_path(info, file)) preview = picture_preview(file, TASKPANE_WIDTH - theme_scale(60), theme_scale(150), &cx, &cy);
         if (preview)
         {
             l = add_line(L"", 0, -1, 0);
@@ -567,7 +567,7 @@ static HFONT get_font(HTHEME theme, HDC hdc, int part, BOOL bold)
 static int layout(HDC hdc, int width, HTHEME theme)
 {
     HFONT font = get_font(theme, hdc, EBP_NORMALGROUPBACKGROUND, FALSE), old = SelectObject(hdc, font);
-    int y = 12, g, i, text_x = 8 + 4;
+    int side = theme_scale(12), gap = theme_scale(4), head = theme_scale(25), y = side, g, i, text_x = 3 * gap;
     MARGINS m = {0};
 
     if (theme) GetThemeMargins(theme, hdc, EBP_NORMALGROUPBACKGROUND, 0, TMT_CONTENTMARGINS, NULL, &m);
@@ -577,37 +577,37 @@ static int layout(HDC hdc, int width, HTHEME theme)
         GROUP *grp = &g_pane.groups[g];
         int body_y;
 
-        if (grp->icon_id) y += 6;   /* the icon stands out above the head */
-        SetRect(&grp->head, 12, y, width - 12, y + 25);
-        y += 25;
+        if (grp->icon_id) y += theme_scale(6);   /* the icon stands out above the head */
+        SetRect(&grp->head, side, y, width - side, y + head);
+        y += head;
         body_y = y;
         if (!grp->collapsed)
         {
-            y += 8;
+            y += 2 * gap;
             for (i = grp->first; i < grp->first + grp->count; i++)
             {
                 LINE *l = &g_pane.lines[i];
-                RECT calc = { 0, 0, width - 24 - 16 - text_x - (l->icon_id ? LINK_ICON + 4 : 0), 0 };
-                int left = 12 + 8 + (l->icon_id ? LINK_ICON + 4 : 0);
+                RECT calc = { 0, 0, width - 2 * side - 4 * gap - text_x - (l->icon_id ? LINK_ICON + gap : 0), 0 };
+                int left = side + 2 * gap + (l->icon_id ? LINK_ICON + gap : 0);
 
                 if (l->preview)
                 {
                     /* the picture in the middle of the group */
                     BITMAP bm;
                     GetObjectW(l->preview, sizeof(bm), &bm);
-                    l->rc.left = 12 + (width - 24 - bm.bmWidth) / 2;
-                    SetRect(&l->rc, l->rc.left, y + 4, l->rc.left + bm.bmWidth, y + 4 + bm.bmHeight);
-                    y = l->rc.bottom + 10;
+                    l->rc.left = side + (width - 2 * side - bm.bmWidth) / 2;
+                    SetRect(&l->rc, l->rc.left, y + gap, l->rc.left + bm.bmWidth, y + gap + bm.bmHeight);
+                    y = l->rc.bottom + theme_scale(10);
                     continue;
                 }
                 DrawTextW(hdc, l->text, -1, &calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-                SetRect(&l->rc, left, y, width - 12 - 8, y + max(calc.bottom, LINK_ICON) + 2);
-                y = l->rc.bottom + 4;
+                SetRect(&l->rc, left, y, width - side - 2 * gap, y + max(calc.bottom, LINK_ICON) + 2);
+                y = l->rc.bottom + gap;
             }
-            y += 4;
+            y += gap;
         }
         (void)body_y;
-        y += 12;
+        y += side;
     }
     SelectObject(hdc, old);
     DeleteObject(font);
@@ -686,7 +686,7 @@ static void paint(HWND hwnd, HDC hdc)
         if (!grp->collapsed && grp->count)
         {
             body.top = grp->head.bottom;
-            body.bottom = g_pane.lines[grp->first + grp->count - 1].rc.bottom + 8;
+            body.bottom = g_pane.lines[grp->first + grp->count - 1].rc.bottom + theme_scale(8);
             if (theme) DrawThemeBackground(theme, hdc, body_part, 0, &body, NULL);
             else FillRect(hdc, &body, GetSysColorBrush(COLOR_WINDOW));
             if (grp->watermark)
@@ -708,7 +708,7 @@ static void paint(HWND hwnd, HDC hdc)
         if (theme) DrawThemeBackground(theme, hdc, head_part, 0, &grp->head, NULL);
         else FillRect(hdc, &grp->head, GetSysColorBrush(COLOR_ACTIVECAPTION));
         text = grp->head;
-        text.left += 10; text.right -= 28;
+        text.left += theme_scale(10); text.right -= theme_scale(28);
         if (grp->style_icon)
         {
             BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
@@ -717,20 +717,21 @@ static void paint(HWND hwnd, HDC hdc)
             HBITMAP old = SelectObject(mem, grp->style_icon);
 
             GetObjectW(grp->style_icon, sizeof(bm), &bm);
-            AlphaBlend(hdc, grp->head.left + 2, grp->head.top - 6, bm.bmWidth, bm.bmHeight, mem, 0, 0, bm.bmWidth, bm.bmHeight, blend);
+            AlphaBlend(hdc, grp->head.left + 2, grp->head.top - theme_scale(6), theme_scale(bm.bmWidth), theme_scale(bm.bmHeight), mem, 0, 0, bm.bmWidth, bm.bmHeight, blend);
             SelectObject(mem, old);
             DeleteDC(mem);
-            text.left += 30;
+            text.left += theme_scale(30);
         }
         else if (grp->icon_id)
         {
-            HICON icon = shellres_icon(grp->icon_id, 32);
+            int size = theme_scale(32);
+            HICON icon = shellres_icon(grp->icon_id, size);
             if (icon)
             {
-                DrawIconEx(hdc, grp->head.left + 2, grp->head.top - 6, icon, 32, 32, 0, NULL, DI_NORMAL);
+                DrawIconEx(hdc, grp->head.left + 2, grp->head.top - theme_scale(6), icon, size, size, 0, NULL, DI_NORMAL);
                 DestroyIcon(icon);
             }
-            text.left += 30;
+            text.left += theme_scale(30);
         }
         SelectObject(hdc, bold);
         SetTextColor(hdc, head_color);
@@ -743,7 +744,9 @@ static void paint(HWND hwnd, HDC hdc)
             int state = (g == g_pane.hot_group) ? 2 : 1;
             if (SUCCEEDED(GetThemePartSize(theme, hdc, arrow_part, state, NULL, TS_TRUE, &sz)))
             {
-                SetRect(&arrow, grp->head.right - sz.cx - 4, grp->head.top + (25 - sz.cy) / 2, grp->head.right - 4, 0);
+                sz.cx = theme_scale(sz.cx);
+                sz.cy = theme_scale(sz.cy);
+                SetRect(&arrow, grp->head.right - sz.cx - theme_scale(4), (grp->head.top + grp->head.bottom - sz.cy) / 2, grp->head.right - theme_scale(4), 0);
                 arrow.bottom = arrow.top + sz.cy;
                 DrawThemeBackground(theme, hdc, arrow_part, state, &arrow, NULL);
             }
@@ -779,7 +782,7 @@ static void paint(HWND hwnd, HDC hdc)
                     icon = shellres_icon(l->icon_id, LINK_ICON);
                 if (icon)
                 {
-                    DrawIconEx(hdc, l->rc.left - LINK_ICON - 4, l->rc.top, icon, LINK_ICON, LINK_ICON, 0, NULL, DI_NORMAL);
+                    DrawIconEx(hdc, l->rc.left - LINK_ICON - theme_scale(4), l->rc.top, icon, LINK_ICON, LINK_ICON, 0, NULL, DI_NORMAL);
                     DestroyIcon(icon);
                 }
             }

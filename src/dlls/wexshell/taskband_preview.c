@@ -33,6 +33,7 @@
 #include <wexhost.h>
 #include "wine/dwm_protocol.h"
 #include "taskband.h"
+#include "module.h"
 #include "wexsafemode.h"
 
 HRESULT WINAPI WexDwmpGetAttr( HWND hwnd, DWORD attribute, DWORD *value );
@@ -134,11 +135,11 @@ void draw_iconic( HDC dc, HBITMAP bitmap, const RECT *rect, HWND hwnd, BOOL fram
 }
 
 #define PREVIEW_DELAY_MS 400
-#define PREVIEW_MAX_W    200
-#define PREVIEW_MAX_H    120
-#define PREVIEW_MARGIN   8
-#define PREVIEW_TITLE_H  20
-#define ICONIC_CAPTION_H 12   /* the caption DWM_SIT_DISPLAYFRAME draws around a small preview */
+#define PREVIEW_MAX_W    shell_scale(200)
+#define PREVIEW_MAX_H    shell_scale(120)
+#define PREVIEW_MARGIN   shell_scale(8)
+#define PREVIEW_TITLE_H  shell_scale(20)
+#define ICONIC_CAPTION_H shell_scale(12)   /* the caption DWM_SIT_DISPLAYFRAME draws around a small preview */
 
 #define PEEK_DELAY_MS    600
 #define LEAVE_DELAY_MS   300

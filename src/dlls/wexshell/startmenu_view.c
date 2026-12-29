@@ -641,7 +641,7 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
         HBITMAP bitmap;
 
         path_job_release(icons[i].job);
-        bitmap = icons[i].icon ? icon_to_menu_bitmap(icons[i].icon, 16) : get_shell32_icon_bitmap(0, 16);
+        bitmap = icons[i].icon ? icon_to_menu_bitmap(icons[i].icon, shell_scale(16)) : get_shell32_icon_bitmap(0, shell_scale(16));
         if (!bitmap) continue;
         item.hbmpItem = HBMMENU_CALLBACK;
         item.dwItemData = (ULONG_PTR)bitmap;
@@ -1351,8 +1351,7 @@ static void program_started(const WCHAR *path)
 
 static int program_icon_size(void)
 {
-    UINT dpi = g_startbutton_hwnd ? GetDpiForWindow(g_startbutton_hwnd) : 96;
-    return max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    return shell_scale(16);
 }
 
 static void prefetch_program_icons(const struct file_menu_listing *listing, int size)
@@ -1554,10 +1553,11 @@ static LRESULT CALLBACK startmenu_banner_proc(HWND hwnd, UINT msg, WPARAM wparam
                 GetObjectW(pic, sizeof(bm), &bm);
                 top = GetPixel(mem, 0, 0);
                 brush = CreateSolidBrush(top);
-                fill.bottom = h - bm.bmHeight;
+                fill.bottom = h - shell_scale(bm.bmHeight);
                 if (fill.bottom > 0) FillRect(hdc, &fill, brush);
                 DeleteObject(brush);
-                BitBlt(hdc, 0, h - bm.bmHeight, bm.bmWidth, bm.bmHeight, mem, 0, 0, SRCCOPY);
+                SetStretchBltMode(hdc, HALFTONE);
+                StretchBlt(hdc, 0, fill.bottom, shell_scale(bm.bmWidth), shell_scale(bm.bmHeight), mem, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
                 SelectObject(mem, prev);
                 DeleteDC(mem);
                 DeleteObject(pic);
@@ -1610,7 +1610,7 @@ static LRESULT CALLBACK startmenu_banner_proc(HWND hwnd, UINT msg, WPARAM wparam
 
         /* Rotated 90-degree vertical typography: "Windows XP" (Bold) and "Professional" (Regular) */
         memset(&lf, 0, sizeof(lf));
-        lf.lfHeight = -14;
+        lf.lfHeight = -shell_scale(14);
         lf.lfEscapement = 900;
         lf.lfOrientation = 900;
         lf.lfWeight = FW_BOLD;
@@ -1624,10 +1624,10 @@ static LRESULT CALLBACK startmenu_banner_proc(HWND hwnd, UINT msg, WPARAM wparam
         SetTextColor(hdc, RGB(255, 255, 255));
 
         old_font = SelectObject(hdc, font_bold);
-        TextOutW(hdc, 4, h - 8, L"Windows XP", 10);
+        TextOutW(hdc, shell_scale(4), h - shell_scale(8), L"Windows XP", 10);
 
         SelectObject(hdc, font_norm);
-        TextOutW(hdc, 4, h - 110, L"Professional", 12);
+        TextOutW(hdc, shell_scale(4), h - shell_scale(110), L"Professional", 12);
 
         SelectObject(hdc, old_font);
         DeleteObject(font_bold);
@@ -1672,7 +1672,7 @@ void startmenu_on_enter_menu_loop(void)
             int menu_h = rcMenu.bottom - rcMenu.top;
             if (menu_h > 50)
             {
-                int banner_w = 22;
+                int banner_w = shell_scale(22);
                 int banner_overlap = 2;
                 SetWindowPos(g_banner_wnd, HWND_TOPMOST,
                              rcMenu.left - banner_w + banner_overlap, rcMenu.top,
@@ -2052,7 +2052,7 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     WCHAR username[128];
     WCHAR logoff_label[256];
     UINT cmd;
-    int banner_w = 22;
+    int banner_w = shell_scale(22);
     int banner_overlap = 2;
     int estimated_h = 360;
     int banner_x = btn_rect->left;
@@ -2091,33 +2091,33 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
 
     /* Documents Submenu */
     if (SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, my_docs) == S_OK)
-        append_allowed(hDocuments, STARTMENU_CMD_MYDOCS, L"My &Documents", get_shell32_icon_bitmap(235, 16));
+        append_allowed(hDocuments, STARTMENU_CMD_MYDOCS, L"My &Documents", get_shell32_icon_bitmap(235, shell_scale(16)));
 
     /* Settings Submenu */
-    append_allowed(hSettings, STARTMENU_CMD_CONTROLPANEL, L"&Control Panel", get_shell32_icon_bitmap(137, 16));
-    append_allowed(hSettings, STARTMENU_CMD_NETWORK, L"&Network Connections", get_shell32_icon_bitmap(175, 16));
-    append_allowed(hSettings, STARTMENU_CMD_PRINTERS, L"&Printers and Faxes", get_shell32_icon_bitmap(138, 16));
+    append_allowed(hSettings, STARTMENU_CMD_CONTROLPANEL, L"&Control Panel", get_shell32_icon_bitmap(137, shell_scale(16)));
+    append_allowed(hSettings, STARTMENU_CMD_NETWORK, L"&Network Connections", get_shell32_icon_bitmap(175, shell_scale(16)));
+    append_allowed(hSettings, STARTMENU_CMD_PRINTERS, L"&Printers and Faxes", get_shell32_icon_bitmap(138, shell_scale(16)));
     if (GetMenuItemCount(hSettings) > 0 && command_allowed(STARTMENU_CMD_TASKBAR_PROPS))
         AppendMenuW(hSettings, MF_SEPARATOR, 0, NULL);
-    append_allowed(hSettings, STARTMENU_CMD_TASKBAR_PROPS, L"&Taskbar and Start Menu", get_shell32_icon_bitmap(40, 16));
+    append_allowed(hSettings, STARTMENU_CMD_TASKBAR_PROPS, L"&Taskbar and Start Menu", get_shell32_icon_bitmap(40, shell_scale(16)));
 
     /* Search Submenu */
-    append_allowed(hSearch, STARTMENU_CMD_SEARCH, L"For &Files or Folders...", get_shell32_icon_bitmap(23, 16));
-    append_allowed(hSearch, STARTMENU_CMD_SEARCH_COMPUTERS, L"For &Computers...", get_shell32_icon_bitmap(135, 16));
+    append_allowed(hSearch, STARTMENU_CMD_SEARCH, L"For &Files or Folders...", get_shell32_icon_bitmap(23, shell_scale(16)));
+    append_allowed(hSearch, STARTMENU_CMD_SEARCH_COMPUTERS, L"For &Computers...", get_shell32_icon_bitmap(135, shell_scale(16)));
 
     /* Load authentic icon bitmaps from shell32 (24x24 for authentic Windows XP classic scale) */
-    bm_progacc = get_padded_icon_bitmap_app(L"setprogramaccess.exe", 37, 32, 2, 8); /* Set Program Access and Defaults */
+    bm_progacc = get_padded_icon_bitmap_app(L"setprogramaccess.exe", 37, shell_scale(32), shell_scale(2), shell_scale(8)); /* Set Program Access and Defaults */
 
-    bm_catalog = get_padded_icon_bitmap(14, 32, 2, 8);  /* Windows Catalog */
-    bm_update  = get_padded_icon_bitmap(47, 32, 2, 8);  /* Windows Update */
-    bm_prog    = get_padded_icon_bitmap(20, 32, 2, 8);   /* Programs */
-    bm_doc     = get_padded_icon_bitmap(21, 32, 2, 8);   /* Documents */
-    bm_set     = get_padded_icon_bitmap(22, 32, 2, 8);  /* Settings */
-    bm_srch    = get_padded_icon_bitmap(23, 32, 2, 8);  /* Search */
-    bm_help    = get_padded_icon_bitmap(24, 32, 2, 8);  /* Help */
-    bm_run     = get_padded_icon_bitmap(25, 32, 2, 8);  /* Run */
-    bm_logoff  = get_padded_icon_bitmap(45, 32, 2, 8);  /* Log Off key */
-    bm_shut    = get_padded_icon_bitmap(28, 32, 2, 8);  /* Turn Off red button */
+    bm_catalog = get_padded_icon_bitmap(14, shell_scale(32), shell_scale(2), shell_scale(8));  /* Windows Catalog */
+    bm_update  = get_padded_icon_bitmap(47, shell_scale(32), shell_scale(2), shell_scale(8));  /* Windows Update */
+    bm_prog    = get_padded_icon_bitmap(20, shell_scale(32), shell_scale(2), shell_scale(8));   /* Programs */
+    bm_doc     = get_padded_icon_bitmap(21, shell_scale(32), shell_scale(2), shell_scale(8));   /* Documents */
+    bm_set     = get_padded_icon_bitmap(22, shell_scale(32), shell_scale(2), shell_scale(8));  /* Settings */
+    bm_srch    = get_padded_icon_bitmap(23, shell_scale(32), shell_scale(2), shell_scale(8));  /* Search */
+    bm_help    = get_padded_icon_bitmap(24, shell_scale(32), shell_scale(2), shell_scale(8));  /* Help */
+    bm_run     = get_padded_icon_bitmap(25, shell_scale(32), shell_scale(2), shell_scale(8));  /* Run */
+    bm_logoff  = get_padded_icon_bitmap(45, shell_scale(32), shell_scale(2), shell_scale(8));  /* Log Off key */
+    bm_shut    = get_padded_icon_bitmap(28, shell_scale(32), shell_scale(2), shell_scale(8));  /* Turn Off red button */
 
     {
         /* no room for check marks: the pictures start at the left edge, like on Windows */
@@ -2213,10 +2213,10 @@ static HWND g_tray_parent = NULL;
 enum { ZONE_USER, ZONE_PROG, ZONE_MORE, ZONE_PLACES, ZONE_LOGOFF, ZONE_COUNT };
 
 #define CMD_ALL_PROGRAMS 100
-#define PANEL_PINNED_H   38
-#define PANEL_MFU_H      36
-#define PANEL_PLACE_H    24
-#define PANEL_SEP_H      6
+#define PANEL_PINNED_H   shell_scale(38)
+#define PANEL_MFU_H      shell_scale(36)
+#define PANEL_PLACE_H    shell_scale(24)
+#define PANEL_SEP_H      shell_scale(6)
 #define PANEL_MAX_ITEMS  48
 
 typedef struct _PANEL_ITEM
@@ -2284,15 +2284,15 @@ static PANEL_ITEM g_panel[PANEL_MAX_ITEMS];
 static int g_panel_n;
 static int g_panel_hot = -1;
 static RECT g_zone[ZONE_COUNT];
-static SIZE g_panel_size = { 380, 440 };
+static SIZE g_panel_size;
 
 static BOOL pane_size(HTHEME theme, int part, int *w, int *h)
 {
     RECT r;
     if (!theme || FAILED(GetThemeRect(theme, part, 0, TMT_DEFAULTPANESIZE, &r))) return FALSE;
     if (r.right - r.left <= 0 || r.bottom - r.top <= 0) return FALSE;
-    *w = r.right - r.left;
-    *h = r.bottom - r.top;
+    *w = shell_scale(r.right - r.left);
+    *h = shell_scale(r.bottom - r.top);
     return TRUE;
 }
 
@@ -2300,6 +2300,10 @@ static MARGINS content_margins(HTHEME theme, int part)
 {
     MARGINS m = {0};
     if (theme) GetThemeMargins(theme, NULL, part, 0, TMT_CONTENTMARGINS, NULL, &m);
+    m.cxLeftWidth = shell_scale(m.cxLeftWidth);
+    m.cxRightWidth = shell_scale(m.cxRightWidth);
+    m.cyTopHeight = shell_scale(m.cyTopHeight);
+    m.cyBottomHeight = shell_scale(m.cyBottomHeight);
     return m;
 }
 
@@ -2366,7 +2370,8 @@ static void panel_layout(void)
 {
     HTHEME theme = theme_open(NULL, L"StartPanel");
     struct start_skin *skin = startskin_get_active(STARTSKIN_TYPE_CLASSIC2);
-    int W = 380, hu = 64, hp = 306, hm = 30, hpl = 336, hl = 40, wl = 190, w, h;
+    int W = shell_scale(380), hu = shell_scale(64), hp = shell_scale(306), hm = shell_scale(30), hpl = shell_scale(336),
+        hl = shell_scale(40), wl = shell_scale(190), w, h;
     MARGINS mp, mm, mpl;
     RECT r, c;
     HDC hdc = GetDC(NULL);
@@ -2481,7 +2486,7 @@ static void panel_layout(void)
         y += PANEL_PINNED_H;
     }
     {
-        int row = g_start.large_icons ? PANEL_MFU_H : 26, i, np = 0, nm;
+        int row = g_start.large_icons ? PANEL_MFU_H : shell_scale(26), i, np = 0, nm;
 
         g_dyn_n = startprograms_pinned(g_dyn, ARRAY_SIZE(g_dyn));
         np = g_dyn_n;
@@ -2550,10 +2555,10 @@ static void panel_layout(void)
 
     /* log off / turn off, right aligned in the footer */
     {
-        int bh = 28, by = g_zone[ZONE_LOGOFF].top + (hl - bh) / 2;
-        int shut_w = 6 + 24 + 4 + text_width(hdc, bold, L"Turn Off Computer") + 8;
-        int off_w = 6 + 24 + 4 + text_width(hdc, bold, L"Log Off") + 8;
-        int right = W - 8;
+        int bh = shell_scale(28), by = g_zone[ZONE_LOGOFF].top + (hl - bh) / 2;
+        int shut_w = shell_scale(6 + 24 + 4 + 8) + text_width(hdc, bold, L"Turn Off Computer");
+        int off_w = shell_scale(6 + 24 + 4 + 8) + text_width(hdc, bold, L"Log Off");
+        int right = W - shell_scale(8);
         PANEL_ITEM *it;
 
         /* NoClose and NoLogoff remove their buttons; the other one then takes the right edge */
@@ -2561,7 +2566,7 @@ static void panel_layout(void)
         {
             SetRect(&r, right - shut_w, by, right, by + bh);
             it = panel_add(ZONE_LOGOFF, &r, STARTMENU_CMD_SHUTDOWN); it->title = L"Turn Off Computer"; it->bold = TRUE;
-            right -= shut_w + 6;
+            right -= shut_w + shell_scale(6);
         }
         if (command_allowed(STARTMENU_CMD_LOGOFF))
         {
@@ -2612,7 +2617,7 @@ static void panel_draw_icon(HDC hdc, const PANEL_ITEM *item, int x, int y, int s
         /* the generic program icon */
         SHFILEINFOW info = { 0 };
         if (SHGetFileInfoW(L"program.exe", FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
-                           SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | (size >= 32 ? SHGFI_LARGEICON : SHGFI_SMALLICON)))
+                           SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | (size >= shell_scale(32) ? SHGFI_LARGEICON : SHGFI_SMALLICON)))
             icon = info.hIcon;
     }
     if (!icon) return;
@@ -2654,8 +2659,8 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
 
     if (skin)
     {
-        int isz = skin->user_image_size > 0 ? skin->user_image_size : 48;
-        int tx = (skin->user_frame_pos.x > 0) ? skin->user_frame_pos.x : 6;
+        int isz = skin->user_image_size > 0 ? skin->user_image_size : shell_scale(48);
+        int tx = (skin->user_frame_pos.x > 0) ? skin->user_frame_pos.x : shell_scale(6);
         int ty = (skin->user_frame_pos.y > 0) ? skin->user_frame_pos.y : (zone.bottom - isz) / 2;
         tx += skin->user_image_offset.x;
         ty += skin->user_image_offset.y;
@@ -2664,7 +2669,7 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
     }
     else
     {
-        SetRect(&tile, 6, 4, 66, zone.bottom - 4);
+        SetRect(&tile, shell_scale(6), shell_scale(4), shell_scale(66), zone.bottom - shell_scale(4));
         m = content_margins(theme, SPP_USERPICTURE);
         if (theme) DrawThemeBackground(theme, hdc, SPP_USERPICTURE, 0, &tile, NULL);
         content = tile;
@@ -2687,11 +2692,12 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
     }
     else
     {
-        HICON icon = shellres_icon(220, 32);
+        int size = shell_scale(32);
+        HICON icon = shellres_icon(220, size);
         if (icon)
         {
-            DrawIconEx(hdc, content.left + (content.right - content.left - 32) / 2, content.top + (content.bottom - content.top - 32) / 2,
-                       icon, 32, 32, 0, NULL, DI_NORMAL);
+            DrawIconEx(hdc, content.left + (content.right - content.left - size) / 2, content.top + (content.bottom - content.top - size) / 2,
+                       icon, size, size, 0, NULL, DI_NORMAL);
             DestroyIcon(icon);
         }
     }
@@ -2732,7 +2738,7 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
     }
     else
     {
-        SetRect(&content, tile.right + 8, zone.top, zone.right - 8, zone.bottom);
+        SetRect(&content, tile.right + shell_scale(8), zone.top, zone.right - shell_scale(8), zone.bottom);
     }
 
     if (shadow_type)
@@ -2851,8 +2857,8 @@ static void panel_paint(HDC hdc)
         if (item->zone == ZONE_LOGOFF)
         {
             BOOL is_logoff = item->cmd == STARTMENU_CMD_LOGOFF;
-            HBITMAP strip = shellres_bitmap(L"explorer", hot ? 7011 : 7010, 0);
-            int y = rc.top + (rc.bottom - rc.top - 24) / 2;
+            int size = shell_scale(24), y = rc.top + (rc.bottom - rc.top - size) / 2;
+            HBITMAP strip = size == 24 ? shellres_bitmap(L"explorer", hot ? 7011 : 7010, 0) : NULL;   /* one size only */
 
             if (hot)
             {
@@ -2883,10 +2889,10 @@ static void panel_paint(HDC hdc)
             }
             else
             {
-                HICON icon = shellres_icon(is_logoff ? 45 : 221, 24);
-                if (icon) { DrawIconEx(hdc, rc.left + 6, y, icon, 24, 24, 0, NULL, DI_NORMAL); DestroyIcon(icon); }
+                HICON icon = shellres_icon(is_logoff ? 45 : 221, size);
+                if (icon) { DrawIconEx(hdc, rc.left + shell_scale(6), y, icon, size, size, 0, NULL, DI_NORMAL); DestroyIcon(icon); }
             }
-            tr = rc; tr.left += 6 + 24 + 4;
+            tr = rc; tr.left += shell_scale(6 + 24 + 4);
             {
                 COLORREF btn_text_color = text;
                 if (skin)
@@ -2942,11 +2948,13 @@ static void panel_paint(HDC hdc)
             SIZE sz = {0};
             RECT arrow;
             if (!hot && any_new_program()) fill_new_program(hdc, &rc);
-            tr = rc; tr.left += 4;
+            tr = rc; tr.left += shell_scale(4);
             panel_text(hdc, tr, item->title, bold, text);
             if (!skin && theme && SUCCEEDED(GetThemePartSize(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, NULL, TS_TRUE, &sz)))
             {
-                SetRect(&arrow, rc.right - sz.cx - 4, rc.top + (rc.bottom - rc.top - sz.cy) / 2, rc.right - 4, 0);
+                sz.cx = shell_scale(sz.cx);
+                sz.cy = shell_scale(sz.cy);
+                SetRect(&arrow, rc.right - sz.cx - shell_scale(4), rc.top + (rc.bottom - rc.top - sz.cy) / 2, rc.right - shell_scale(4), 0);
                 arrow.bottom = arrow.top + sz.cy;
                 DrawThemeBackground(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, &arrow, NULL);
             }
@@ -2957,9 +2965,9 @@ static void panel_paint(HDC hdc)
                 HBRUSH ab = CreateSolidBrush(text), ap = SelectObject(hdc, ab);
                 HPEN pen = CreatePen(PS_SOLID, 1, text), pp = SelectObject(hdc, pen);
 
-                tri[0].x = rc.right - 10; tri[0].y = ay - 4;
-                tri[1].x = rc.right - 10; tri[1].y = ay + 4;
-                tri[2].x = rc.right - 6;  tri[2].y = ay;
+                tri[0].x = rc.right - shell_scale(10); tri[0].y = ay - shell_scale(4);
+                tri[1].x = rc.right - shell_scale(10); tri[1].y = ay + shell_scale(4);
+                tri[2].x = rc.right - shell_scale(6);  tri[2].y = ay;
                 Polygon(hdc, tri, 3);
                 SelectObject(hdc, pp); DeleteObject(pen);
                 SelectObject(hdc, ap); DeleteObject(ab);
@@ -2969,9 +2977,9 @@ static void panel_paint(HDC hdc)
 
         if (item->zone == ZONE_PROG)
         {
-            int isz = (item->subtitle || g_start.large_icons) ? 32 : 16;
-            panel_draw_icon(hdc, item, rc.left + 4, rc.top + (rc.bottom - rc.top - isz) / 2, isz);
-            tr = rc; tr.left += 4 + isz + 6;
+            int isz = shell_scale((item->subtitle || g_start.large_icons) ? 32 : 16);
+            panel_draw_icon(hdc, item, rc.left + shell_scale(4), rc.top + (rc.bottom - rc.top - isz) / 2, isz);
+            tr = rc; tr.left += isz + shell_scale(4 + 6);
             if (item->subtitle)
             {
                 RECT t1 = tr, t2 = tr;
@@ -2985,8 +2993,10 @@ static void panel_paint(HDC hdc)
         }
         else
         {
-            panel_draw_icon(hdc, item, rc.left + 4, rc.top + (rc.bottom - rc.top - 16) / 2, 16);
-            tr = rc; tr.left += 4 + 16 + 6;
+            int isz = shell_scale(16);
+
+            panel_draw_icon(hdc, item, rc.left + shell_scale(4), rc.top + (rc.bottom - rc.top - isz) / 2, isz);
+            tr = rc; tr.left += isz + shell_scale(4 + 6);
             panel_text(hdc, tr, item->title, item->bold ? bold : font, text);
             if (item->cmd == STARTMENU_CMD_RECENT_DOCS || (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
             {
@@ -2996,9 +3006,9 @@ static void panel_paint(HDC hdc)
                 HBRUSH ab = CreateSolidBrush(text), ap = SelectObject(hdc, ab);
                 HPEN pen = CreatePen(PS_SOLID, 1, text), pp = SelectObject(hdc, pen);
 
-                tri[0].x = rc.right - 10; tri[0].y = ay - 4;
-                tri[1].x = rc.right - 10; tri[1].y = ay + 4;
-                tri[2].x = rc.right - 6;  tri[2].y = ay;
+                tri[0].x = rc.right - shell_scale(10); tri[0].y = ay - shell_scale(4);
+                tri[1].x = rc.right - shell_scale(10); tri[1].y = ay + shell_scale(4);
+                tri[2].x = rc.right - shell_scale(6);  tri[2].y = ay;
                 Polygon(hdc, tri, 3);
                 SelectObject(hdc, pp); DeleteObject(pen);
                 SelectObject(hdc, ap); DeleteObject(ab);
@@ -3078,7 +3088,7 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
     }
     else
     {
-        append_menu_item_icon(menu, MF_STRING, 5001, L"Wireless Network Connection", get_shell32_icon_bitmap(175, 16));
+        append_menu_item_icon(menu, MF_STRING, 5001, L"Wireless Network Connection", get_shell32_icon_bitmap(175, shell_scale(16)));
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
         AppendMenuW(menu, MF_STRING, 5002, L"&Show all connections");
     }
@@ -3331,7 +3341,7 @@ static void panel_tip_create(HWND hwnd)
     if (g_panel_tip) return;
     g_panel_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                   0, 0, 0, 0, hwnd, NULL, explorer_hInstance, NULL);
-    SendMessageW(g_panel_tip, TTM_SETMAXTIPWIDTH, 0, 300);
+    SendMessageW(g_panel_tip, TTM_SETMAXTIPWIDTH, 0, shell_scale(300));
     ti.hwnd = hwnd;
     ti.uId = 1;
     ti.lpszText = LPSTR_TEXTCALLBACKW;
@@ -3744,20 +3754,20 @@ void startmenu_run(UINT cmd, HWND tray)
 int startbutton_get_desired_width(void)
 {
     HTHEME theme = theme_open(NULL, L"Start::Button");
-    int width = 53;   /* Windows Classic: measured on Windows XP */
+    int width = shell_scale(53);   /* Windows Classic: measured on Windows XP */
 
     if (theme)
     {
         SIZE size = {0};
         HDC hdc = GetDC(NULL);
         LOGFONTW tf;
-        if (SUCCEEDED(GetThemePartSize(theme, hdc, 0, 1, NULL, TS_TRUE, &size)) && size.cx > 0) width = size.cx;
+        if (SUCCEEDED(GetThemePartSize(theme, hdc, 0, 1, NULL, TS_TRUE, &size)) && size.cx > 0) width = shell_scale(size.cx);
         if (FAILED(GetThemeFont(theme, hdc, 0, 1, TMT_FONT, &tf)))
         {
             /* a style without Start::Button (see WM_PAINT): flag, gap and "start" in bold Tahoma, 6 pixels each side */
             HFONT font, prev;
             memset(&tf, 0, sizeof(tf));
-            tf.lfHeight = -11;
+            tf.lfHeight = -shell_scale(11);
             tf.lfWeight = FW_BOLD;
             lstrcpyW(tf.lfFaceName, L"Tahoma");
             font = CreateFontIndirectW(&tf);
@@ -3765,7 +3775,7 @@ int startbutton_get_desired_width(void)
             GetTextExtentPoint32W(hdc, L"start", 5, &size);
             SelectObject(hdc, prev);
             DeleteObject(font);
-            width = max(width, 6 + 25 + 3 + size.cx + 6);
+            width = max(width, shell_scale(6 + 25 + 3 + 6) + size.cx);
         }
         ReleaseDC(NULL, hdc);
         CloseThemeData(theme);
@@ -3792,10 +3802,10 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         if (!g_winlogo_icon)
         {
             g_winlogo_icon = (HICON)LoadImageW(WexResModule(), MAKEINTRESOURCEW(IDI_START),
-                                               IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+                                               IMAGE_ICON, shell_scale(16), shell_scale(16), LR_DEFAULTCOLOR);
             if (!g_winlogo_icon)
                 g_winlogo_icon = (HICON)LoadImageW(NULL, (const WCHAR *)IDI_WINLOGO,
-                                                   IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR | LR_SHARED);
+                                                   IMAGE_ICON, shell_scale(16), shell_scale(16), LR_DEFAULTCOLOR | LR_SHARED);
         }
 
         if (is_themed)
@@ -3817,8 +3827,8 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                     SIZE natural = {0};
                     RECT pic = rc;
 
-                    if (SUCCEEDED(GetThemePartSize(theme, hdc, 0, state, NULL, TS_TRUE, &natural)) && natural.cy > rc.bottom)
-                        pic.bottom = natural.cy;
+                    if (SUCCEEDED(GetThemePartSize(theme, hdc, 0, state, NULL, TS_TRUE, &natural)) && shell_scale(natural.cy) > rc.bottom)
+                        pic.bottom = shell_scale(natural.cy);
                     DrawThemeBackground(theme, hdc, 0, state, &pic, NULL);
                 }
                 GetThemeBackgroundContentRect(theme, hdc, 0, state, &rc, &text_rc);
@@ -3833,16 +3843,16 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                         BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
                         int off = g_button_pressed ? 1 : 0;
                         HBITMAP prev = SelectObject(mem, flag);
-                        int fy = (rc.bottom - rc.top - bm.bmHeight) / 2 + off;
+                        int w = shell_scale(bm.bmWidth), h = shell_scale(bm.bmHeight), fy = (rc.bottom - rc.top - h) / 2 + off;
                         /* an open replacement may come without alpha: black is transparent then */
                         if (bm.bmBitsPixel == 32)
-                            AlphaBlend(hdc, text_rc.left + off, fy, bm.bmWidth, bm.bmHeight, mem, 0, 0, bm.bmWidth, bm.bmHeight, blend);
+                            AlphaBlend(hdc, text_rc.left + off, fy, w, h, mem, 0, 0, bm.bmWidth, bm.bmHeight, blend);
                         else
-                            TransparentBlt(hdc, text_rc.left + off, fy, bm.bmWidth, bm.bmHeight, mem, 0, 0, bm.bmWidth, bm.bmHeight, RGB(0, 0, 0));
+                            TransparentBlt(hdc, text_rc.left + off, fy, w, h, mem, 0, 0, bm.bmWidth, bm.bmHeight, RGB(0, 0, 0));
                         SelectObject(mem, prev);
                         DeleteDC(mem);
-                        text_rc.left += bm.bmWidth + 3;
-                    text_rc.right = max(text_rc.right, rc.right - 6);
+                        text_rc.left += w + shell_scale(3);
+                    text_rc.right = max(text_rc.right, rc.right - shell_scale(6));
                     }
                     if (flag) DeleteObject(flag);
                 }
@@ -3858,7 +3868,7 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                 if (FAILED(GetThemeFont(theme, hdc, 0, state, TMT_FONT, &tf)))
                 {
                     memset(&tf, 0, sizeof(tf));
-                    tf.lfHeight = -11;
+                    tf.lfHeight = -shell_scale(11);
                     tf.lfWeight = FW_BOLD;
                     lstrcpyW(tf.lfFaceName, L"Tahoma");
                 }
@@ -3880,7 +3890,7 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         else
         {
             /* --- Authentic Windows Classic 3D Start Button --- */
-            int icon_size = 16;
+            int icon_size = shell_scale(16);
             int icon_x, icon_y;
             RECT text_rc;
 
@@ -3906,17 +3916,17 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                 {
                     HDC mem = CreateCompatibleDC(hdc);
                     HBITMAP prev = SelectObject(mem, flag);
-                    TransparentBlt(hdc, icon_x, icon_y, 16, 16, mem, 0, 0, 16, 16, RGB(0, 0, 0));
+                    TransparentBlt(hdc, icon_x, icon_y, icon_size, icon_size, mem, 0, 0, 16, 16, RGB(0, 0, 0));
                     SelectObject(mem, prev);
                     DeleteDC(mem);
                     DeleteObject(flag);
                 }
                 else if (g_winlogo_icon)
-                    DrawIconEx(hdc, icon_x, icon_y, g_winlogo_icon, 16, 16, 0, NULL, DI_NORMAL);
+                    DrawIconEx(hdc, icon_x, icon_y, g_winlogo_icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
             }
 
             memset(&lf, 0, sizeof(lf));
-            lf.lfHeight = -11;
+            lf.lfHeight = -shell_scale(11);
             lf.lfWeight = FW_BOLD;
             lstrcpyW(lf.lfFaceName, L"Tahoma");
             font = CreateFontIndirectW(&lf);
