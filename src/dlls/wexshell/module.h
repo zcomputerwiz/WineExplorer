@@ -9,4 +9,5 @@ extern HINSTANCE explorer_hInstance;
 /* A measure of the shell, given for 96 DPI, at the DPI of the taskbar: the text and the icons follow that as well */
 int shell_scale(int px);
 int shell_dpi(void);
+BOOL shell_metrics(NONCLIENTMETRICSW *ncm);   /* with cbSize set: the fonts at that DPI */
 #endif

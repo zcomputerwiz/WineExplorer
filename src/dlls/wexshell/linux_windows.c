@@ -40,6 +40,7 @@
 #include "wine/experimental.h"
 #include "wine/list.h"
 #include "linux_windows.h"
+#include "wexres.h"
 #include "shellres.h"
 
 #include "module.h"
@@ -262,29 +263,29 @@ static HICON create_icon( const DWORD *pixels, DWORD width, DWORD height )
     return ret;
 }
 
-static HICON get_icon( UINT64 window, DWORD size )
+/* the icon of a Linux program's window (window) or of a window of another Wine process (hwnd) */
+static HICON get_icon( HWND hwnd, UINT64 window, DWORD size )
 {
-    DWORD *pixels = malloc( ICON_PIXELS * sizeof(DWORD) ), width, height;
+    WEX_ICON icon = { malloc( ICON_PIXELS * sizeof(DWORD) ), ICON_PIXELS };
     HICON ret = NULL;
 
-    if (pixels && !WexWmGetIcon( window, size, pixels, ICON_PIXELS, &width, &height ))
-        ret = create_icon( pixels, width, height );
-    free( pixels );
+    if (icon.pixels && !WexWmGetIcon( hwnd, window, size, &icon ))
+        ret = icon.width ? create_icon( icon.pixels, icon.width, icon.height ) : wexres_unix_icon( icon.file, size );
+    free( icon.pixels );
     return ret;
 }
 
 HICON linux_windows_copy_icon( HWND hwnd, DWORD size )
 {
-    UINT64 window = (ULONG_PTR)GetPropW( hwnd, whole_window_prop );
-    return window ? get_icon( window, size ) : NULL;
+    return get_icon( hwnd, 0, size );
 }
 
 static void update_icon( struct linux_window *lw )
 {
     int big_cx = (wex_dpi_switch() && lw->dpi) ? GetSystemMetricsForDpi( SM_CXICON, lw->dpi ) : GetSystemMetrics( SM_CXICON );
     int small_cx = (wex_dpi_switch() && lw->dpi) ? GetSystemMetricsForDpi( SM_CXSMICON, lw->dpi ) : GetSystemMetrics( SM_CXSMICON );
-    HICON icon = get_icon( lw->window, big_cx );
-    HICON small_icon = get_icon( lw->window, small_cx );
+    HICON icon = get_icon( NULL, lw->window, big_cx );
+    HICON small_icon = get_icon( NULL, lw->window, small_cx );
 
     /* like a Windows program without an icon: the generic program icon (shell32 resource 3) */
     if (!icon) icon = shellres_icon( 3, big_cx );

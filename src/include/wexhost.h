@@ -574,7 +574,12 @@ DWORD WINAPI WexWmClose( UINT64 window );
 DWORD WINAPI WexWmRelease( UINT64 window, const RECT *screen );
 DWORD WINAPI WexWmGetTitle( UINT64 window, WCHAR *title, DWORD count );
 /* ARGB pixels, top-down, of the icon closest to size; ERROR_MORE_DATA when max pixels are not enough. */
-DWORD WINAPI WexWmGetIcon( UINT64 window, DWORD size, DWORD *pixels, DWORD max, DWORD *width, DWORD *height );
+/* The icon that a program gave a window: a Linux program's by its id, any other by hwnd (window 0). The smallest picture with at
+ * least size pixels, else the largest: width x height pixels ARGB, straight alpha. A Linux program in a Wayland session may have
+ * none and only name an icon, or have one as a program: width is 0 then and file its path (UTF-8, PNG). */
+#define WEX_ICON_FILE_MAX 260
+typedef struct { DWORD *pixels; DWORD max; DWORD width; DWORD height; char file[WEX_ICON_FILE_MAX]; } WEX_ICON;
+DWORD WINAPI WexWmGetIcon( HWND hwnd, UINT64 window, DWORD size, WEX_ICON *icon );
 /* Release every window to the root window and stop managing the display.
  * On a join timeout the handle is retained and GetLastError returns ERROR_TIMEOUT. */
 void  WINAPI WexWmStop( void );

@@ -29,8 +29,9 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
 - On top of that: Wine, WineExplorer and wexcomp `claude/taskbar-in-topmost-stack` (BINT-66; `wex_window_manager_v1` 26, Wine and wexcomp in the same batch).
 - On top of that: Wine `claude/new-surface-keeps-picture` (BINT-71) and `claude/maximized-frame-one-monitor` (BINT-82); WineExplorer `claude/maximized-frame-one-monitor`.
 - On top of that: WineExplorer `claude/luna-caption-corners` (BGFX-27; only the style) and `claude/shell-follows-dpi` (BINT-143, BINT-146; wexres, wexshell and wexbrowse have to be built together).
-- **Heads that have everything of round 13:** Wine `claude/maximized-frame-one-monitor`, WineExplorer `claude/shell-follows-dpi`, wexcomp `claude/taskbar-in-topmost-stack`.
-- Open of what was looked at: BINT-133 (only with a test hook and `waylanddpi`), BINT-131, BGFX-28 (icons of windows on Wayland), BGFX-29 (experimental only); X11: a program in place of the shell is not started again when it ends (BXSRV-15).
+- On top of that: wexcomp, WineExplorer and Wine `claude/window-icons` (BGFX-28; `wex_window_manager_v1` 27; Wine has only the copy of the protocol file). wexcomp needs wayland-protocols 1.37 to build.
+- **Heads that have everything of round 13:** `claude/window-icons` in Wine, WineExplorer and wexcomp. New and old shell and compositor work together (tried), without the icons.
+- Open of what was looked at: BINT-133 (only with a test hook and `waylanddpi`), BINT-131; X11: a program in place of the shell is not started again when it ends (BXSRV-15).
 - The owner wants Wayland to become the default session in time (2026-12-29): its bugs are worked on with the X11 ones, and what both sessions need is written once, in shared code.
 - Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and
   `wayland-mouse-resize.sh` fail on 1277 itself. Copilot comes up blank now and then (1 of 8 starts before BGFX-20's change, 0 of 8 with it, more often on a loaded machine): its page is not shown

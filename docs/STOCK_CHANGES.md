@@ -14448,6 +14448,8 @@ Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test
   `wex_window_manager_v1` 26 says so to the driver; no new request.
 - `dlls/winewayland.drv/wayland_wex.c`, `shell_stack_layer`: with version 26 the driver sends the order of the taskbar and the topmost windows, which win32u has for both sessions. With an older compositor all is as before.
   An older driver with the new compositor does not send it: a topmost window then stays in front of the taskbar. They belong into the same batch.
+- `wex_window_manager_v1` 27 (BGFX-28, `get_window_icon`): between the shell and wexcomp only. Wine has the new copy of `dlls/winewayland.drv/wex-window-v1.xml` and no other change: the driver sent
+  the icons of windows already (`xdg-toplevel-icon-v1`), the compositor did not take them.
 
 
 ## win32u: a new window surface has the old picture, a maximized frame stays on its monitor (BINT-71, BINT-82, Wine branches `claude/new-surface-keeps-picture` 54520781 on `claude/taskbar-in-topmost-stack`, and `claude/maximized-frame-one-monitor` on it, 2026-12-29)

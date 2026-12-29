@@ -166,7 +166,10 @@ struct wm_next_event_params { WEX_WM_EVENT event; DWORD err; };
 struct wm_manage_params { UINT64 window; UINT64 parent; RECT client; RECT screen; DWORD err; };
 struct wm_window_params { UINT64 window; RECT client; RECT screen; DWORD value; DWORD err; };
 struct wm_get_title_params { UINT64 window; char title[1024]; DWORD err; };
-struct wm_get_icon_params { UINT64 window; DWORD size; ULONG64 pixels; DWORD max; DWORD width; DWORD height; DWORD err; };
+/* the window by its id or, in a Wayland session, by the shared handle of a Wine window; without pixels (width 0) maybe the file
+ * of the program's icon */
+struct wm_get_icon_params { UINT64 window; char handle[33]; DWORD size; ULONG64 pixels; DWORD max; DWORD width; DWORD height;
+                            char file[WEX_ICON_FILE_MAX]; DWORD err; };
 struct wm_stop_params { DWORD err; };
 struct wm_start_ex_params { UINT64 desktop; DWORD backend; DWORD err; };
 struct wm_capabilities_params { DWORD backend; DWORD capabilities; DWORD err; };
@@ -273,6 +276,7 @@ extern NTSTATUS wm_close(void *args);
 extern NTSTATUS wm_release(void *args);
 extern NTSTATUS wm_get_title(void *args);
 extern NTSTATUS wm_get_icon(void *args);
+extern BOOL wex_icon_file( const char *icon, const char *app_id, char *path, size_t size );   /* apps.c */
 extern NTSTATUS wm_stop(void *args);
 extern NTSTATUS wm_focus(void *args);
 

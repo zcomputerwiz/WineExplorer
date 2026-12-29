@@ -81,7 +81,7 @@ static LRESULT CALLBACK tray_clock_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             COLORREF color = GetSysColor(COLOR_BTNTEXT);
             HTHEME clock = theme_open(hwnd, L"TrayNotify::Clock");
 
-            SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+            shell_metrics(&ncm);
             lf = ncm.lfStatusFont;
             if (clock)
             {

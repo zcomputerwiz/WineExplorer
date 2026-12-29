@@ -27,3 +27,4 @@
 @ stdcall WexResIconPath(ptr long)
 @ cdecl wexres_account_picture(wstr long)
 @ cdecl wexres_unix_account_picture(str long)
+@ cdecl wexres_unix_icon(str long)

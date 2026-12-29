@@ -137,6 +137,38 @@ static BOOL find_icon( const char *icon, char *path, size_t size )
     return !access( path, R_OK );
 }
 
+/* The file of an icon: by its name, else that of the program whose windows have this id (the name of its desktop entry, or
+ * nearly that: some have capitals in one of the two only) */
+BOOL wex_icon_file( const char *icon, const char *app_id, char *path, size_t size )
+{
+    char id[300], *p;
+    int pass;
+
+    if (find_icon( icon, path, size )) return TRUE;
+    if (!app_id || !*app_id || strlen( app_id ) >= 256 || strchr( app_id, '/' )) return FALSE;
+    pthread_once( &once, load_gio );
+    for (pass = 0; pass < 2; pass++)
+    {
+        void *app;
+
+        snprintf( id, sizeof(id), "%s", app_id );
+        if (pass) for (p = id; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 'a' - 'A';
+        if (find_icon( id, path, size )) return TRUE;
+        strcat( id, ".desktop" );
+        if (loaded && (app = p_g_desktop_app_info_new( id )))
+        {
+            void *object = p_g_app_info_get_icon( app );
+            char *name = object ? p_g_icon_to_string( object ) : NULL;
+            BOOL found = find_icon( name, path, size );
+
+            if (name) p_g_free( name );
+            p_g_object_unref( app );
+            if (found) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static void append_field( char **out, char *end, const char *text, char separator )
 {
     while (text && *text && *out < end - 1)

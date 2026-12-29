@@ -15,6 +15,7 @@ BOOL WINAPI WexResIconPath(WCHAR *path, DWORD count);
  * unix path: AccountsService's IconFile */
 HBITMAP wexres_account_picture(const WCHAR *path, int size);
 HBITMAP wexres_unix_account_picture(const char *path, int size);
+HICON wexres_unix_icon(const char *path, int size);
 HICON shellres_icon(int id, int size);
 HICON shellres_module_icon(const WCHAR *module, int id, int size);
 HICON shellres_app_icon(const WCHAR *exe, int size);

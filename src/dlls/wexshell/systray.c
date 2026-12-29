@@ -166,6 +166,11 @@ int shell_scale( int px )
     return MulDiv( px, shell_dpi(), USER_DEFAULT_SCREEN_DPI );
 }
 
+BOOL shell_metrics( NONCLIENTMETRICSW *ncm )
+{
+    return SystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, ncm->cbSize, ncm, 0, shell_dpi() );
+}
+
 static int tray_metric( int index )
 {
     return GetSystemMetricsForDpi( index, shell_dpi() );
@@ -2385,7 +2390,7 @@ static void do_show_systray(void)
     hdc = GetDC( 0 );
 
     ncm.cbSize = sizeof(NONCLIENTMETRICSW);
-    SystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), &ncm, 0, shell_dpi() );
+    shell_metrics( &ncm );
     font = CreateFontIndirectW( &ncm.lfCaptionFont );
     /* FIXME: Implement BCM_GETIDEALSIZE and use that instead. */
     SelectObject( hdc, font );
@@ -2466,7 +2471,7 @@ static void refresh_tray_dpi_metrics( UINT dpi )
     if (dpi) tray_dpi = dpi;
     icon_cx = tray_metric( SM_CXSMICON ) + 2 * shell_scale( ICON_BORDER );
     icon_cy = tray_metric( SM_CYSMICON ) + 2 * shell_scale( ICON_BORDER );
-    if (SystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, shell_dpi() ))
+    if (shell_metrics( &ncm ))
     {
         hdc = GetDC( 0 );
         if (hdc)

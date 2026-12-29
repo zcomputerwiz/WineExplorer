@@ -37,7 +37,7 @@
 @ stdcall WexWmClose(int64)
 @ stdcall WexWmRelease(int64 ptr)
 @ stdcall WexWmGetTitle(int64 ptr long)
-@ stdcall WexWmGetIcon(int64 long ptr long ptr ptr)
+@ stdcall WexWmGetIcon(long int64 long ptr)
 @ stdcall WexWmStop()
 @ stdcall WexWmFocus(int64)
 @ stdcall WexWmApplyEffects(long ptr ptr)

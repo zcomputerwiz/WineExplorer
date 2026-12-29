@@ -2310,7 +2310,7 @@ static MARGINS content_margins(HTHEME theme, int part)
 static HFONT panel_font(BOOL bold)
 {
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    shell_metrics(&ncm);
     ncm.lfMessageFont.lfWeight = bold ? FW_BOLD : FW_NORMAL;
     return CreateFontIndirectW(&ncm.lfMessageFont);
 }

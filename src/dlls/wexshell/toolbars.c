@@ -468,7 +468,7 @@ static int title_width(TOOLBAR *tb)
 
     if (tb->kind == TOOLBAR_QUICKLAUNCH || tb->kind == TOOLBAR_SEARCH) return 0;   /* the search box says it inside */
     hdc = GetDC(NULL);
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    shell_metrics(&ncm);
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old = SelectObject(hdc, font);
     GetTextExtentPoint32W(hdc, tb_name(tb->kind), lstrlenW(tb_name(tb->kind)), &size);
@@ -489,7 +489,7 @@ static int preferred_width(TOOLBAR *tb)
     if (tb->kind == TOOLBAR_ADDRESS) return GRIPPER_W + title_width(tb) + shell_scale(190);
     if (tb->kind == TOOLBAR_SEARCH) return GRIPPER_W + SEARCH_ICON_W + shell_scale(180);
     hdc = GetDC(NULL);
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    shell_metrics(&ncm);
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old = SelectObject(hdc, font);
     for (i = 0, width = GRIPPER_W + title_width(tb); i < tb->count; i++) width += item_width(hdc, &tb->items[i], tb->show_text);
@@ -510,7 +510,7 @@ static void place_items(TOOLBAR *tb)
     int i, x = GRIPPER_W + title_width(tb);
 
     GetClientRect(tb->hwnd, &rc);
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    shell_metrics(&ncm);
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old = SelectObject(hdc, font);
     tb->visible = 0;
@@ -610,7 +610,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
         DrawEdge(hdc, &bar, BDR_RAISEDINNER, BF_RECT);
     }
 
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    shell_metrics(&ncm);
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old_font = SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);

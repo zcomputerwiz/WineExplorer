@@ -155,7 +155,8 @@ static void *decode(BYTE *data, DWORD size, UINT side, UINT *width, UINT *height
     return bits;
 }
 
-static HBITMAP load_picture(const WCHAR *path, int size, UINT max_side, BOOL gif)
+/* as a bitmap on white or, when icon is not NULL, as an icon with its alpha */
+static HBITMAP load_picture(const WCHAR *path, int size, UINT max_side, BOOL gif, HICON *icon)
 {
     struct GdiplusStartupInput input = { 1 };
     GpBitmap *src = NULL, *dst = NULL;
@@ -178,12 +179,13 @@ static HBITMAP load_picture(const WCHAR *path, int size, UINT max_side, BOOL gif
             GdipCreateBitmapFromScan0(size, size, 0, PixelFormat32bppARGB, NULL, &dst) == Ok &&
             GdipGetImageGraphicsContext((GpImage *)dst, &graphics) == Ok)
         {
-            GdipGraphicsClear(graphics, 0xffffffff);
+            GdipGraphicsClear(graphics, icon ? 0 : 0xffffffff);
             GdipSetInterpolationMode(graphics, InterpolationModeHighQualityBicubic);
             GdipDrawImageRectRectI(graphics, (GpImage *)src, 0, 0, size, size, (width - side) / 2, (height - side) / 2,
                                    side, side, UnitPixel, NULL, NULL, NULL);
             GdipDeleteGraphics(graphics);
-            GdipCreateHBITMAPFromBitmap(dst, &result, 0xffffffff);
+            if (icon) GdipCreateHICONFromBitmap(dst, icon);
+            else GdipCreateHBITMAPFromBitmap(dst, &result, 0xffffffff);
         }
         if (dst) GdipDisposeImage((GpImage *)dst);
         if (src) GdipDisposeImage((GpImage *)src);
@@ -197,17 +199,36 @@ static HBITMAP load_picture(const WCHAR *path, int size, UINT max_side, BOOL gif
  * parts; NULL for a file that is none, over 16 MB or over 8192 pixels wide or high. */
 HBITMAP wexres_account_picture(const WCHAR *path, int size)
 {
-    return load_picture(path, size, MAX_SIDE, TRUE);
+    return load_picture(path, size, MAX_SIDE, TRUE, NULL);
+}
+
+static BOOL unix_file_name(const char *path, WCHAR *name, int count)
+{
+    WCHAR *p;
+    int len;
+
+    lstrcpyW(name, L"\\\\?\\unix");
+    len = lstrlenW(name);
+    if (!path || path[0] != '/' || !MultiByteToWideChar(CP_UTF8, 0, path, -1, name + len, count - len)) return FALSE;
+    for (p = name + len; *p; p++) if (*p == '/') *p = '\\';
+    return TRUE;
 }
 
 /* The same for a Unix path, as AccountsService's IconFile has it: the picture that an account has chosen, which the logon screen
  * reads too. At most 4096 pixels wide or high, and no GIF (User Accounts saves PNG). */
 HBITMAP wexres_unix_account_picture(const char *path, int size)
 {
-    WCHAR name[MAX_PATH + 16] = L"\\\\?\\unix", *p;
-    int len = lstrlenW(name);
+    WCHAR name[MAX_PATH + 16];
 
-    if (!path || path[0] != '/' || !MultiByteToWideChar(CP_UTF8, 0, path, -1, name + len, ARRAY_SIZE(name) - len)) return NULL;
-    for (p = name + len; *p; p++) if (*p == '/') *p = '\\';
-    return load_picture(name, size, MAX_UNIX_SIDE, FALSE);
+    return unix_file_name(path, name, ARRAY_SIZE(name)) ? load_picture(name, size, MAX_UNIX_SIDE, FALSE, NULL) : NULL;
+}
+
+/* A PNG file as an icon, for the icons of Linux programs; the caller destroys it */
+HICON wexres_unix_icon(const char *path, int size)
+{
+    WCHAR name[MAX_PATH + 16];
+    HICON icon = NULL;
+
+    if (unix_file_name(path, name, ARRAY_SIZE(name))) load_picture(name, size, MAX_UNIX_SIDE, FALSE, &icon);
+    return icon;
 }
