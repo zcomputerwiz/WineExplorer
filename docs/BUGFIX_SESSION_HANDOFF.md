@@ -20,7 +20,7 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   desktop effects, look first at the read-back for the shape (`dcomp_shape_region`).
 - On top of that: Wine `claude/x11-layered-shadow` d1feda3d and WineExplorer `claude/x11-layered-shadow`: BGFX-15 (only winex11 changes).
 - On top of that: Wine `claude/custom-frame-edges` 5410a1e7 (dwmapi, uxtheme) and WineExplorer `claude/custom-frame-edges`: BGFX-18 and BGFX-19.
-- On top of that: Wine `claude/resize-stale-frame` e57d5167 (BGFX-20; win32u, opengl32 and the drivers have to be built together) and WineExplorer `claude/theme-fixes`: the Aero taskbar and the lists of Display
+- On top of that: Wine `claude/resize-stale-frame` b5ec8a00 (BGFX-20; win32u, opengl32 and the drivers have to be built together) and WineExplorer `claude/theme-fixes`: the Aero taskbar and the lists of Display
   Properties (BGFX-21, 22, 23). The Aero style is installed into `Themes/AeroOpen` now; a machine root that was updated keeps the old folder `Aero`. Next free row BGFX-24.
 - Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and
   `wayland-mouse-resize.sh` fail on 1277 itself. Copilot comes up blank now and then (1 of 8 starts before BGFX-20's change, 0 of 8 with it, more often on a loaded machine): its page is not shown
