@@ -389,7 +389,8 @@ static void frame(void *data, struct wex_window_manager_v1 *obj,uint32_t number,
     if (clock_page) wex_clock_tick(clock_page,wex_clock_qpc(event_ns));
     pthread_mutex_unlock(&clock_page_mutex);
 }
-/* page NULL turns the clock off; readers that still map the old page must stop waiting on it */
+/* page NULL turns the clock off; readers that still map the old page must stop waiting on it. A manager bound at version 19
+ * or later sends the frame event only while it is asked to, so it is asked for as long as there is a page. */
 DWORD wayland_wm_set_clock(void *page)
 {
     DWORD err;
@@ -402,6 +403,11 @@ DWORD wayland_wm_set_clock(void *page)
         clock_page = page;
         pthread_mutex_unlock(&clock_page_mutex);
         wex_clock_wake();
+        if (!request_error(19))
+        {
+            wex_window_manager_v1_set_frame_events(manager,page != NULL);
+            wl_display_flush(display); /* the page is in use now: a lost connection is the reader's to report */
+        }
     }
     pthread_mutex_unlock(&wl_mutex);
     return err;
