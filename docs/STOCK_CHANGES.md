@@ -14448,3 +14448,16 @@ Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test
   `wex_window_manager_v1` 26 says so to the driver; no new request.
 - `dlls/winewayland.drv/wayland_wex.c`, `shell_stack_layer`: with version 26 the driver sends the order of the taskbar and the topmost windows, which win32u has for both sessions. With an older compositor all is as before.
   An older driver with the new compositor does not send it: a topmost window then stays in front of the taskbar. They belong into the same batch.
+
+
+## win32u: a new window surface has the old picture, a maximized frame stays on its monitor (BINT-71, BINT-82, Wine branches `claude/new-surface-keeps-picture` 54520781 on `claude/taskbar-in-topmost-stack`, and `claude/maximized-frame-one-monitor` on it, 2026-12-29)
+
+- `dlls/win32u/dce.c`, `window_surface_copy_bits`, called in `window.c`, `get_window_surface`: when a window gets a new surface (its size went over a step of 128 pixels, or it was minimized), the picture of the one before is copied
+  into it, from the upper left corner as far as both reach. It was white. A window with a region flushes its new surface at once, and an Expose event flushes any. Not for layered windows, whose picture the program gives whole.
+  One copy in memory for each new surface.
+- `window.c`, `get_maximized_part`: with several monitors the surface of a maximized window is shown only on the window's own monitor (its shape). Its frame lies outside, as on Windows, and was seen on the monitor beside it, 4 pixels wide,
+  when no compositor cut it off. With one monitor nothing changes.
+
+Checks: `scripts/white-flash-probe.c` on X11 and Wayland, 64 and 32 bit; `x11-two-monitors.sh` (also with composition and as a 32-bit program), `x11-thumbnails.sh`, `x11-dwm-frame.sh` (153 rows), `x11-scaled-window.sh`, `x11-fluent-style.sh`,
+`x11-metrics-change.sh`, `x11-menu-glass.sh`, `x11-max-caption.sh`, `wayland-dwm-frame.sh`, `wayland-mouse-resize.sh`, `wayland-frameless-windows.sh`, `wayland-placement-cases.sh` (`max`, `max-monitor`). Module tests on X11: `user32:win`, `dce`, `dcomp`, `uxtheme:glass`,
+`ncframe`, `dwmapi`, `win32u`, `graphicscapture` without a failure, `user32:msg`, `monitor`, `gdi32:dc` as 1277. Edge in both sessions: the same pictures; sized on Wayland without effects 23.5 and 23.7 frames a second (8 runs each, in turns).

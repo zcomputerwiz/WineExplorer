@@ -26,7 +26,10 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   `claude/wayland-screen-read` (Print Screen, BGFX-24, and the tests). The last branch of each has all of them. No protocol change; the server, win32u and winewayland change.
 - On top of that: Wine `claude/wayland-cursor-position`, WineExplorer and **wexcomp** branches of the same name (BINT-129; `wex_window_manager_v1` 25, so wexcomp has to be pinned to it; old and new work together).
 - On top of that: WineExplorer `claude/restore-keeps-size` (BINT-64, BXSRV-15; the shell and the session scripts, no change to Wine or wexcomp).
-- On top of that: Wine, WineExplorer and wexcomp `claude/taskbar-in-topmost-stack` (BINT-66; `wex_window_manager_v1` 26, Wine and wexcomp in the same batch). **These three heads have everything of round 13.**
+- On top of that: Wine, WineExplorer and wexcomp `claude/taskbar-in-topmost-stack` (BINT-66; `wex_window_manager_v1` 26, Wine and wexcomp in the same batch).
+- On top of that: Wine `claude/new-surface-keeps-picture` (BINT-71) and `claude/maximized-frame-one-monitor` (BINT-82); WineExplorer `claude/maximized-frame-one-monitor`.
+- **Heads that have everything of round 13:** Wine and WineExplorer `claude/maximized-frame-one-monitor`, wexcomp `claude/taskbar-in-topmost-stack`.
+- Open of what was looked at: BINT-133 (only with a test hook and `waylanddpi`), BINT-143 and BINT-146 (the shell at 144 DPI, both sessions), BINT-131; X11: a program in place of the shell is not started again when it ends (BXSRV-15).
 - The owner wants Wayland to become the default session in time (2026-12-29): its bugs are worked on with the X11 ones, and what both sessions need is written once, in shared code.
 - Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and
   `wayland-mouse-resize.sh` fail on 1277 itself. Copilot comes up blank now and then (1 of 8 starts before BGFX-20's change, 0 of 8 with it, more often on a loaded machine): its page is not shown
