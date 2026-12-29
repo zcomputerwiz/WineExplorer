@@ -23,6 +23,7 @@
  * picture of the compositor's to compare with.
  * screen-read-probe.exe clip PPM: the picture on the clipboard as a file, then takes it off the clipboard. Prints "clip W H" (or
  * "no picture") and "bounds L T R B", the active window as it is seen.
+ * screen-read-probe.exe cursor LOG: for 60 seconds, each new place of the mouse pointer (GetCursorPos) as a line "X Y"; no window.
  * screen-read-probe.exe hotkey LOG: has Print Screen as its own hot key for 20 seconds; LOG gets "registered 1" and "pressed".
  * Build: x86_64-w64-mingw32-gcc -municode -o screen-read-probe.exe screen-read-probe.c -lgdi32 -luser32 -ldwmapi */
 
@@ -145,6 +146,25 @@ static int clip( const WCHAR *name )
     return 0;
 }
 
+static int cursor( const WCHAR *name )
+{
+    DWORD end = GetTickCount() + 60000;
+    POINT pt, last = { -30000, -30000 };
+
+    if (!(out = _wfopen( name, L"w" ))) return 2;
+    while ((LONG)(end - GetTickCount()) > 0)
+    {
+        if (GetCursorPos( &pt ) && (pt.x != last.x || pt.y != last.y))
+        {
+            fprintf( out, "%ld %ld\n", pt.x, pt.y );
+            fflush( out );
+            last = pt;
+        }
+        Sleep( 50 );
+    }
+    return 0;
+}
+
 static int hotkey( const WCHAR *name )
 {
     DWORD end = GetTickCount() + 20000;
@@ -183,6 +203,7 @@ int wmain( int argc, WCHAR **argv )
     RegisterClassW( &wc );
     if (argc == 3 && !wcscmp( argv[1], L"clip" )) return clip( argv[2] );
     if (argc == 3 && !wcscmp( argv[1], L"hotkey" )) return hotkey( argv[2] );
+    if (argc == 3 && !wcscmp( argv[1], L"cursor" )) return cursor( argv[2] );
     if (argc == 2)   /* the other process */
     {
         SetWindowTextW( make( 500, 60, TRUE ), L"ScreenReadOther" );

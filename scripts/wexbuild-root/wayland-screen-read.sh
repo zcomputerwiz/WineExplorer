@@ -4,7 +4,7 @@
 # wayland-screen-read.sh: a program that copies from the screen (GetDC( NULL ), GetPixel) gets it in the Wayland session (BINT-180):
 # headless wexcomp with two outputs, screen-read-probe.c, 64 and 32 bit, and grim's pictures of the outputs to compare with, each
 # pixel. LAYOUTS: "plain" (side by side), "scaled" (the second one at 150 %), "turned" (by 90 degrees) and "turned270". COMP and W: the compositor and the
-# Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About a minute.
+# Wine build under test. Then the pointer is moved where no window of Wine's is, on both outputs, and GetCursorPos must know it (BINT-129). OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About a minute.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlscreenread-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wlscreenread-pfx}
@@ -13,8 +13,8 @@ TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools grim wlr-randr python3 x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc
-mkdir -p "$OUT"; rm -f "${OUT:?}"/*.ppm "${OUT:?}"/*.raw "${OUT:?}"/*.txt
+need_tools gcc wayland-scanner grim wlr-randr python3 x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc
+mkdir -p "$OUT" "$TOOLS"; build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; rm -f "${OUT:?}"/*.ppm "${OUT:?}"/*.raw "${OUT:?}"/*.txt
 x86_64-w64-mingw32-gcc -municode -o "$OUT/read64.exe" "$SELF_DIR/../screen-read-probe.c" -lgdi32 -luser32 -ldwmapi || exit 2
 i686-w64-mingw32-gcc -municode -o "$OUT/read32.exe" "$SELF_DIR/../screen-read-probe.c" -lgdi32 -luser32 -ldwmapi || exit 2
 R=$(mktemp -d /tmp/wex-read-XXXXXX); chmod 700 "$R"
@@ -86,5 +86,22 @@ for layout in ${LAYOUTS:-plain scaled turned turned270}; do
         python3 "$OUT/compare.py" "$raw" "$log" "$OUT/$layout-$bits-1.ppm" "$OUT/$layout-$bits-2.ppm" || bad=1
     done
 done
+wlr-randr --output HEADLESS-2 --on --custom-mode 1200x900@60Hz --pos 1280,0 --scale 1.5 --transform normal; sleep 2
+(timeout 60 ./wine "$OUT/read64.exe" cursor "Z:${OUT//\//\\}\\cursor.txt" >/dev/null 2>&1 &)
+till 20 '[ -s "$OUT/cursor.txt" ]'
+# the place in the layout (2080x800: 1280, and 1200 at 150 %), and the Win32 pixel there
+while read x y want; do
+    "$TOOLS/wex-vpointer" 2080 800 move $((x - 9)) $y sleep 50 move $x $y >"$OUT/pointer.log" 2>&1; sleep 1
+    got=$(tr -d '\r' <"$OUT/cursor.txt" | tail -1)
+    # half a logical pixel of rounding on the way
+    if awk -v g="$got" -v w="$want" 'BEGIN { split(g, a); split(w, b); exit !(a[1] - b[1] <= 1 && b[1] - a[1] <= 1 && a[2] - b[2] <= 1 && b[2] - a[2] <= 1) }'
+    then echo "PASS the pointer at $x,$y of the layout is at $got"; else echo "FAIL the pointer at $x,$y of the layout is at $got, expected $want"; bad=1; fi
+done <<'EOP'
+100 200 100 200
+1200 700 1200 700
+1300 40 1310 60
+2000 500 2360 750
+640 400 640 400
+EOP
 [ $bad = 0 ] && { echo "PASS wayland screen-read"; exit 0; }
 echo "FAIL wayland screen-read (pictures in $OUT)"; exit 1

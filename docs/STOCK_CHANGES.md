@@ -14428,3 +14428,14 @@ Checks: `scripts/wexbuild-root/wayland-screen-read.sh` (66 rows; two monitors si
   messages while it is in the hook, so the last key was answered first. A hook has two seconds, as before. No protocol change.
 
 Checks: `print-screen.sh` (its last row, with `scripts/hook-key-order.c`) on X11 and Wayland; `user32:input` without a failure on X11, `win`, `menu` too, `msg` the 187 it has on 1277.
+
+
+## winewayland: where the pointer is (BINT-129, Wine branch `claude/wayland-cursor-position` on `claude/hook-key-order`, wexcomp branch of the same name on b177244a, 2026-12-29)
+
+- `wex_window_manager_v1` 25 (wexcomp's `protocols/wex-window-v1.xml` and the copies of Wine and wexhost): `get_pointer_position`, answered at once with one event, the pointer's place in the layout. Only for the private
+  socket, as all of this protocol: Linux programs on the ordinary one do not learn it.
+- `dlls/winewayland.drv/wayland_pointer.c`, `WAYLAND_GetCursorPos`: win32u asks the driver when the pointer has not moved for a tenth of a second. While it is over a window of this process, or held by a game, Wine's own
+  place is right and nothing is asked. `display.c`, `wayland_output_point_from_layout`: the pixel for it. With an older compositor, or another one, all is as before.
+
+Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test): `wayland-own-frame.sh` `KIND=hiding`, `wayland-screen-read.sh` (five places on two outputs, one at 150 %; 0,0 for each without the change), `wayland-mouse-resize.sh`,
+`wayland-consent.sh`, `print-screen.sh`; `user32:input`, `win`, `msg`, `cursoricon` the same as before; wexcomp's `run.sh`.
