@@ -14463,3 +14463,13 @@ Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test
 Checks: `scripts/white-flash-probe.c` on X11 and Wayland, 64 and 32 bit; `x11-two-monitors.sh` (also with composition and as a 32-bit program), `x11-thumbnails.sh`, `x11-dwm-frame.sh` (153 rows), `x11-scaled-window.sh`, `x11-fluent-style.sh`,
 `x11-metrics-change.sh`, `x11-menu-glass.sh`, `x11-max-caption.sh`, `wayland-dwm-frame.sh`, `wayland-mouse-resize.sh`, `wayland-frameless-windows.sh`, `wayland-placement-cases.sh` (`max`, `max-monitor`). Module tests on X11: `user32:win`, `dce`, `dcomp`, `uxtheme:glass`,
 `ncframe`, `dwmapi`, `win32u`, `graphicscapture` without a failure, `user32:msg`, `monitor`, `gdi32:dc` as 1277. Edge in both sessions: the same pictures; sized on Wayland without effects 23.5 and 23.7 frames a second (8 runs each, in turns).
+
+
+## wined3d, wineserver: Copilot rests, and its page comes up (BGFX-30, BGFX-31, Wine branch `claude/copilot-start` on `claude/window-icons`, 2026-12-29)
+
+- `dlls/wined3d/swapchain.c`, `dcomp_update_shape`: a computed window shape that covers the whole window counts as no shape. The two forms took turns from frame to frame, and each change made the program draw another frame.
+- `server/thread.c`, `init_threading`: where the nice limit allows it (`RLIMIT_NICE`, stock Wine's condition for thread priorities), the server gives itself the lowest nice value it can give a thread. Without the limit nothing changes.
+  The limit comes with the session package (`installer/session/90-wineexplorer-limits.conf`).
+
+Checks: `dcomp:dcomp` on X11 and Wayland, 64 and 32 bit (the new case fails without the change); `kernel32:thread` (also 32 bit), `sync`, `process`, `pipe`, `ntdll:thread`, `threadpool`, `file`, `user32:input` with the limit and without: the same results.
+Copilot: more than 700 starts in the lab, 8 recorded on Windows 11.

@@ -571,6 +571,9 @@ echo /etc/systemd/zram-generator.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 # no network logon for root or the Administrator account if an SSH server is ever installed (SAFE_MODE_WORKORDER C4)
 install -D -m644 "$SCRIPT_DIR/ssh/sshd-wineexplorer.conf" "$STAGE_SESSION/etc/ssh/sshd_config.d/wineexplorer.conf"
 echo /etc/ssh/sshd_config.d/wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
+# a login session may raise priorities: Windows' thread priorities, and the wineserver before the programs it serves (BGFX-31)
+install -D -m644 "$SCRIPT_DIR/session/90-wineexplorer-limits.conf" "$STAGE_SESSION/etc/security/limits.d/90-wineexplorer.conf"
+echo /etc/security/limits.d/90-wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -m644 "$SCRIPT_DIR/systemd/99-wineexplorer-memory.conf" "$STAGE_SESSION/usr/lib/sysctl.d/99-wineexplorer-memory.conf"
 # Startup and Recovery's "Automatically restart", on by default as on XP: a kernel panic and a crash of systemd itself
 # restart after 10 seconds. wex-boot1 writes the /etc files of the same names when the box is changed.

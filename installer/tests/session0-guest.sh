@@ -96,6 +96,9 @@ if [ "$(stat -c '%a %U:%G' "$LAUNCHER" 2>/dev/null)" = "2755 root:wexsys" ] &&
 else
     notok launcher_rights "$(stat -c '%a %U:%G' "$LAUNCHER" 2>&1) $(/usr/sbin/getcap "$LAUNCHER" 2>&1)"
 fi
+# 4c. the login session's limit lets the user's server run before the programs it serves (BGFX-31)
+S_NICE=$(ps -o ni= -p "$(pgrep -u "$INSTALLED_USER" -x wineserver | head -1)" 2>/dev/null | tr -d ' ')
+if [ "$S_NICE" = -11 ]; then ok server_priority; else notok server_priority "nice value ${S_NICE:-none}"; fi
 S_IDS=$(awk '/^Uid:/ { print $2, $3, $4, $5 }' "/proc/$(pgrep -u "$INSTALLED_USER" -x wineserver | head -1)/status" 2>/dev/null)
 if [ -n "$ADMINS_UID" ] && [ "$S_IDS" = "$UID_I $UID_I $ADMINS_UID $UID_I" ]; then
     ok server_saved_uid
