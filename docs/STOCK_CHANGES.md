@@ -14439,3 +14439,12 @@ Checks: `print-screen.sh` (its last row, with `scripts/hook-key-order.c`) on X11
 
 Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test): `wayland-own-frame.sh` `KIND=hiding`, `wayland-screen-read.sh` (five places on two outputs, one at 150 %; 0,0 for each without the change), `wayland-mouse-resize.sh`,
 `wayland-consent.sh`, `print-screen.sh`; `user32:input`, `win`, `msg`, `cursoricon` the same as before; wexcomp's `run.sh`.
+
+
+## winewayland: the taskbar is one of the topmost windows (BINT-66, Wine branch `claude/taskbar-in-topmost-stack` on `claude/wayland-cursor-position`, wexcomp branch of the same name, 2026-12-29)
+
+- wexcomp: windows of the shell layer (the taskbar, docked bars) had a scene tree of their own above all topmost windows. It is gone: they are in the tree of the topmost windows, and the stacking requests take a shell window for a
+  topmost one, or for a normal one while the full-screen rule has lowered it (`set_topmost`), as before. The rest of what a shell window is (its reserved room, not in the window switcher, not raised by focus) stays.
+  `wex_window_manager_v1` 26 says so to the driver; no new request.
+- `dlls/winewayland.drv/wayland_wex.c`, `shell_stack_layer`: with version 26 the driver sends the order of the taskbar and the topmost windows, which win32u has for both sessions. With an older compositor all is as before.
+  An older driver with the new compositor does not send it: a topmost window then stays in front of the taskbar. They belong into the same batch.
