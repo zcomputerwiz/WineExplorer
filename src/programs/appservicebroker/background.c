@@ -162,6 +162,7 @@ BOOL background_request( const struct service_target *target )
     start->target = *target;
     start->state = START_LAUNCHING;
     list_add_tail( &started_list, &start->entry );
+    timer_start();
     if (!QueueUserWorkItem( start_proc, start, WT_EXECUTEDEFAULT ))
     {
         remove_started( start );
@@ -220,6 +221,16 @@ static BOOL shows_window( ULONG pid )
 
     EnumWindows( window_proc, (LPARAM)&search );
     return search.found;
+}
+
+/* broker_cs held. A provider in use has no deadline: its end closes its connections (close_connection) */
+BOOL background_needs_timer(void)
+{
+    struct started *start;
+
+    LIST_FOR_EACH_ENTRY( start, &started_list, struct started, entry )
+        if (start->state != START_RUNNING || !relay_connections_of( start->pid )) return TRUE;
+    return FALSE;
 }
 
 /* broker_cs held, from relay_timer */

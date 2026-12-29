@@ -169,7 +169,7 @@ static DWORD WINAPI timer_thread( void *arg )
     for (;;)
     {
         Sleep( 500 );
-        relay_timer();
+        if (!relay_timer()) WaitForSingleObject( timer_wake, INFINITE );
     }
     return 0;
 }
@@ -233,6 +233,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     /* AppContainer clients check the server with wex_pipe_server_is */
     wex_pipe_grant_appcontainers();
     if (!(client_slots = CreateSemaphoreW( NULL, BROKER_MAX_CLIENTS, BROKER_MAX_CLIENTS, NULL ))) return 1;
+    if (!(timer_wake = CreateEventW( NULL, FALSE, FALSE, NULL ))) return 1;
     if (!(thread = CreateThread( NULL, 0, timer_thread, NULL, 0, NULL ))) return 1;
     CloseHandle( thread );
 

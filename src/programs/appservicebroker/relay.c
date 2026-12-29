@@ -130,6 +130,16 @@ static struct list pending_opens = LIST_INIT( pending_opens );
 static struct list waiting_list = LIST_INIT( waiting_list );   /* directions waiting for admission, in arrival order */
 static UINT32 next_id = 1;
 
+HANDLE timer_wake;
+static BOOL timer_idle;     /* the timer thread waits for timer_wake */
+
+void timer_start(void)
+{
+    if (!timer_idle) return;
+    timer_idle = FALSE;
+    SetEvent( timer_wake );
+}
+
 static BOOL forward_chunk( struct connection *conn, int side, UINT32 request_id, UINT32 status, UINT32 flags,
                            UINT64 total, const void *payload, UINT32 len );
 
@@ -557,6 +567,7 @@ static void close_connection( struct connection *conn, int closing_side, UINT32 
     conn->end[0]->proc->connections--;
     conn->end[1]->proc->connections--;
     list_remove( &conn->entry );
+    timer_start();   /* a provider without connections is ended after a while (background.c) */
     free( conn );
     /* once per receiving process (both ends may be pipes of one process) */
     admit_waiting( procs[0] );
@@ -600,6 +611,7 @@ static void open_connection( struct client *client, UINT32 request_id, DWORD sta
     client->proc->connections++;
     provider->proc->connections++;
     list_add_tail( &connections, &conn->entry );
+    timer_start();
     /* the service name as the caller wrote it, then the caller's family */
     memcpy( payload, name, name_len * sizeof(WCHAR) );
     if (family_len) memcpy( payload + name_len * sizeof(WCHAR), client->family, family_len * sizeof(WCHAR) );
@@ -776,6 +788,7 @@ static void handle_open( struct client *client, const struct appservice_header *
     memcpy( open->name, name, name_len * sizeof(WCHAR) );
     open->name_len = name_len;
     list_add_tail( &pending_opens, &open->entry );
+    timer_start();
     client->proc->pending_opens++;
 }
 
@@ -827,6 +840,7 @@ static BOOL add_pending( struct direction *dir, UINT32 id )
     dir->pending[dir->pending_count].id = id;
     dir->pending[dir->pending_count].start = GetTickCount();
     dir->pending_count++;
+    timer_start();
     return TRUE;
 }
 
@@ -865,6 +879,7 @@ static void handle_data( struct client *client, const struct appservice_header *
     {
         if (in->in_message) goto broken;
         in->in_message = TRUE;
+        timer_start();
         in->discard = FALSE;
         in->idle = FALSE;
         in->idle_ms = 0;
@@ -1156,13 +1171,31 @@ void relay_client_gone( struct client *client )
     SetEvent( client->stop );
 }
 
-/* deadlines: opens that found no provider, requests that got no response, messages that stopped moving */
-void relay_timer(void)
+/* is there anything relay_timer has to look at again? */
+static BOOL timer_needed(void)
+{
+    struct connection *conn;
+    int side;
+
+    if (!list_empty( &pending_opens ) || background_needs_timer()) return TRUE;
+    LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
+    {
+        if (!conn->accepted) return TRUE;
+        for (side = 0; side < 2; side++)
+            if ((conn->dir[side].in_message && !conn->dir[side].discard) || conn->dir[side].pending_count) return TRUE;
+    }
+    return FALSE;
+}
+
+/* deadlines: opens that found no provider, requests that got no response, messages that stopped moving. FALSE when
+ * there is none: the next one begins with timer_start */
+BOOL relay_timer(void)
 {
     struct pending_open *open, *next_open;
     struct connection *conn;
     DWORD now = GetTickCount();
     unsigned int i;
+    BOOL needed;
     int side;
 
     EnterCriticalSection( &broker_cs );
@@ -1207,5 +1240,8 @@ void relay_timer(void)
         }
     }
     close_doomed();
+    needed = timer_needed();
+    timer_idle = !needed;
     LeaveCriticalSection( &broker_cs );
+    return needed;
 }
