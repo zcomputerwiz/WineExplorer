@@ -8,7 +8,7 @@ LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # further out (a shadow falls off over a dozen pixels). Run it through `unshare -m` with a tmpfs on /tmp/.X11-unix
 # (WSLg mounts it read-only): see wayland-class-shadow-run.sh. COMP and W name the compositor and the wow64 build.
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 PROBE=${PROBE:-/root/class-shadow-probe.exe}
 OUT=${OUT:-/root/wlshadow-out}
 mkdir -p $OUT

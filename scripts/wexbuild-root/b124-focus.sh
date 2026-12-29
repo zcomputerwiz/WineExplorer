@@ -9,8 +9,8 @@ LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # mode=1777 tmpfs /tmp/.X11-unix && bash b124-focus.sh'. The wow64 build tree is W.
 # B124: keyboard focus of a program across a shell restart, headless wexcomp + explorer /shell + focus-probe.exe
 RC=0
-COMP=/root/wexcomp-dev/build/labwc
-W=/root/WE-chrome/build/wow64
+COMP=${COMP:-/root/wexcomp-dev/build/labwc}
+W=${W:-/root/WE-prefetch/build/wow64}
 R=$(mktemp -d /tmp/wex-b124-XXXXXX); chmod 700 $R
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 LABWC_WEX_SHELL_SOCKET=wex-shell-0 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY

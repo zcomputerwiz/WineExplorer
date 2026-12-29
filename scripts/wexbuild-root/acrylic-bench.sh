@@ -10,7 +10,7 @@ LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # W, PROBE, OUT name the build, the probe and the output directory.
 BENCH_W=${BENCH_W:-1920}; BENCH_H=${BENCH_H:-1080}; SECS=${SECS:-20}
 WIN_W=${WIN_W:-$BENCH_W}; WIN_H=${WIN_H:-$BENCH_H}   # the desktop and the Acrylic window sizes
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 WINEPREFIX=${WINEPREFIX:-/root/ab-pfx}
 PROBE=${PROBE:-/root/dwm-acrylic-bench-probe.exe}
 OUT=${OUT:-/root/ab-out}

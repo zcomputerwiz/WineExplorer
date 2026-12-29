@@ -10,7 +10,7 @@
 RC=0
 WORK=${WORK:-/root}; PROBE=${PROBE:-$WORK/xwin-probe.exe}   # the probe: scripts/xwin-probe.c
 SELF_DIR=$(cd "$(dirname "$0")" && pwd); . "$SELF_DIR/lib-stop-mine.sh"
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 export WINE_X11_RETAIN_DESKTOP=1 DISPLAY=:92 WINEPREFIX=$WORK/b121r-pfx WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all,+x11drv}
 REFUSE=${WINE_X11_RETAIN_TEST_REFUSE:-1}
 unset WAYLAND_DISPLAY WINE_X11_RETAIN_TEST_REFUSE

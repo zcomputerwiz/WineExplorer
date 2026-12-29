@@ -9,12 +9,12 @@
 #   SAVE=DIR x11-effects-compare.sh      the same, and keeps the screenshot as DIR/ref.png (run it on the old build)
 #   COMPARE=DIR x11-effects-compare.sh   the same, and fails when the screenshot differs from DIR/ref.png by more than
 #                                        MAXDIFF pixels (default 0; run it on the new build)
-# W (the Wine build, default /root/WE-b141/build/wow64), PROBE (the built probe), OUT, BG (desktop colour, default
+# W (the Wine build, default /root/WE-prefetch/build/wow64), PROBE (the built probe), OUT, BG (desktop colour, default
 # 3a6ea5), WINEPREFIX (made when missing; it is not removed). Takes display :97; it stops only its own
 # prefix's Wine and its own Xvfb, so two runs at once need two prefixes and are not possible on one display.
 RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
-W=${W:-/root/WE-b141/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 PROBE=${PROBE:-/root/dwm-effects-probe.exe}
 OUT=${OUT:-/root/x11fx-out}
 BG=${BG:-3a6ea5}

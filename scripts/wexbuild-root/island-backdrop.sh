@@ -8,7 +8,7 @@
 # and dark: the strips show the backdrop's flat colour, not black; the islands' transparent pixels show the strip under
 # them; the squares are their grey; the editor is 0xf9f9f9. The wow64 build is W, the probe PROBE.
 RC=0
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 PROBE=${PROBE:-/root/island-backdrop-probe.exe}
 OUT=${OUT:-/root/island-out}
 export DISPLAY=:96 WINEPREFIX=${WINEPREFIX:-/root/island-pfx} WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all}

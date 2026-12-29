@@ -10,7 +10,7 @@
 RC=0
 WORK=${WORK:-/root}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd); . "$SELF_DIR/lib-stop-mine.sh"
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 export WINE_X11_RETAIN_DESKTOP=1 DISPLAY=:95 WINEPREFIX=$WORK/b121n-pfx WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all,+x11drv}
 unset WAYLAND_DISPLAY
 XVFB_DISPLAY=:95
