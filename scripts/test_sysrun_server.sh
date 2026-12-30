@@ -5836,7 +5836,7 @@ for f in forged expired usage; do signed_case $f "$SGF/$f.exe" 'Unknown publishe
 mkdir -p "$ROOT/signed"; python3 -I "$SGF/change.py" "$SGF/own.exe" "$ROOT/signed" || fail "cannot change the signed program"
 for f in changed cut moved; do signed_case $f "$ROOT/signed/$f.exe" 'Unknown publisher'; done
 # for everybody else our root is unknown: it is in no certificate store (WinVerifyTrust, for an elevated program too)
-x86_64-w64-mingw32-gcc -O2 -municode -o "$ROOT/probes/sigtest.exe" "$SRC/tests/uwp/signature/sigtest.c" -lwintrust -lcrypt32 || fail "cannot build sigtest"
+x86_64-w64-mingw32-gcc -O2 -municode -DARRAY_SIZE=ARRAYSIZE -o "$ROOT/probes/sigtest.exe" "$SRC/tests/uwp/signature/sigtest.c" -lwintrust -lcrypt32 || fail "cannot build sigtest"
 cp "$SGF/own.exe" "$ROOT/probes/own.exe"; chmod 0755 "$ROOT/probes/sigtest.exe" "$ROOT/probes/own.exe"
 OUT="$(wine_as "$ADM" "$ROOT/probes/sigtest.exe" "$(winpath "$ROOT/probes/own.exe")" 2>/dev/null | tr -d '\r')"
 grep -qi '800b0109' <<<"$OUT" || { echo "$OUT" >&2; fail "WinVerifyTrust does not call our root unknown"; }

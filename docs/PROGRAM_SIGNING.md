@@ -45,5 +45,7 @@ Debian wiki, "SecureBoot/Discussion"; `contrib/guix/README.md` of Bitcoin Core; 
 
 ## Tests
 
-`c5_signed` in `scripts/test_sysrun_server.sh` shows six programs to the prompt: ours; one under another root with the same names; an expired certificate and one for web servers, both under our root;
-ours with one byte changed; ours with the signature cut off. Only the first is named.
+`c5_signed` in `scripts/test_sysrun_server.sh` shows seven programs to the prompt: ours; one under another root with the same names; an expired certificate and one for web servers, both under our root;
+ours with one byte changed; ours with the signature cut off; and another program with the signature of ours (`tests/signing/change.py`). Only the first is named. `WinVerifyTrust` itself calls our root unknown.
+
+The checks of signatures in `crypt32` and `wintrust` were completed for this, for every publisher (Wine branch `claude/signature-checks`, `STOCK_CHANGES.md`). Windows 11 gives the same results for all seven.

@@ -14566,6 +14566,15 @@ Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without 
 Checks: section `c7_fileop` of `scripts/test_sysrun_server.sh` (enforced elevation, `scripts/fileop_probe.c`, 64 and 32 bit); `shell32:shlfileop`, `kernel32:file`, `kernel32:directory`, `ntdll:file`, `ntdll:directory` as on the old build, without a failure.
 
 
+## crypt32, wintrust: a signature holds for its own content, and only with a certificate for programs (OS-215, Wine branch `claude/signature-checks` on `claude/wayland-configure-order`, 2026-12-30)
+
+- `dlls/crypt32/msg.c`: `verify_message_digest`. Verifying a signature with authenticated attributes compares the digest in them with that of the content (CRYPT_E_HASH_VALUE, or CRYPT_E_AUTH_ATTR_MISSING without one). The digest of a content that is not plain
+  data is that of its value, without tag and length (`get_der_value`).
+- `dlls/wintrust/softpub.c`: the certificate chain is asked for with the usage "code signing" when the caller names none; a signature for another content is TRUST_E_NOSIGNATURE.
+
+Checks: the programs of `tests/signing` give the results of Windows 11, 64 and 32 bit; genuinely signed programs, cabinets and a package as before; `crypt32:msg` (new test), `message`, `chain`, `sip`, `wintrust:softpub`, `crypt`, `asn` against the old build; `c5_signed`, `c5_appx`, `c7_msi`.
+
+
 ## winex11, winewayland, wined3d: glass top-level windows are composed by the GPU (OS-211, Wine branch `claude/glass-on-gpu` on `claude/one-composition`, 2026-12-29)
 
 - `include/wine/dcomp_underlay.h`, `dcomp_target_wants_argb`: a top-level target that is a sheet of glass without a redirection bitmap gets a client surface with alpha too, as the children of glass windows have since BGFX-33. Both drivers use the one rule.
