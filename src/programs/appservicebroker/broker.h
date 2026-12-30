@@ -129,7 +129,11 @@ extern BOOL relay_client_identified( struct client *client );
 extern void relay_client_message( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
                                   UINT32 payload_len );
 extern void relay_client_gone( struct client *client );
-extern void relay_timer(void);
+/* the timer runs while something has a deadline: relay_timer returns FALSE when nothing has, and timer_start (broker_cs
+ * held, where a deadline begins) then sets timer_wake */
+extern HANDLE timer_wake;
+extern BOOL relay_timer(void);
+extern void timer_start(void);
 extern BOOL relay_send( struct client *client, UINT16 kind, UINT32 connection, UINT32 request_id, UINT32 status,
                         UINT32 flags, UINT64 total, const void *payload, UINT32 payload_len );
 extern DWORD WINAPI writer_thread( void *arg );
@@ -145,6 +149,7 @@ extern BOOL background_request( const struct service_target *target );
 extern UINT32 background_hosted_flags( ULONG pid );
 extern BOOL background_pid_ending( ULONG pid );
 extern void background_timer( DWORD now );
+extern BOOL background_needs_timer(void);
 
 /* launch.c: full-trust processes (§5), broker_cs held */
 extern void launch_request( struct client *client, const struct appservice_header *hdr, const BYTE *payload,

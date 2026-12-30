@@ -26,6 +26,7 @@
 #include <uxtheme.h>
 
 #include "wexres.h"
+#include "wextheme.h"
 #include "resource.h"
 
 extern HINSTANCE resources_instance;
@@ -375,38 +376,51 @@ HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id)
     return bmp;
 }
 
+HIMAGELIST shellres_image_strip(const WCHAR *module, int id, int fallback_id, int icon, COLORREF key)
+{
+    HBITMAP bmp = shellres_bitmap(module, id, fallback_id);
+    HIMAGELIST list, scaled;
+    BITMAP bm;
+    int size, i;
+
+    if (!bmp || !GetObjectW(bmp, sizeof(bm), &bm)) return NULL;
+    if (!icon) icon = bm.bmHeight;
+    list = ImageList_Create(icon, icon, bm.bmBitsPixel == 32 ? ILC_COLOR32 : ILC_COLOR24 | ILC_MASK, max(1, bm.bmWidth / icon), 0);
+    if (bm.bmBitsPixel == 32) ImageList_Add(list, bmp, NULL);
+    else ImageList_AddMasked(list, bmp, key);
+    DeleteObject(bmp);
+    size = theme_scale(icon);
+    if (size == icon || !(scaled = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, ImageList_GetImageCount(list), 0))) return list;
+    /* one by one as icons: stretching a bitmap loses its alpha */
+    for (i = 0; i < ImageList_GetImageCount(list); i++)
+    {
+        HICON picture = ImageList_GetIcon(list, i, ILD_NORMAL), large = CopyImage(picture, IMAGE_ICON, size, size, 0);
+
+        ImageList_ReplaceIcon(scaled, -1, large);
+        DestroyIcon(large);
+        DestroyIcon(picture);
+    }
+    ImageList_Destroy(list);
+    return scaled;
+}
+
 /* The Go button of an address bar, as on Windows XP: a flat button with the green arrow and "Go".  The XP arrows
  * are shell32 230 and 231 (20x20 with alpha; browseui's IDB_GO 290/291 are the gray classic ones), as are ReactOS'. */
 HWND shellres_go_button(HWND parent, UINT id)
 {
     HWND go = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL, WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST |
-                              TBSTYLE_TRANSPARENT | CCS_NORESIZE | CCS_NODIVIDER | CCS_NOPARENTALIGN, 0, 0, 60, 22,
+                              TBSTYLE_TRANSPARENT | CCS_NORESIZE | CCS_NODIVIDER | CCS_NOPARENTALIGN, 0, 0, theme_scale(60), theme_scale(22),
                               parent, NULL, resources_instance, NULL);
     TBBUTTON button = { 0, id, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_SHOWTEXT | BTNS_AUTOSIZE };
-    HBITMAP bmp;
     int i;
 
     SendMessageW(go, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
     SendMessageW(go, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
     for (i = 0; i < 2; i++)
     {
-        HIMAGELIST list;
-        BITMAP bm;
+        HIMAGELIST list = shellres_image_strip(L"shell32", 230 + i, i ? IDB_BROWSER_GO_HOT : IDB_BROWSER_GO, 0, RGB(255, 0, 255));
 
-        if (!(bmp = shellres_bitmap(L"shell32", 230 + i, i ? IDB_BROWSER_GO_HOT : IDB_BROWSER_GO))) continue;
-        GetObjectW(bmp, sizeof(bm), &bm);
-        if (bm.bmBitsPixel == 32)
-        {
-            list = ImageList_Create(bm.bmWidth, bm.bmHeight, ILC_COLOR32, 1, 0);
-            ImageList_Add(list, bmp, NULL);
-        }
-        else
-        {
-            list = ImageList_Create(bm.bmWidth, bm.bmHeight, ILC_COLOR24 | ILC_MASK, 1, 0);
-            ImageList_AddMasked(list, bmp, RGB(255, 0, 255));
-        }
-        DeleteObject(bmp);
-        SendMessageW(go, i ? TB_SETHOTIMAGELIST : TB_SETIMAGELIST, 0, (LPARAM)list);
+        if (list) SendMessageW(go, i ? TB_SETHOTIMAGELIST : TB_SETIMAGELIST, 0, (LPARAM)list);
     }
     button.iString = SendMessageW(go, TB_ADDSTRINGW, 0, (LPARAM)L"Go\0");
     SendMessageW(go, TB_ADDBUTTONSW, 1, (LPARAM)&button);

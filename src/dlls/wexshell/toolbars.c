@@ -961,7 +961,7 @@ static void drag_band(int kind, HWND tray, int screen_x)
 {
     int dx = screen_x - g_drag_start, pos = band_index(kind), step, other;
     RECT rc;
-    int min = kind == TASK_BAND ? 120 : minimum_band_width(&g_tb[kind]);
+    int min = kind == TASK_BAND ? shell_scale(120) : minimum_band_width(&g_tb[kind]);
 
     if (pos < 0) return;
     for (step = -1; step <= 1; step += 2)
@@ -1340,7 +1340,7 @@ static void create_one(HWND tray, int kind)
     read_text_flag(tb);
     load_items(tb);
     tb->hwnd = CreateWindowExW(0, TB_CLASS, tb_name(kind), WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                               0, 0, preferred_width(tb), 28, tray, NULL, explorer_hInstance, (void *)(INT_PTR)kind);
+                               0, 0, preferred_width(tb), shell_scale(28), tray, NULL, explorer_hInstance, (void *)(INT_PTR)kind);
     if (tb->hwnd && (tb->folders[0].job || tb->folders[0].reload || tb->folders[1].job || tb->folders[1].reload))
         SetTimer(tb->hwnd, IDT_FOLDER_LIST, 50, NULL);
     if (!tb->hwnd)

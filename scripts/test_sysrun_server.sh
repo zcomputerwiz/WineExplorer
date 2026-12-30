@@ -221,6 +221,7 @@ c4_std           c4_build           n   c4
 c4_noleases      c4_build           n   c4
 c5_build         c4_build           nl  c5
 c5_click         c5_build           nl  c5
+c5_signed        c5_build           nl  c5
 c5_appx          c5_build           n   c5
 c5_concurrent    c5_build           n   c5
 c5_killed        c5_build           n   c5
@@ -238,6 +239,7 @@ c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
 c7_unix          c5_build           n   c7
+c7_fileop        c5_build           n   c7
 c7_print         c5_build           n   c7
 c7_links         c5_build           n   c7
 c7_wam           c5_build           n   c7
@@ -4445,6 +4447,28 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
             [ "$arch" = 64 ] && ok r9_e2e_elevated_through_session0 || ok r9_e2e_elevated_32
         done
 
+        # the shell asks a standard user for an administrator too when the folder is the machine's (OS-213)
+        x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/fileop64.exe" "$SRC/scripts/fileop_probe.c" || fail "cannot build the probe"
+        chmod 0755 "$ROOT/probes/fileop64.exe"
+        FO="$M/drive_c/Program Files/WexFileOp"; rm -rf "$FO"; install -d -m 2775 -o root -g "$GRP" "$FO"
+        H="/home/$STD/.wine/drive_c/users/$STD/fo"; run_as "$STD" mkdir -p "$H"; run_as "$STD" sh -c "echo std > '$H/s.txt'"
+        r9_auto "$ADM" "$R8PW"
+        el_down "$STD"
+        el_clean
+        wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
+        el_up "$STD"
+        r9_took=$(date +%s)
+        wine_as "$STD" "$ROOT/probes/fileop64.exe" copy 0 ok 'C:\Program Files\WexFileOp' "C:\\users\\$STD\\fo\\s.txt" >"$ROOT/r9_fo.raw" 2>&1 || true
+        r9_took=$(($(date +%s) - r9_took)); tr -d '\r' <"$ROOT/r9_fo.raw" >"$ROOT/r9_fo.log"   # no pipe: the services would hold it
+        [ "$r9_took" -lt 60 ] || fail "r9_fileop: the operation took $r9_took s"
+        grep -qx 'ret=0 aborted=0' "$ROOT/r9_fo.log" && [ "$(cat "$FO/s.txt")" = std ] ||
+            { cat "$ROOT/r9_fo.log" >&2; ls -la "$FO" >&2; tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" | grep -E 'r8: |r9a: |r9b: |err:' | tail -30 >&2
+              fail "r9_fileop_a_standard_user_copies_with_an_administrators_password"; }
+        [ "$(stat -c %U:%G "$FO/s.txt")" = "$ADMINS_USER:$GRP" ] || fail "r9_fileop: the copy is $(stat -c %U:%G "$FO/s.txt")"
+        ! run_as "$STD" sh -c "echo bad >> '$FO/s.txt'" 2>/dev/null || fail "r9_fileop: a program of the user changes the copy"
+        rm -rf "$FO" "$H"
+        ok r9_fileop_a_standard_user_copies_with_an_administrators_password
+
         # r9_second_elevation_while_first_runs (review R14): a second elevation while the first elevated program
         # still runs. B0 serves one request at a time, but the first request has ended once its program started.
         # The profile is loaded; the second logon takes its own lease on it instead of being refused.
@@ -4731,6 +4755,9 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
 
         # 7. r9_idle_clients_do_not_hold_broker: refusal for non-system caller
         s0_log_before=$(wc -l < "$ROOT/session0.log")
+        [ -f "$ROOT/probes/tierprobe64.exe" ] ||   # another section builds it, which this one may run without
+            { x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/tierprobe64.exe" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll &&
+              chmod 0755 "$ROOT/probes/tierprobe64.exe"; } || fail "cannot build the probe"
         hold_out="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" pipehold 'WexSession0\wexelevate.r9' 1 2>&1 | tr -d '\r' || true)"
         [ "$hold_out" = "hold=error5" ] || fail "r9_idle_clients_do_not_hold_broker: standard user pipehold got '$hold_out', expected hold=error5"
         grep -q 'session0: pipe open refused' <<<"$(tail -n +"$((s0_log_before + 1))" "$ROOT/session0.log")" ||
@@ -5889,6 +5916,37 @@ grep -qF "Program location: $(winpath /home/$ADM/wexel/cs.exe)" "$shown" && grep
 touch "${shown%.shown}.approve"
 wait "$CSP" || { cat "$ROOT/cs.log" >&2; fail "spoofcmd"; }
 ok c5_window_shows_the_frozen_image_not_the_command_line
+true; ); section_leave $?; fi
+
+if section c5_signed; then set +e; ( section_enter
+# The publisher line of WineExplorer's own programs (docs/PROGRAM_SIGNING.md): the prompt knows the project's root, and nothing else
+# may pass for it. tests/signing/make-fixtures.sh says what the programs are.
+signed_case()   # name file expected-publisher
+{
+    local name="$1" img shown
+    el_clean
+    run_as "$ADM" sh -c "cat > '/home/$ADM/wexel/$1.exe'" < "$2"
+    run_as "$ADM" chmod 0755 "/home/$ADM/wexel/$1.exe"
+    img="$(winpath "/home/$ADM/wexel/$1.exe")"
+    bprobe "$ADM" 64 run "$img" 1223 "$(winpath $EL/out.c5)" - > "$ROOT/cs.log" 2>&1 & CSP=$!
+    shown="$(wait_shown)" || { cat "$ROOT/cs.log" >&2; fail "$name: no consent window"; }
+    grep -qx "publisher=$3" "$shown" || { cat "$shown" >&2; fail "$name: the publisher line is not $3"; }
+    touch "${shown%.shown}.cancel"
+    wait "$CSP" || { cat "$ROOT/cs.log" >&2; fail "$name: the cancelled request"; }
+    ok "c5_signed_$name"
+}
+SGF="$SRC/tests/signing"
+signed_case own "$SGF/own.exe" 'WineExplorer (test)'
+for f in forged expired usage; do signed_case $f "$SGF/$f.exe" 'Unknown publisher'; done
+# one byte changed in the program, the signature cut off, and the signature on another program
+mkdir -p "$ROOT/signed"; python3 -I "$SGF/change.py" "$SGF/own.exe" "$ROOT/signed" || fail "cannot change the signed program"
+for f in changed cut moved; do signed_case $f "$ROOT/signed/$f.exe" 'Unknown publisher'; done
+# for everybody else our root is unknown: it is in no certificate store (WinVerifyTrust, for an elevated program too)
+x86_64-w64-mingw32-gcc -O2 -municode -DARRAY_SIZE=ARRAYSIZE -o "$ROOT/probes/sigtest.exe" "$SRC/tests/uwp/signature/sigtest.c" -lwintrust -lcrypt32 || fail "cannot build sigtest"
+cp "$SGF/own.exe" "$ROOT/probes/own.exe"; chmod 0755 "$ROOT/probes/sigtest.exe" "$ROOT/probes/own.exe"
+OUT="$(wine_as "$ADM" "$ROOT/probes/sigtest.exe" "$(winpath "$ROOT/probes/own.exe")" 2>/dev/null | tr -d '\r')"
+grep -qi '800b0109' <<<"$OUT" || { echo "$OUT" >&2; fail "WinVerifyTrust does not call our root unknown"; }
+ok c5_signed_the_root_is_known_to_the_prompt_alone
 true; ); section_leave $?; fi
 
 if section c5_appx; then set +e; ( section_enter
@@ -7439,6 +7497,122 @@ rm -rf "$LS" "$LK" "$LO"; [ -z "$MSG" ] || echo "FAIL: BXSRV-37: $MSG" >&2
 [ -z "$MSG" ] || fail "BXSRV-37:$MSG"
 ok bxsrv37_an_exchanged_folder_does_not_lend_its_name_to_another_file
 ok bxsrv37_a_file_without_a_name_does_not_end_the_users_server
+true; ); section_leave $?; fi
+if section c7_fileop; then set +e; ( section_enter
+# A copy, move, delete or rename that only administrators may do (OS-212): SHFileOperation asks a filtered administrator, and goes on
+# in wexfileop.exe after the consent prompt; everybody else is told that access is denied.
+for a in 64:x86_64 32:i686; do
+    "${a#*:}-w64-mingw32-gcc" -O2 -Wall -municode -o "$ROOT/probes/fileop${a%:*}.exe" "$SRC/scripts/fileop_probe.c" || fail "cannot build the probe"
+done
+chmod 0755 "$ROOT"/probes/fileop*.exe
+FO="$M/drive_c/Program Files/WexFileOp"; FOW='C:\Program Files\WexFileOp'
+rm -rf "$FO"; install -d -m 2775 -o root -g "$GRP" "$FO"
+fo_home() { echo "/home/$1/.wine/drive_c/users/$1/fo"; }
+fo_ids() { stat -c '%U:%G' "$1" 2>&1; }
+# fo NAME USER ARCH CLICK CONSENT(approve|cancel|none) RET ABORTED FUNC FLAGS TO FROM...: SHFileOperation of an ordinary program
+fo()
+{
+    local name="$1" u="$2" a="$3" click="$4" consent="$5" ret="$6" aborted="$7" shown pid; shift 7
+    el_clean
+    bprobe_fo "$ROOT/fo.log" "$u" "$a" "$1" "$2" "$click" "${@:3}" & pid=$!
+    if [ "$consent" != none ]; then
+        shown="$(wait_shown)" || { cat "$ROOT/fo.log.raw" >&2; fail "$name: no consent window"; }
+        grep -qi 'Program location: C:.windows.sys[a-z0-9]*.wexfileop.exe' "$shown" || { cat "$shown" >&2; fail "$name: not the file operation's prompt"; }
+        cp "$shown" "$ROOT/fo.shown"; touch "${shown%.shown}.$consent"
+    fi
+    wait "$pid" || { cat "$ROOT/fo.log" >&2; fail "$name: the probe failed"; }
+    grep -qx "ret=$ret aborted=$aborted" "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "$name: not ret=$ret aborted=$aborted"; }
+    [ "$consent" != none ] || [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "$name: a consent prompt appeared"
+}
+bprobe_fo() { local out="$1" u="$2" a="$3" rc=0; shift 3; wine_as "$u" "$ROOT/probes/fileop$a.exe" "$@" > "$out.raw" 2>&1 || rc=$?; tr -d '\r' < "$out.raw" > "$out"; return $rc; }
+el_up "$ADM"
+H="$(fo_home "$ADM")"; HW="C:\\users\\$ADM\\fo"
+run_as "$ADM" mkdir -p "$H/tree/sub"
+for f in a b c d e; do run_as "$ADM" sh -c "echo $f > '$H/$f.txt'"; done; run_as "$ADM" sh -c "echo in > '$H/tree/sub/in.txt'"
+for a in 64 32; do
+    fo copy$a "$ADM" $a ok approve 0 0 copy 0 "$FOW" "$HW\\a.txt" "$HW\\b.txt" "$HW\\tree"
+    grep -q 'Only an administrator can change the folder' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "copy$a: the question"; }
+    [ "$(cat "$FO/a.txt")" = a ] && [ "$(cat "$FO/b.txt")" = b ] && [ "$(cat "$FO/tree/sub/in.txt")" = in ] || { ls -laR "$FO" >&2; fail "copy$a: not all is there"; }
+    [ "$(fo_ids "$FO/a.txt")" = "$ADMINS_USER:$GRP" ] || fail "copy$a: the copy is $(fo_ids "$FO/a.txt")"
+    [ -e "$H/a.txt" ] && [ -e "$H/tree/sub/in.txt" ] || fail "copy$a: the originals are gone"
+    ! run_as "$ADM" sh -c "echo bad >> '$FO/a.txt'" 2>/dev/null || fail "copy$a: a program of the user changes the copy"
+    ok c7_fileop_a_filtered_administrator_copies_after_the_prompt_$a
+    # the prompt's details name what is approved
+    grep -q "copy" "$ROOT/fo.shown" && grep -q 'WexFileOp' "$ROOT/fo.shown" && grep -q 'b.txt' "$ROOT/fo.shown" || { cat "$ROOT/fo.shown" >&2; fail "copy$a: the prompt does not name the files"; }
+    fo rename$a "$ADM" $a ok approve 0 0 rename 0 "$FOW\\n.txt" "$FOW\\b.txt"
+    [ -e "$FO/n.txt" ] && [ ! -e "$FO/b.txt" ] || fail "rename$a"
+    fo delete$a "$ADM" $a ok approve 0 0 delete 10 - "$FOW\\n.txt" "$FOW\\tree"
+    [ ! -e "$FO/n.txt" ] && [ ! -e "$FO/tree" ] && [ -e "$FO/a.txt" ] || fail "delete$a"
+    ok c7_fileop_renames_and_deletes_after_the_prompt_$a
+    rm -f "$FO/a.txt"
+done
+fo move "$ADM" 64 ok approve 0 0 move 0 "$FOW" "$HW\\c.txt"
+[ "$(cat "$FO/c.txt")" = c ] && [ ! -e "$H/c.txt" ] || fail "move"
+[ "$(fo_ids "$FO/c.txt")" = "$ADMINS_USER:$GRP" ] || fail "a moved file stays the user's: $(fo_ids "$FO/c.txt")"
+ok c7_fileop_a_moved_file_belongs_to_the_machine
+fo moveout "$ADM" 64 ok approve 0 0 move 0 "$HW" "$FOW\\c.txt"
+[ "$(cat "$H/c.txt")" = c ] && [ ! -e "$FO/c.txt" ] && [ "$(stat -c %U "$H/c.txt")" = "$ADM" ] || { ls -la "$H" "$FO" >&2; fail "moved out"; }
+ok c7_fileop_a_file_moved_to_the_user_is_the_users
+# a delete that Linux refuses is refused, not reported as done (BXSRV-30), also in a folder where users may only add
+install -m 0664 -o root -g "$GRP" /dev/null "$FO/theirs.txt"; install -d -m 1777 -o root -g "$GRP" "$FO/add"; install -m 0666 -o root -g "$GRP" /dev/null "$FO/add/theirs.txt"
+for f in theirs.txt 'add\theirs.txt'; do
+    fo "denied" "$ADM" 64 none none 5 0 delete 410 - "$FOW\\$f"
+    [ -e "$FO/${f//\\//}" ] || fail "$f is gone"
+done
+run_as "$ADM" sh -c "echo mine > '$FO/add/mine.txt'"
+fo "own" "$ADM" 64 none none 0 0 delete 410 - "$FOW\\add\\mine.txt"; [ ! -e "$FO/add/mine.txt" ] || fail "the user's own file stays"
+ok bxsrv30_a_delete_that_is_not_allowed_is_an_error
+# neither is that of an elevated program: root's own folder. wexfileop.exe says so and waits, so it is ended here
+install -d -m 0755 -o root -g root "$FO/closed"; install -m 0666 -o root -g root /dev/null "$FO/closed/f.txt"
+el_clean
+bprobe_fo "$ROOT/fo.log" "$ADM" 64 delete 10 ok - "$FOW\\closed\\f.txt" & FOP=$!
+shown="$(wait_shown)" || { cat "$ROOT/fo.log.raw" >&2; fail "closed: no consent window"; }
+touch "${shown%.shown}.approve"; sleep 5; pkill -f 'wexfileop.exe' || true; wait "$FOP" || true
+[ -e "$FO/closed/f.txt" ] && grep -q 'aborted=1' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "an elevated delete that Linux refuses was reported as done"; }
+ok bxsrv30_nor_is_an_elevated_programs
+# of a link to a folder only the link is deleted or moved, never what is in the folder (BGFX-44)
+fo_links() { run_as "$ADM" sh -c "rm -rf '$H/keep' '$H/del'; mkdir '$H/keep' '$H/del'; echo k > '$H/keep/k.txt'; echo x > '$H/del/x.txt'; ln -s '$H/keep' '$H/del/lnk'"; }
+fo_links; fo dellink "$ADM" 64 none none 0 0 delete 410 - "$HW\\del"
+[ ! -e "$H/del" ] && [ "$(cat "$H/keep/k.txt")" = k ] || { ls -laR "$H" >&2; fail "a folder with a link deleted"; }
+fo_links; fo movelink "$ADM" 64 ok approve 0 0 move 0 "$FOW" "$HW\\del"
+[ ! -e "$H/del" ] && [ "$(cat "$H/keep/k.txt")" = k ] && [ "$(cat "$FO/del/lnk/k.txt")" = k ] && [ "$(cat "$FO/del/x.txt")" = x ] ||
+    { ls -laR "$H" "$FO" >&2; fail "a folder with a link moved as administrator"; }
+fo delmoved "$ADM" 64 ok approve 0 0 delete 10 - "$FOW\\del"; [ ! -e "$FO/del" ] || fail "the moved folder stays"
+ok c7_fileop_a_link_to_a_folder_is_not_the_folder
+# a long copy that goes on as administrator shows its progress
+run_as "$ADM" sh -c "head -c 4000000000 /dev/zero > '$H/big.bin'"
+fo big "$ADM" 64 ok approve 0 0 copy 0 "$FOW" "$HW\\big.bin"
+grep -qx 'other=Copying...' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "no progress window of the elevated copy"; }
+cmp "$H/big.bin" "$FO/big.bin" || fail "the large copy differs"
+rm -f "$FO/big.bin" "$H/big.bin"
+ok c7_fileop_a_long_copy_as_administrator_shows_its_progress
+# no: in the question, and in the prompt
+fo no1 "$ADM" 64 cancel none 1223 1 copy 0 "$FOW" "$HW\\d.txt"
+fo no2 "$ADM" 64 ok cancel 1223 1 copy 0 "$FOW" "$HW\\d.txt"
+[ ! -e "$FO/d.txt" ] || fail "copied after a no"
+# without a user interface it is an error as before
+fo quiet "$ADM" 64 none none 5 0 copy 400 "$FOW" "$HW\\d.txt"
+! grep -q '^window=' "$ROOT/fo.log" || fail "a window in spite of FOF_NOERRORUI"
+ok c7_fileop_no_means_no_and_a_silent_caller_gets_the_error
+# a link of the user's in place of a file does not lead the elevated program to what the user may not read (BXSRV-37)
+install -m 0640 -o root -g "$GRP" /dev/stdin "$M/drive_c/windows/wexsecret.txt" <<<secret
+run_as "$ADM" ln -s "$M/drive_c/windows/wexsecret.txt" "$H/link.txt"
+el_clean
+bprobe_fo "$ROOT/fo.log" "$ADM" 64 copy 0 ok "$FOW" "$HW\\link.txt" & FOP=$!
+if shown="$(wait_shown)"; then touch "${shown%.shown}.approve"; sleep 6; fi
+[ ! -e "$FO/link.txt" ] || ! grep -q secret "$FO/link.txt" || fail "the link gave the secret away"
+pkill -f 'wexfileop.exe' || true; wait "$FOP" || true
+grep -q 'aborted=1' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "the link"; }
+rm -f "$M/drive_c/windows/wexsecret.txt"
+ok c7_fileop_a_users_link_gives_nothing_away
+el_down "$ADM"
+el_up "$STD"
+H="$(fo_home "$STD")"; HW="C:\\users\\$STD\\fo"; run_as "$STD" mkdir -p "$H"; run_as "$STD" sh -c "echo a > '$H/a.txt'"
+fo std "$STD" 64 ok none 1223 1 copy 0 "$FOW" "$HW\\a.txt"
+grep -q 'Access is denied' "$ROOT/fo.log" && [ ! -e "$FO/a.txt" ] || { cat "$ROOT/fo.log" >&2; fail "a standard user"; }
+ok c7_fileop_a_standard_user_is_told_that_access_is_denied
+el_down "$STD"
+rm -rf "$FO"
 true; ); section_leave $?; fi
 if section c7_owner; then set +e; ( section_enter
 # What an elevated program makes in the machine root belongs to the account of admins_user (docs/ELEVATED_FILE_OWNERSHIP.md,

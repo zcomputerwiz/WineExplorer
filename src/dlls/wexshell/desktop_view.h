@@ -53,6 +53,7 @@ typedef struct _DESKTOP_ITEM
     struct desktop_picture *picture;   /* its own, asked for and not there yet (desktop_pictures.h) */
     POINT pos;
     RECT  bounds;
+    POINT drag_from;            /* pos when the button went down */
     BOOL  selected;
     BOOL  focused;
     BOOL  dragged;              /* one of those that follow the mouse, from drag_from */
@@ -101,6 +102,8 @@ typedef struct _DESKTOP_VIEW
     int   dragged_index;
     BOOL  drag_right;       /* with the right button */
     BOOL  drag_moved;       /* farther than a click: it stays a drag when it comes back */
+    BOOL  deselect;         /* at the next button up */
+    BOOL  deselect;       /* at the next button up */
     BOOL  menu_open;        /* pointing at an icon selects none meanwhile */
 
     /* Folder Options click/underline state */

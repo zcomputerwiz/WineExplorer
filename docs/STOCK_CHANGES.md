@@ -14579,3 +14579,342 @@ takes a path from its caller could be talked into writing where the caller may n
   monitor, and for a frame that the compositor draws (`__wine_dwm_frame`), nothing changes. A window that reaches further than a sizing frame is
   not cut: a program can ask to be maximized over several monitors (WM_GETMINMAXINFO).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, rows "maximized, nothing of it on the primary".
+
+## Chromium's window keeps its picture; a popup is raised again (BGFX-13, BGFX-14, Wine branch `claude/x11-chromium-pictures`, 2026-12-28)
+
+Chromium's GPU process draws into a child window of the browser's window (`WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`, another process).
+On X11 its picture is copied from a redirected X window into the browser's. Six things painted over it or copied the wrong picture:
+
+- `dlls/dxgi/swapchain.c`, `dlls/wined3d/swapchain.c`, `wined3d.spec`, `include/wine/wined3d.h` (62a7da9d): Commit activates a target's new content and then
+  revokes the old, which presented the bare underlay over the new picture. Chromium changes swapchains when its size changes. `wined3d_swapchain_revoke_target_scene`
+  gets a parameter, `replaced`: the scene is dropped without a present. dxgi knows it by the repaint sink that the newer swapchain has put on the target. This
+  is BNPAD-15 too; its three `todo_wine` in `dcomp/tests` are gone (4f2bdbf0).
+- `server/window.c` (18fa4ebe), `clip_pixel_format_children`: a transparent child that is drawn directly (pixel format) is cut out of its parent's window
+  surface like any other. What is below a transparent child without a pixel format is still painted.
+- `dlls/win32u/window.c`, `include/wine/gdi_driver.h` (c8c23c13): `present_client_surfaces` presents only the surface that was presented last. It went through all
+  of the window's, also a new one that nothing was drawn into.
+- `dlls/win32u/window.c`, `apply_surface_region`: the clip region of a window surface is set before its shape, because the shape flushes the surface.
+- `dlls/win32u/dce.c`, `update_visible_region`: what is drawn with GDI into a child that is layered and has no redirection bitmap reaches no screen, with
+  composition and without. Measured on Windows 11, 64 and 32 bit (`scripts/child-redirection-probe.c`): the screen shows the parent, `GetPixel` on the child's DC gives
+  `CLR_INVALID`; one of the two styles alone changes nothing. Chromium's window has a black class brush and erased itself at each change of its size.
+- `dlls/winex11.drv/opengl.c` (86899e15), `x11drv_egl_surface_swap`: with DRI3 the X server carries out a swap with an interval at a later refresh. The copy waits for it now
+  (`EGL_CHROMIUM_sync_control`, a round trip for each query, at most about 0.1 s), as the GLX path does. Without the extension, or when the CPU draws, nothing changes.
+  `scripts/swap-child-probe.c` on a server that carries out swaps late (WineExplorer-FX, Mesa svga, Xorg with a blanked screen, where it does one a second; the
+  limit raised for the test): 0 of 24 frames of a child window were right before, 24 of 24 after. On that machine with the screen on, all were right before as well: it has no
+  refresh signal. Not measured on a display that has one.
+
+`dlls/winex11.drv/window.c` (ee9ddec6), `window_set_config`: in a virtual desktop a window is raised also when it was raised before and X did not confirm that (BGFX-14).
+
+Checks, wexgpo3, batch 1277 against the change, 64 and 32 bit each: X11 `dcomp` (10 more runs of 64 bit, no failure), `dxgi:dxgi`, `d3d11:d3d11`, `opengl32:opengl`, `dwmapi`, `win32u`, `user32`
+`win`, `msg`, `input`, `sysparams`, `graphicscapture:capture`: the same results, `dcomp` without its three `todo`. Wayland (the compositor of batch 1265) `dcomp`, `opengl32:opengl`, `dwmapi`, `user32:win`, `win32u`: the same
+results (`dcomp` reads the screen, which fails there in both). `x11-fullscreen-taskbar.sh` (three rows), `x11-remade-focus.sh` and `x11-remade-order.sh` pass.
+
+## Chromium's and Copilot's frames stay on the GPU (BGFX-16, BGFX-17, Wine branch `claude/dcomp-gpu-clip` on `claude/x11-chromium-pictures`, 2026-12-28)
+
+All in `dlls/wined3d/swapchain.c`; tests in `dlls/dcomp/tests/dcomp.c`.
+
+- 225b9cbd, `dcomp_gpu_scene_after_present`: the shader backend forgets its current program before the scene program is compiled (`shader_disable`). See BGFX-16.
+- 0de0f7c4: the GPU scene route (`DCOMP_GPU_SCENE.md`, D-GPU 1a) takes clips that cut at whole pixels, those of the ancestors included. The scene's part of the rule is a function
+  of its own (`dcomp_gpu_scene_layers`), and a present into such a scene keeps its frame on the GPU (`dcomp_gpu_scene_capture`). Before, only the narrow opaque route's scenes did; every
+  other frame went to the CPU, and the route then turned the scene down because of it. Rounded clips, and soft ones inside a pixel, still go to the CPU compositor.
+- fd672dd7, `dcomp_shape_region`: the shape of a glass sheet target (without DwmAlpha) is computed at every present. It ran the CPU compositor for each pixel, about 60 ms for 1000x695.
+  For the scenes of the GPU route it reads the frames' alpha, a row at a time (`dcomp_row_alpha`).
+
+Frames a second of a page that moves all the time, wexgpo3 (Xvfb, llvmpipe), before and after:
+
+| | before | after |
+|---|---|---|
+| Copilot, effects off | 14 to 15 | 58 |
+| Copilot, effects on | 13 to 14 | 58 |
+| Copilot resized, effects off | 4 to 8 | 58 |
+| Copilot resized, effects on | 10 to 12 | 58 |
+| Edge | 58 | 58 |
+| Edge resized | 10 to 16 | 57 to 58 |
+
+Checks, X11, 64 and 32 bit: `dcomp` without a failure (new: the clip scene equal to the CPU compositor's in every pixel, the shape of a sheet by both ways, the application's shaders after the compile),
+`d3d11:d3d11`, `dwmapi`, `graphicscapture:capture` without a failure, `dxgi:dxgi` with the 67 it has on 1277. 404 shapes of Copilot computed both ways: no pixel differs. Edge resized with
+and without effects: no empty picture. Not run: Wayland, a real GPU.
+
+
+## winex11: no black rim round a layered window's soft shadow (BGFX-15, Wine branch `claude/x11-layered-shadow` on `claude/dcomp-gpu-clip`, d1feda3d, 2026-12-28)
+
+`dlls/winex11.drv/bitblt.c`, `x11drv_surface_flush`, `get_unblended_shape`: the X shape of a window with a picture of its own alpha (`UpdateLayeredWindow`) has every pixel that is not fully transparent.
+Without a compositor they are seen as they are, and a soft shadow (black, little alpha) was solid black. While no compositor owns `_NET_WM_CM_S<n>`, black pixels with an alpha below
+one half are left out. Others stay: a dark panel that is mostly opaque, and faint pixels with a colour. The owner is asked at each flush, so that effects can be switched while the window is there. A click on
+the left-out shadow goes to the window below. With a compositor, and on Wayland, nothing changes.
+
+Test: `dlls/user32/tests/win.c`, `test_layered_shadow` (two failures without the change). X11, 64 and 32 bit: `user32:win` and `win32u` without a failure, `user32:msg` with the 187 it has on 1277; Wayland `user32:win`
+with the 22 it had (the new test cannot read the screen there and skips).
+
+
+## dwmapi, uxtheme: frames only where Windows shows them (BGFX-18, BGFX-19, Wine branch `claude/custom-frame-edges` on `claude/x11-layered-shadow`, 2026-12-28)
+
+- `dlls/dwmapi/dwmapi_main.c` (20278999), `window_has_frame`: only a window with a caption or a sizing border, or with `DWMWA_NCRENDERING_POLICY` set to enabled, gets a composed frame
+  (`__wine_dwm_frame`: border, corners, shadow). The policy counts also when it is set after the margins. Measured on Windows 11 with `scripts/popup-frame-probe.c`: a popup without either has none,
+  whatever its margins, layered or not. Its glass is as before.
+- `dlls/uxtheme/window.c` (5410a1e7), `has_own_caption`, `paint_plain_edges`: under a theme with frames of its own (Luna; Aero without glass) a window whose client area begins above where the caption
+  would end has plain edges, a line of one pixel and the colour of a modern frame within it, and no region with the theme's round corners. Light or dark: `DWMWA_USE_IMMERSIVE_DARK_MODE`, else
+  `AppsUseLightTheme`, as Chromium sets no attribute.
+
+Checks, X11, 64 and 32 bit, with Luna and with the effects on: `uxtheme:ncframe` (new tests, three failures without the change), `dwmapi:dwmapi`, `uxtheme:glass` without a failure, `uxtheme:system` the same as before
+(51 failures with Luna, 0 with the effects). Edge and Copilot with Luna, light and dark: no blue; Edge is still sized by its edge; Notepad has Luna's frame.
+
+
+## win32u: the first DirectComposition frame after a change of size is asked for again (BGFX-20, Wine branch `claude/resize-stale-frame` on `claude/custom-frame-edges`, b5ec8a00, 2026-12-28)
+
+`dlls/win32u/opengl.c`, `opengl_drawable_swap` (`include/wine/opengl_driver.h`: `swapped_size`; `window.c`, `vulkan.c`, `win32u_private.h`: `client_surface_update` can return the size): when the size
+of a client surface is another one than at its last swap, the window's repaint sink (dxgi, only for DirectComposition targets) is asked to draw the scene again. The reason is in BGFX-20. One more frame for each
+change of size. The header is used by opengl32, win32u and the drivers: they have to be built together.
+
+Checks: Wayland (headless wexcomp b177244a, as batch 1277 has it), Edge with Luna and with the effects on, Copilot: the picture is at its place, no black while the window is sized. `wayland-dwm-frame.sh` (82 rows) and
+`wayland-mouse-resize.sh` (55) pass. Frames a second of a moving page on Wayland, batch 1277 and now: Edge sized with effects on 6 and 58, Copilot 11 to 14 and 33 to 47, Copilot sized 6 to 7 and 54 to 58. Module tests on Wayland
+(wexcomp of batch 1265), 64 and 32 bit, with the changes of BGFX-15 to 19: the same failures as 1277 in `d3d11:d3d11` (35), `dxgi:dxgi` (7),
+`graphicscapture:capture` (3), `user32:win` (22), `win32u` (4), `uxtheme:ncframe` with the effects on (2), none in `opengl32:opengl` and `dwmapi:dwmapi`; `dcomp` does not end within its time there, on 1277 either.
+
+
+## win32u: the video memory of a software renderer is unknown (BXAML-154, Wine branch `claude/video-memory-size` on `claude/resize-stale-frame`, 3cf33d6e, 2026-12-29)
+
+`dlls/win32u/opengl.c`, `init_device_info`: `GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX` counts only from a device that is a graphics card; Mesa's software renderers leave the number uninitialized (a native probe got
+back what it had put on the stack before). `get_opengl_gpus`: the size in bytes, as the registry's `HardwareInformation.qwMemorySize` has it; it was in megabytes, seen only without a Vulkan driver.
+Checked with software rendering, 64 and 32 bit: DXGI says 1280 MB (the card wined3d describes) at each start. Not checked: a real card.
+
+
+## winewayland: programs can read the screen (BINT-180, Wine branch `claude/wayland-screen-capture` on `claude/video-memory-size`, 897cfaba, e5243126, 2026-12-29)
+
+- New `dlls/winewayland.drv/wayland_screen.c`: `GetImage` for a DC without a window surface (`GetDC(NULL)`, the DC of another process's window) takes a picture of the outputs from the compositor (`wlr-screencopy`, new
+  protocol file) and gives the part to win32u, as winex11 does with `XGetImage`. All else (clipping, stretching, formats) is win32u's, the same for both drivers. Outputs of any scale and rotation;
+  `display.c`, `wayland_output_capture_rect` has their places. Drawing on the screen's DC still does nothing.
+- The desktop window has no surface (`window.c`, `window_surface.c`), as with winex11: the shell, whose process owns it, got a black picture.
+- Who may read: every program, as on Windows and X11. The compositor refuses it to sandboxed programs, and to all while the administrator's consent prompt has the screen; the copy fails then.
+- A read waits for the output's next frame, about 16 ms, and copies the whole output, also for one `GetPixel`. A program that reads many single pixels is slow (50 took 0.8 s).
+
+Checks: `scripts/wexbuild-root/wayland-screen-read.sh` (66 rows; two monitors side by side, at 150 %, turned by 90 and 270 degrees, 64 and 32 bit: each pixel is that of `grim`'s picture; none passes without the change),
+`print-screen.sh`, `wayland-dwm-frame.sh` (82). Module tests on Wayland, 64 and 32 bit: `graphicscapture:capture` without a failure (it had 3), `gdi32:bitmap`, `dc`, `dib`, `clipping`, `user32:win`, `dce`, `cursoricon`, `input` the same as 1277, `msg` 262 (it had 269).
+
+
+## server: low-level keyboard hooks see Alt, and later keys wait for them (BGFX-25, BGFX-26, Wine branches `claude/hook-alt-flag` 480c1d92 and `claude/hook-key-order` on `claude/wayland-screen-capture`, 2026-12-29)
+
+- `server/queue.c`, `queue_keyboard_message`: `LLKHF_ALTDOWN` where the hook's message is `WM_SYSKEYDOWN` or `WM_SYSKEYUP` (so not with Ctrl); the release of Alt is `WM_KEYUP` for the hook, also where the window gets
+  `WM_SYSKEYUP`; `LLKHF_UP` for a Unicode character too. The values are those of Wine's own tests, where they were `todo` (39 lines in `user32:input`, one in `user32:msg`).
+- `queue_keyboard_input`, `hooked_key_done`: a key of the keyboard waits while a hook has not answered for the one before it. It was looked at with the key state from before that one, and a hook's thread takes sent
+  messages while it is in the hook, so the last key was answered first. A hook has two seconds, as before. No protocol change.
+
+Checks: `print-screen.sh` (its last row, with `scripts/hook-key-order.c`) on X11 and Wayland; `user32:input` without a failure on X11, `win`, `menu` too, `msg` the 187 it has on 1277.
+
+
+## winewayland: where the pointer is (BINT-129, Wine branch `claude/wayland-cursor-position` on `claude/hook-key-order`, wexcomp branch of the same name on b177244a, 2026-12-29)
+
+- `wex_window_manager_v1` 25 (wexcomp's `protocols/wex-window-v1.xml` and the copies of Wine and wexhost): `get_pointer_position`, answered at once with one event, the pointer's place in the layout. Only for the private
+  socket, as all of this protocol: Linux programs on the ordinary one do not learn it.
+- `dlls/winewayland.drv/wayland_pointer.c`, `WAYLAND_GetCursorPos`: win32u asks the driver when the pointer has not moved for a tenth of a second. While it is over a window of this process, or held by a game, Wine's own
+  place is right and nothing is asked. `display.c`, `wayland_output_point_from_layout`: the pixel for it. With an older compositor, or another one, all is as before.
+
+Checks (headless, wexcomp of the branch, 64 and 32 bit where it is a module test): `wayland-own-frame.sh` `KIND=hiding`, `wayland-screen-read.sh` (five places on two outputs, one at 150 %; 0,0 for each without the change), `wayland-mouse-resize.sh`,
+`wayland-consent.sh`, `print-screen.sh`; `user32:input`, `win`, `msg`, `cursoricon` the same as before; wexcomp's `run.sh`.
+
+
+## winewayland: the taskbar is one of the topmost windows (BINT-66, Wine branch `claude/taskbar-in-topmost-stack` on `claude/wayland-cursor-position`, wexcomp branch of the same name, 2026-12-29)
+
+- wexcomp: windows of the shell layer (the taskbar, docked bars) had a scene tree of their own above all topmost windows. It is gone: they are in the tree of the topmost windows, and the stacking requests take a shell window for a
+  topmost one, or for a normal one while the full-screen rule has lowered it (`set_topmost`), as before. The rest of what a shell window is (its reserved room, not in the window switcher, not raised by focus) stays.
+  `wex_window_manager_v1` 26 says so to the driver; no new request.
+- `dlls/winewayland.drv/wayland_wex.c`, `shell_stack_layer`: with version 26 the driver sends the order of the taskbar and the topmost windows, which win32u has for both sessions. With an older compositor all is as before.
+  An older driver with the new compositor does not send it: a topmost window then stays in front of the taskbar. They belong into the same batch.
+- `wex_window_manager_v1` 27 (BGFX-28, `get_window_icon`): between the shell and wexcomp only. Wine has the new copy of `dlls/winewayland.drv/wex-window-v1.xml` and no other change: the driver sent
+  the icons of windows already (`xdg-toplevel-icon-v1`), the compositor did not take them.
+
+
+## win32u: a new window surface has the old picture, a maximized frame stays on its monitor (BINT-71, BINT-82, Wine branches `claude/new-surface-keeps-picture` 54520781 on `claude/taskbar-in-topmost-stack`, and `claude/maximized-frame-one-monitor` on it, 2026-12-29)
+
+- `dlls/win32u/dce.c`, `window_surface_copy_bits`, called in `window.c`, `get_window_surface`: when a window gets a new surface (its size went over a step of 128 pixels, or it was minimized), the picture of the one before is copied
+  into it, from the upper left corner as far as both reach. It was white. A window with a region flushes its new surface at once, and an Expose event flushes any. Not for layered windows, whose picture the program gives whole.
+  One copy in memory for each new surface.
+- `window.c`, `get_maximized_part`: with several monitors the surface of a maximized window is shown only on the window's own monitor (its shape). Its frame lies outside, as on Windows, and was seen on the monitor beside it, 4 pixels wide,
+  when no compositor cut it off. With one monitor nothing changes.
+
+Checks: `scripts/white-flash-probe.c` on X11 and Wayland, 64 and 32 bit; `x11-two-monitors.sh` (also with composition and as a 32-bit program), `x11-thumbnails.sh`, `x11-dwm-frame.sh` (153 rows), `x11-scaled-window.sh`, `x11-fluent-style.sh`,
+`x11-metrics-change.sh`, `x11-menu-glass.sh`, `x11-max-caption.sh`, `wayland-dwm-frame.sh`, `wayland-mouse-resize.sh`, `wayland-frameless-windows.sh`, `wayland-placement-cases.sh` (`max`, `max-monitor`). Module tests on X11: `user32:win`, `dce`, `dcomp`, `uxtheme:glass`,
+`ncframe`, `dwmapi`, `win32u`, `graphicscapture` without a failure, `user32:msg`, `monitor`, `gdi32:dc` as 1277. Edge in both sessions: the same pictures; sized on Wayland without effects 23.5 and 23.7 frames a second (8 runs each, in turns).
+
+
+## wined3d, wineserver: Copilot rests, and its page comes up (BGFX-30, BGFX-31, Wine branch `claude/copilot-start` on `claude/window-icons`, 2026-12-29)
+
+- `dlls/wined3d/swapchain.c`, `dcomp_update_shape`: a computed window shape that covers the whole window counts as no shape. The two forms took turns from frame to frame, and each change made the program draw another frame.
+- `server/thread.c`, `init_threading`: where the nice limit allows it (`RLIMIT_NICE`, stock Wine's condition for thread priorities), the server gives itself the lowest nice value it can give a thread. Without the limit nothing changes.
+  The limit comes with the session package (`installer/session/90-wineexplorer-limits.conf`).
+
+Checks: `dcomp:dcomp` on X11 and Wayland, 64 and 32 bit (the new case fails without the change); `kernel32:thread` (also 32 bit), `sync`, `process`, `pipe`, `ntdll:thread`, `threadpool`, `file`, `user32:input` with the limit and without: the same results.
+Copilot: more than 700 starts in the lab, 8 recorded on Windows 11.
+
+
+## winewayland, wined3d, win32u: popups of DirectComposition keep their soft shadow (BGFX-33, Wine branch `claude/wayland-popup-shadows` on `claude/copilot-start`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`: `dcomp_target_wants_argb`, the rule that was winex11's `client_surface_wants_argb`, for both drivers; `WINE_DCOMP_ARGB_PROP`, 1 on X11 (its window has to have alpha as well), 2 on Wayland (the surface is
+  blended by itself); `WINE_DWM_SHEET_PROP`.
+- `dlls/winewayland.drv/wayland_surface.c`, `opengl.c`: the client surface of such a target has no `EGL_PRESENT_OPAQUE_EXT`. All others keep it. Vulkan needs only the property.
+- `dlls/wined3d/swapchain.c`: `dcomp_underlay`, nothing of the parent is composed into a target that keeps its alpha; `dcomp_shape_root`, without DwmAlpha the shape cuts the window's own surface, but not a system backdrop.
+- `dlls/win32u/dce.c`: the surface of a sheet of glass is transparent until it is painted, not white, also when the window was shown before it became glass. `include/wine/gdi_driver.h`: `clear` in `struct window_surface`,
+  `WINE_GDI_DRIVER_VERSION` 112, so win32u and the drivers have to be built together.
+
+Checks: `scripts/wexbuild-root/dcomp-popup.sh` (new; `scripts/dwm-popup-probe.cpp` has the cases `foreign`, `late`, `backdrop`) with `SESSION=x11|wayland`, `RENDERER=gl|vulkan`, `EFFECTS=0|1`, `BITS=64|32`: the same pixels in both sessions,
+except on X11 without effects, where the popup is cut as before. Edge's favourites bubble in both sessions. `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `win32u`, `graphicscapture`, `user32:win`, `user32:dce`, `uxtheme:ncframe` as before;
+`wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`,
+`wayland-menu-glass.sh`, `x11-menu-glass.sh`, `wayland-frameless-windows.sh`, `wayland-class-shadow.sh`. Copilot: 48 starts, none blank, idle as before.
+
+
+## dxgi, wined3d, win32u: composed content follows the window under it, and is there when the window is restored (BGFX-34, BXAML-72, Wine branch `claude/island-repaint` on `claude/wayland-popup-shadows`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`, `dlls/win32u/dce.c`, `dlls/dxgi/factory.c`, `swapchain.c`: a top-level window with DirectComposition targets in it names a receiver (`WINE_DCOMP_REPAINT_RECEIVER_PROP`), a window of dxgi's own thread that
+  lives as long as the process. A flush of the window's surface sends it one message with the window, and it repaints every target that is in the window then; targets of other processes get the message sent on. Before, the window
+  named the repaint sink of its newest target. `SetParent` gives the receiver to the new top-level window, and when the receiver's process has ended a sink that is left takes its place.
+  The mark that keeps a repaint from asking for the next one (`WINE_DCOMP_REPAINTING_PROP`) is on the top-level window now, and only while a repaint draws through GDI.
+- `dlls/wined3d/swapchain.c`, `cs.c`: `dcomp_over_window`, the last composition shows the window's pixels under the scene; a repaint then composes anew (`wined3d_swapchain_composed_over_window`). At most one repaint of a swap chain
+  waits on the command stream. A redraw of retained frames no longer adds to the count of the application's frame latency object. A Vulkan target without a Vulkan swap chain is drawn as other targets that go through GDI.
+- `dlls/win32u/window.c`: the client surface of a minimized window keeps its size, and with it its last frame; after a surface has grown its last frame is not copied again. `dlls/win32u/opengl.c`: nor is a frame that was drawn for another size.
+
+win32u, wined3d and dxgi have to be built together.
+
+Checks: `scripts/wexbuild-root/island-backdrop.sh` (now with islands that are closed, moved with `SetParent`, or lie beside opaque content while the window under them changes; the same on Windows 11), 64 and 32 bit, OpenGL and Vulkan;
+`dcomp-popup.sh` with the new rows "restored" (`scripts/restore-flash-probe.cpp`, `restore-flash-watch.c`) in both sessions; a swap chain that moves from one glass window to another (2 repaints; it stayed black before).
+`dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `graphicscapture`, `d3d9:device` as on the old build. `d3d11:d3d11` ends at the time limit (7 minutes) on the old build and on this one, so it says nothing.
+`wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`, `x11-menu-glass.sh`. Not tried: targets of two processes in one window when the first process ends.
+
+
+## winewayland, win32u: the order of confirmed configures, and the surface behind a scaled window (BGFX-35, BGFX-36, BGFX-37, Wine branch `claude/wayland-configure-order` on `claude/island-repaint`, 2026-12-29)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `wayland_surface_reconfigure_xdg`: the first configure is taken from what was requested last only while the window's thread is not processing an earlier one.
+- `dlls/win32u/dce.c`, `scaled_surface_set_target`: the target of a scaled surface changes under the surface's lock, which a flush holds.
+- `dlls/win32u/class.c`, `get_class_long_size`: no small icon from the class of another process's window.
+
+Checks: `dxgi:dxgi` on Wayland, 32 bit, with the protocol recorded; `scripts/scaled-flush-probe.c` (new) on Wayland and X11, old and new build; `dcomp`, `dxgi`, `dwmapi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`,
+`user32:class` (also 32 bit), `user32:monitor`, `d3d9:device` as on the old build; `wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`, `island-backdrop.sh`, `dcomp-popup.sh`.
+`user32:monitor` ("Invalid clip rect") and `user32:win` on Wayland fail some rows at random on both builds.
+
+
+## winewayland, wined3d, dxgi, win32u: one composition for a frame, and the order of the locks (OS-211, BGFX-38, Wine branch `claude/one-composition` on `claude/wayland-configure-order`, 2026-12-29)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `window.c`, `wayland_layer.c`: `wayland_stack_changed` counts what can change the order or the set of the subsurfaces; `wayland_surface_restack_subsurfaces` lists the windows only after a change.
+- `dlls/wined3d/swapchain.c`, `cs.c`: `wined3d_swapchain_activate_target_scene` gives S_FALSE when the target shows the scene already (`dcomp_scene_shown`), and dxgi presents nothing then. A Present leaves the composition to a Commit that waits on the
+  command stream already (`dcomp_superseded`), never twice in a row.
+- `include/wine/gdi_driver.h`, `dlls/win32u/dibdrv/dc.c`, `dce.c`: `window_surface.composer`, the window whose composition is all that is dirty (its device contexts have `DCX_WINE_COMPOSITION`). The flush asks for the repaint of the targets in that window then, not
+  of all in the top-level window. `WINE_DCOMP_REPAINTING_PROP` and dxgi's settle timer (`DCOMP_SETTLE_TIMER`, BNPAD-31, BINT-16, B197) are gone.
+- `dlls/win32u/window.c`: `WINE_DCOMP_GDI_PRESENT_PROP` changes the visible part of the window's surface when it is set or removed, not at the next repaint; `apply_surface_region` looks at it again after it has applied a region. A window that gets another
+  surface asks for its targets (`window_surface_replaced`).
+- `dlls/win32u/dce.c`, `register_window_surface`: a surface counts how often it was registered and replaced (`window_surface.registered`); the order of two threads does not matter. It takes the place of B283's look at the list.
+- `dlls/win32u/lock_order.c` (new): `lock_order_acquire`, `lock_order_release`, called where the user lock, the locks of the surfaces and the drivers' window and layers' locks are taken. Channel `lockorder`.
+
+`WINE_GDI_DRIVER_VERSION` is 113: win32u and the drivers have to be built together, and wined3d with dxgi.
+
+Checks: `frame-cost-probe.cpp`, old and new; `dcomp` with the popups' tests in a loop, eight at once (128 rounds, 0 failures; 66 before the visible part changed with the presentation); `island-backdrop.sh` and 72 cases of islands, `dcomp-popup.sh` in four
+settings, restored windows (64 restores), a swap chain that moves between glass windows; `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `user32:class`, `user32:monitor`, `d3d9:device` against the old build, parts of them 32 bit;
+`wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`. `test_layered_window_threads` in a loop on one processor each: 48 runs of 56 windows without a hang, against one in eight before.
+`dcomp.c:3253` (an OpenGL window with DwmAlpha on X11 is blended with what is behind it) fails on the old build as well.
+
+
+## shell32, comctl32: errors of file operations, and drops (BGFX-40, BGFX-41, BGFX-42, Wine branch `claude/file-operation-errors` on `claude/wayland-configure-order`, 2026-12-29)
+
+- `dlls/shell32/shlfileop.c`: `show_operation_error`. An operation that was stopped says why, unless `FOF_NOERRORUI` is given, and returns ERROR_CANCELLED with `fAnyOperationsAborted` then. Measured on Windows 11 with files of our own: a window for no access, the same
+  file, and a folder into itself; none for a source that does not exist and for a rename to a used name. `copy_move_item`: a folder that cannot be created is an error, also when it is empty. New strings in `shell32.rc`.
+- `dlls/shell32/shfldr_fs.c`, `ISFDropTarget_Drop`: the effect is that of the keys and the drive (`drop_effect`), out of what the source allows.
+- `dlls/comctl32/listview.c`: the mouse is captured from the press on an item until the button goes up or `LVN_BEGINDRAG` is sent, where Windows waits in `DragDetect`.
+
+Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without a failure, as on the old build, `shell32:shlfolder` 32 bit; `scripts/lab/desktop-files-cases.sh`.
+
+
+## shell32, server: a file operation goes on as administrator, and a delete that Linux refuses is refused (OS-212, BXSRV-30, Wine branch `claude/file-operation-admin` on `claude/file-operation-errors`, 2026-12-29)
+
+- `dlls/shell32/shlfileop.c`: `continue_as_administrator`. When SHFileOperation is denied access to a folder of the machine (the system drive outside the users' profiles) and the caller is an administrator without elevation, the shell asks and
+  starts `wexfileop.exe` with the verb `runas`. What is left of the operation is on its command line and nowhere else: the consent prompt shows it, and no other program can change it afterwards. The user's own files are named by their Unix place
+  (`Z:\...`), because `C:\users\NAME` is another folder for an elevated program. Not offered with `FOF_MULTIDESTFILES`, with patterns, for a list longer than a command line, or with `FOF_NOERRORUI`.
+- `src/programs/wexfileop` (ours): runs `SHFileOperationW`. A move is a copy and a delete, so that what goes into a folder of the machine belongs to the machine and not to the user, whose programs could go on changing it.
+- `server/fd.c`: `can_remove_file`. A delete (the disposition, and `FILE_DELETE_ON_CLOSE` on an existing file) fails with STATUS_ACCESS_DENIED when the user may not remove the entry from its folder, the sticky bit included. Before, it was reported as done and
+  the file stayed. For an elevated program `sysrun_can_remove` (`server/sysrun.c`) says first whether the group or the user's own folder allows it; session 0 has its own way and is not asked.
+- `dlls/shell32/shlfileop.c`: `remove_folder_link` (BGFX-44). A delete or move does not go through a link to a folder any more: the link is removed, by its handle and with `FILE_DISPOSITION_POSIX_SEMANTICS`. A folder moves by rename when that is possible.
+  `SHNotifyMoveFileW` returns the error of the move, not that of a later look at the target.
+- `server/fd.c`: `removes_link`. A removal with POSIX semantics is of the name: of a link to a directory the link goes, and the directory may have files in it. Without them nothing changes (`RemoveDirectoryW`).
+- `src/programs/wexfileop`: after the copy of a move only what was copied is removed (`remove_copied`: a copy of the same size and time is there); a file that has come or changed meanwhile, or that `FOF_FILESONLY` left out, stays.
+- `dlls/wininet/urlcache.c`, `dlls/shell32/dde.c`: `FOF_NOERRORUI`; they work in the background, where a message would wait for nobody.
+
+Checks: section `c7_fileop` of `scripts/test_sysrun_server.sh` (enforced elevation, `scripts/fileop_probe.c`, 64 and 32 bit); `shell32:shlfileop`, `kernel32:file`, `kernel32:directory`, `ntdll:file`, `ntdll:directory` as on the old build, without a failure.
+
+
+## crypt32, wintrust: a signature holds for its own content, and only with a certificate for programs (OS-215, Wine branch `claude/signature-checks` on `claude/wayland-configure-order`, 2026-12-30)
+
+- `dlls/crypt32/msg.c`: `verify_message_digest`. Verifying a signature with authenticated attributes compares the digest in them with that of the content (CRYPT_E_HASH_VALUE, or CRYPT_E_AUTH_ATTR_MISSING without one). The digest of a content that is not plain
+  data is that of its value, without tag and length (`get_der_value`).
+- `dlls/wintrust/softpub.c`: the certificate chain is asked for with the usage "code signing" when the caller names none; a signature for another content is TRUST_E_NOSIGNATURE.
+
+Checks: the programs of `tests/signing` give the results of Windows 11, 64 and 32 bit; genuinely signed programs, cabinets and a package as before; `crypt32:msg` (new test), `message`, `chain`, `sip`, `wintrust:softpub`, `crypt`, `asn` against the old build; `c5_signed`, `c5_appx`, `c7_msi`.
+
+
+## winex11, winewayland, wined3d: glass top-level windows are composed by the GPU (OS-211, Wine branch `claude/glass-on-gpu` on `claude/one-composition`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`, `dcomp_target_wants_argb`: a top-level target that is a sheet of glass without a redirection bitmap gets a client surface with alpha too, as the children of glass windows have since BGFX-33. Both drivers use the one rule.
+- `dlls/wined3d/swapchain.c`: `dcomp_argb_target` and `dcomp_alpha_window` follow it, so such a frame takes the ordinary ways of the GPU. The processor's composition through GDI is left for a window without such a surface.
+  `dcomp_gl_fit_window`: on Wayland the frame is a surface of its own above the window's, so the window's region is cut out of the frame, and glass that was switched off is made opaque. `dcomp_window_layered`: the opacity of such a window is the compositor's work.
+- `dlls/winewayland.drv`: the opacity of SetLayeredWindowAttributes is set on the surface that is drawn directly into the window as well (`wayland_client_surface_set_opacity`); before, it did not reach OpenGL and Vulkan there either. A window surface that was
+  made for partial margins is replaced when the window becomes a sheet of glass: it is white, and showed through.
+
+Known limit: a program that captures a glass window gets what is visible on the screen, and for a covered part the window's own surface, which no longer has the composition (OS-216).
+
+Checks: `test_dwm_alpha_sheet` (`dcomp`): a translucent window over a red one, moved, with a new size, a region, opacity and margins first, both sessions; `scripts/frame-cost-probe.cpp` (`COMPOSITION_STRUCTURE.md`, "What step 4 gave"); the module tests, scripts and
+popups of `claude/one-composition` again, with no new failure; `graphicscapture:capture`.
+
+
+## shell32, ntdll, winewayland, mountmgr, taskmgr: work in the background, and more of it done by Linux (OS-217, OS-218, Wine branch `claude/copy-progress`, 2026-12-30)
+
+* `dlls/shell32/shlfileop.c`: `run_in_background` calls a function on a thread of its own when the process holds a reference that threads can take (`SHSetInstanceExplorer`: the desktop and the folder windows, `src/include/wexprocessref.h`),
+  otherwise at once as before. With `wait` it returns after the work; the window is painted meanwhile and, after a second, disabled. `start_file_operation` does a file operation with it. A question whose window is closed has no owner.
+* `shlview_cmenu.c`: Paste, Delete, Undo and a copy by Send To go that way for a caller that allows it (`CMIC_MASK_ASYNCOK`: the view, `wexbrowse`). `shlview.c`: the Delete key is the menu's command; the view compares folders by the path too.
+* `shfldr_fs.c`, `dataobject.c`: the shell's data object has `IAsyncOperation`. A drop returns early only when the source has switched it on, and tells it the end. The view switches it on for its own drags.
+* `undo.c`: a record for each operation instead of one for the process, since two can be under way.
+* `can_become_administrator`: a standard user is asked too where `HKLM\Software\WineExplorer\Elevation`, `EnableStandardUserElevation` is 1 (OS-213; off).
+* `shell32.rc`, `resources/filecopy.avi`, `filedelete.avi`: clips 160, 161, 163 and 164 of our own, drawn from the icons of the same folder by `scripts/make_progress_avi.py`; `browseui/progressdlg.c` plays a clip that was set before the dialog opens.
+* `dlls/ntdll/unix/file.c`: `find_in_dir_names`. A folder of at least 128 names that a process has read 16 times for a name is remembered (16 folders at most, 200000 names each), and inotify keeps it right: the kernel queues an event before the call
+  that made the change returns, so the queue is read before each answer. Only on ext4, btrfs, XFS, F2FS, tmpfs and overlayfs. Names with a tilde in fifth place are searched as before (short names). A process that does not get there has no inotify
+  instance; a user has 128 of them.
+* `dlls/ntdll/unix/system.c`, `fill_battery_state`: `energy_*` and `power_now`, all batteries together, the sign of the rate, no mains without a supply that says so (BGFX-48).
+* `dlls/winewayland.drv/wayland_keyboard.c`, `wayland_pointer.c`: modifiers that were down when the focus came are pressed again before a mouse button if another process has released them since (BGFX-47).
+* `dlls/mountmgr.sys/dbus.c`: only changes of UDisks2's block devices have the disks fetched; before, any property of any service had.
+* `programs/taskmgr/perfdata.c`: the number of handles comes from the size of the list, not from the list.
+
+## shell32, browseui, kernelbase, ntdll: long file operations show their progress and can be cancelled; the kernel copies (OS-214, Wine branch `claude/copy-progress` on `claude/file-operation-admin`, 2026-12-30)
+
+- `dlls/kernelbase/file.c`, `copy_file`: `CopyFileEx` and `MoveFileWithProgress` call the progress function for each megabyte and honour cancel, `CopyFile2` its cancel flag (its own progress function still not). What Windows 11 does was measured with a probe. No part of a file stays after
+  a cancel or an error. A source that cannot be read to its end is an error: before, the part counted as the copy, and a move deleted the source.
+- `dlls/ntdll/unix/file.c`: `NtCopyFileChunk`, which CopyFile uses on Windows 11, by Linux' `copy_file_range`, with reading and writing where that cannot. On btrfs and XFS the copy shares the blocks: 3 GB in 10 ms, before 1.6 s. On ext4 about a third of the processor time is saved.
+- `dlls/shell32/shlfileop.c`: `update_progress`. `SHFileOperation` shows `IProgressDialog` when it takes longer than a second, unless `FOF_SILENT`; the total is counted only then. Cancel returns ERROR_CANCELLED with `fAnyOperationsAborted`. The caller's window is disabled and painted meanwhile if it is of the same thread.
+  A folder moves by rename within a drive; a file that is moved to another drive over an existing one replaces it.
+- After ten files the changes are announced by folder (SHCNE_UPDATEDIR, which `SHChangeNotifyRegister` documents), and `SHChangeNotify` makes no item lists when no window of the process listens. That took most of the time: 1500 files of 100 KB copied in 0.9 s (4.5), moved in 1.3 s (7.9), deleted in 0.2 s (3.5). `shlview.c` knows its folder by the path too, so that the desktop's view follows.
+- `dlls/browseui/progressdlg.c`: the third line can be set; the parent of a modal dialog is enabled again; the end no longer waits for a dialog that waits for the lock (Cancel at the last moment).
+
+Checks: `scripts/copy_progress_probe.c` (20,000 files between two file systems, cancelled: each file is complete in one place; a full disk), 99 copies of awkward sizes on ext4, tmpfs and btrfs compared byte by byte, `kernel32:file` 64 and 32 bit (six known gaps closed), `ntdll:file`, `shell32:shlfileop`, `shlfolder`,
+`recyclebin`, `wininet:urlcache`, `browseui:progressdlg`, `scripts/lab/desktop-files-cases.sh` in both sessions.
+
+## mountmgr.sys, shell32: removable drives, thumbnails and the Recycle Bin by the standards of Linux (OS-219, OS-220, OS-222, Wine branch `claude/usb-drives` on `claude/copy-progress`, 2026-12-30)
+
+- `dlls/mountmgr.sys/dbus.c`: a disk that UDisks2 would mount by itself (`HintAuto`) is mounted when it is plugged in and has a file system; not in the logon screen's session, and not with `NoAutoMount`. Only what has a file system gets a letter, not the disk and its partition both.
+  `drive_operation`: eject (unmount all of the disk, then `PowerOff` or `Eject`), format (FAT32, exFAT, NTFS), check and repair, on a connection of its own. Never for a disk that UDisks2 calls the system's, nor for a drive of the configuration (`dosdevices`). A disk that shows up again at once after an eject (a card reader) is not mounted again.
+- `dlls/mountmgr.sys/device.c`: `IOCTL_MOUNTMGR_DRIVE_OPERATION`, `IOCTL_STORAGE_EJECT_MEDIA`. The caller must not be in an AppContainer and has at least medium integrity. Windows are asked and told (`WM_DEVICECHANGE`). A drive whose disk is not mounted answers "not ready". A device that goes while a request for it waits is freed after the request.
+- `dlls/shell32/drive.c` (dialogs and the pie from ReactOS): Eject, `SHFormatDrive`, Check Disk, the pages General and Tools. `shlview_cmenu.c`, `shlview.c`: the commands for disks that somebody has plugged in, and My Computer follows.
+- `dlls/shell32/thumbnail.c`, taken out of `shlview.c`: the pictures of the Thumbnails and Filmstrip views are made by up to four threads, and kept as the freedesktop Thumbnail Managing Standard says (`~/.cache/thumbnails/normal`). GLib accepts the files.
+  40 photographs of 12 megapixels: the window did not answer for 5.3 s, now 0.04 s at most; opened again, the pictures are there at once.
+- `dlls/shell32/recyclebin.c`: a bin for each file system by the freedesktop Trash specification (`.Trash-UID`), made for the user alone and used only if it is theirs. Paths in it are relative; one that leads out of the disk is not followed. `SHQueryRecycleBin` and `SHEmptyRecycleBin` obey the drive. BGFX-50.
+- `dlls/shell32/shlfileop.c`: FO_DELETE deletes read-only files too, as on Windows.
+
+WineExplorer: `stobject/drivetray.c` (Safely Remove Hardware), `wexbrowse/explorer.c` (a window leaves a drive that goes), `wexhost/icons.c` (icons of Linux programs), the packages `udisks2`, `exfatprogs` and `ntfs-3g`.
+
+Checks: the real udisks2 2.10 with a disk of the kernel's `scsi_debug`: mount, all three file systems, a file held open, pulled out with and without asking, the other session, a caller of low integrity (refused); bins on ext4, FAT32 and a disk where the user may not write, with `trash-cli` and GLib on the other side, 64 and 32 bit, a
+prepared disk, a full one; `shell32:shlfileop`, `shlfolder`, `shlview`, `recyclebin` 64 and 32 bit as before; the icon lookup against GTK's for 734 names (732 the same file, the other two are doubles); `scripts/lab/desktop-files-cases.sh` in both sessions. A second review of all of it by another model.
+
+## mountmgr.sys, shell32: letters for the disks inside the computer (OS-226, Wine branch `claude/internal-disks` on `claude/usb-drives`, 2026-12-30)
+
+- WineExplorer mounts them: `installer/systemd/wex-mount-disk`, started by `90-wineexplorer-disks.rules` for each NTFS, exFAT and FAT file system on a disk that cannot be unplugged, before anybody logs on. Not by a permission for the user at the screen: a standard user could then read all of another Windows installation.
+  A disk for data is for everybody; one with `Windows\System32` is for the group `sudo`. NTFS by `ntfs-3g`, which mounts a hibernated Windows read-only (the kernel's driver does not look, and the disk would be damaged). File systems of Linux are left alone, as Windows does: a system that sleeps in a swap file
+  cannot be seen from outside. A line in `/etc/fstab` wins; with `noauto` the disk is not mounted at all. Not while Setup runs from the CD.
+- `dlls/mountmgr.sys/dbus.c`: a disk that UDisks2 calls the system's and that is mounted below `/media`, `/run/media` or `/mnt` only has a letter, as a fixed disk; Eject and Format stay refused for it. `device.c`, `unixlib.c`: its link in `dosdevices` is `/dev/disk/by-uuid/...`, so the letter is the same when the order of the disks
+  changes, and is kept while the disk is away. Of two copies of a disk the second goes by the device's name.
+- `dlls/shell32/recyclebin.c`: file systems without owners (FAT, exFAT, NTFS) have a bin too when somebody else has mounted them. A file is never restored from the bin of a disk to another disk, where a link on a prepared one could lead.
+
+Checks: `scripts/test_mount_disk.sh`; five file systems, a copied disk and another Windows on a disk of the kernel's `scsi_debug`, with sessions before, without and after one of them; an installed system started in a virtual machine: the disks are there after half a second, before the logon, the start takes as long as before, and they are unmounted after the session.
+A second review by another model.

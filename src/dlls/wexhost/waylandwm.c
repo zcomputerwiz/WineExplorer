@@ -13,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -54,6 +56,8 @@ static char native_socket[108], native_xdisplay[128];
 static pthread_t reader;
 static int wake_pipe[2] = { -1, -1 };
 static BOOL running, reader_started, queue_stopped;
+static unsigned icon_calls; /* threads that use the display without wl_mutex (wayland_icon) */
+static pthread_cond_t icon_cond = PTHREAD_COND_INITIALIZER;
 static UINT64 next_id; /* never reuse an identifier after stop/restart */
 
 /* wl_mutex held: distinguish a missing connection (retry) from an old protocol. */
@@ -268,6 +272,11 @@ static void got_state_request(void *data, struct wex_foreign_window_v1 *obj, uin
     pthread_cond_signal(&queue_cond);
     pthread_mutex_unlock(&queue_mutex);
 }
+static void got_icon_changed(void *data, struct wex_foreign_window_v1 *obj)
+{
+    struct native_window *window = data;
+    if (window->announced && !window->released) queue_event(window,WEX_WM_ICON);
+}
 static void got_done(void *data, struct wex_foreign_window_v1 *obj)
 {
     struct native_window *window = data;
@@ -290,6 +299,7 @@ static const struct wex_foreign_window_v1_listener supplement_listener = {
     .geometry_source=got_geometry_source,
     .state_request=got_state_request,
     .fullscreen_output=got_fullscreen_output,
+    .icon_changed=got_icon_changed,
 };
 static void title(void *data, struct zwlr_foreign_toplevel_handle_v1 *obj, const char *title)
 {
@@ -389,7 +399,8 @@ static void frame(void *data, struct wex_window_manager_v1 *obj,uint32_t number,
     if (clock_page) wex_clock_tick(clock_page,wex_clock_qpc(event_ns));
     pthread_mutex_unlock(&clock_page_mutex);
 }
-/* page NULL turns the clock off; readers that still map the old page must stop waiting on it */
+/* page NULL turns the clock off; readers that still map the old page must stop waiting on it. A manager bound at version 19
+ * or later sends the frame event only while it is asked to, so it is asked for as long as there is a page. */
 DWORD wayland_wm_set_clock(void *page)
 {
     DWORD err;
@@ -402,6 +413,11 @@ DWORD wayland_wm_set_clock(void *page)
         clock_page = page;
         pthread_mutex_unlock(&clock_page_mutex);
         wex_clock_wake();
+        if (!request_error(19))
+        {
+            wex_window_manager_v1_set_frame_events(manager,page != NULL);
+            wl_display_flush(display); /* the page is in use now: a lost connection is the reader's to report */
+        }
     }
     pthread_mutex_unlock(&wl_mutex);
     return err;
@@ -455,7 +471,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 24 ? version : 24);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 27 ? version : 27);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)
@@ -517,6 +533,7 @@ static NTSTATUS wayland_stop(void *args)
     reader_started = FALSE;
     stop_queue();
     pthread_mutex_lock(&wl_mutex);
+    while (icon_calls) pthread_cond_wait(&icon_cond,&wl_mutex);
     while ((window = windows))
     {
         windows = window->next;
@@ -791,11 +808,79 @@ static NTSTATUS wayland_release(void *args) { return control(args,2); }
 static NTSTATUS wayland_state(void *args) { return control(args,3); }
 static NTSTATUS wayland_manage(void *args) { ((struct wm_manage_params *)args)->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
 static NTSTATUS wayland_configure(void *args) { ((struct wm_window_params *)args)->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+struct icon_answer { struct wm_get_icon_params *params; char name[256]; };
+static void icon_name(void *data, struct wex_window_icon_v1 *obj, const char *name)
+{
+    struct icon_answer *answer = data;
+    snprintf(answer->name,sizeof(answer->name),"%s",name);
+}
+static void icon_image(void *data, struct wex_window_icon_v1 *obj, int fd, uint32_t size)
+{
+    struct wm_get_icon_params *params = ((struct icon_answer *)data)->params;
+    DWORD *pixels = (DWORD *)(ULONG_PTR)params->pixels, i, count;
+    struct stat st;
+    const unsigned int *map;
+
+    if (size && size <= 1024 && (count = size * size) <= params->max && !fstat(fd,&st) && st.st_size >= count * 4 &&
+        (map = mmap(NULL,count * 4,PROT_READ,MAP_PRIVATE,fd,0)) != MAP_FAILED)
+    {
+        for (i = 0; i < count; i++)   /* premultiplied; an icon of Windows is not */
+        {
+            unsigned int p = map[i], a = p >> 24;
+            if (a && a != 255)
+                p = a << 24 | min((p >> 16 & 255) * 255 / a,255) << 16 | min((p >> 8 & 255) * 255 / a,255) << 8 | min((p & 255) * 255 / a,255);
+            pixels[i] = p;
+        }
+        munmap((void *)map,count * 4);
+        params->width = params->height = size;
+    }
+    close(fd);
+}
+static void icon_done(void *data, struct wex_window_icon_v1 *obj) { }
+static const struct wex_window_icon_v1_listener icon_listener = { icon_name, icon_image, icon_done };
 static NTSTATUS wayland_icon(void *args)
 {
     struct wm_get_icon_params *params = args;
+    struct icon_answer answer = { params };
+    struct wex_window_manager_v1 *wrapper = NULL;
+    struct wex_window_icon_v1 *icon = NULL;
+    struct wl_event_queue *queue = NULL;
+    struct native_window *window = NULL;
+    char app_id[256] = "";
+
     params->width = params->height = 0;
-    params->err = ERROR_NOT_SUPPORTED;
+    params->file[0] = 0;
+    pthread_mutex_lock(&wl_mutex);
+    if (params->window && (window = find_window(params->window)))
+    {
+        memcpy(params->handle,window->token,sizeof(params->handle));
+        memcpy(app_id,window->app_id,sizeof(app_id));
+    }
+    params->handle[32] = 0;
+    if (!(params->err = request_error(27)) && params->handle[0] && (queue = wl_display_create_queue(display)) &&
+        (wrapper = wl_proxy_create_wrapper(manager)))
+    {
+        wl_proxy_set_queue((struct wl_proxy *)wrapper,queue);
+        if ((icon = wex_window_manager_v1_get_window_icon(wrapper,params->handle,params->size)))
+            wex_window_icon_v1_add_listener(icon,&icon_listener,&answer);
+        wl_proxy_wrapper_destroy(wrapper);
+    }
+    if (icon)
+    {
+        /* Not with wl_mutex held: the reader has announced that it will read, and needs the mutex to do so; until then the
+         * library lets nobody else read. wayland_stop waits for icon_calls. */
+        icon_calls++;
+        pthread_mutex_unlock(&wl_mutex);
+        wl_display_roundtrip_queue(display,queue);
+        pthread_mutex_lock(&wl_mutex);
+        if (!--icon_calls) pthread_cond_broadcast(&icon_cond);
+        wex_window_icon_v1_destroy(icon);
+    }
+    if (queue) wl_event_queue_destroy(queue);
+    pthread_mutex_unlock(&wl_mutex);
+    /* the icon of a program is no answer for a Windows program: the shell knows its files */
+    if (!params->width && wex_icon_file(answer.name,window ? app_id : NULL,params->size,params->file,sizeof(params->file))) params->err = ERROR_SUCCESS;
+    else if (!params->width && !params->err) params->err = ERROR_NOT_FOUND;
     return STATUS_SUCCESS;
 }
 static NTSTATUS wayland_binding(void *args)

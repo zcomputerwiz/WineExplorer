@@ -5,6 +5,7 @@
 # - All Programs: the pictures, the texts and the arrows of the folders have columns of their own, and nothing is cut off
 # - the classic Start menu with its big pictures: the same
 # - the desktop's and the taskbar's menu: the text starts behind the column of the check marks
+# - the Start panel is as wide as the DPI says
 # Then scripts/menu-bitmap-probe.c in 64 and 32 bit, with a style that draws menus: the places it measured on Windows 11.
 # The styles: plain (Wine's own aero, as a new prefix has it), Classic (none), Luna, AeroOpen, Fluent, HighContrastBlack.
 # W: the Wine build under test. STYLES, DPIS (default "96 144"), OUT, WINEPREFIX (made new, removed at the end).
@@ -49,7 +50,7 @@ for t in luna:Luna:Luna aero:AeroOpen:Aero fluent:Fluent:Fluent; do
     python3 "$SELF_DIR/../build_msstyles.py" "$themes/$src-open" "$dir/$folder/$name.msstyles" >"$OUT/build-$src.log" 2>&1 ||
         { echo "FAIL the $name style does not build"; exit 1; }
 done
-sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
+cp "$themes/AeroOpen.theme" "$dir/AeroOpen.theme"
 cp "$themes/Classic.theme" "$themes/Luna.theme" "$themes/HighContrastBlack.theme" "$dir/"
 (cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"
 timeout 60 ./server/wineserver -w

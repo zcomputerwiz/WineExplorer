@@ -133,6 +133,8 @@ typedef struct
     int band_margin;            /* above and below the buttons of a toolbar in the first row */
 } THEME_TASKBAR_SIZES;
 const THEME_TASKBAR_SIZES *theme_taskbar_sizes(void);   /* the present style's, up to date after theme_reload() */
+/* a measure given for 96 DPI at the DPI the program is shown at */
+static inline int theme_scale(int px) { return MulDiv(px, GetDpiForSystem(), USER_DEFAULT_SCREEN_DPI); }
 HTHEME theme_open(HWND hwnd, const WCHAR *classes); /* NULL when Windows Classic */
 BOOL theme_is_high_contrast(void);
 BOOL theme_readable(COLORREF text, COLORREF back);

@@ -65,7 +65,7 @@ themes=$SELF_DIR/../../src/resources/themes
 # not into the folder "aero" of Wine's own style: names differ in case only
 mkdir -p "$dir/AeroOpen"
 python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero.msstyles" >"$OUT/build-aero.log" 2>&1 || { echo "FAIL the Aero style does not build"; exit 1; }
-sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
+cp "$themes/AeroOpen.theme" "$dir/AeroOpen.theme"
 cp "$themes/Classic.theme" "$themes/HighContrastBlack.theme" "$dir/"
 (cat "$themes/Classic.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/WexModern.theme"
 mkdir -p "$dir/Fluent"; python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$dir/Fluent/Fluent.msstyles" >"$OUT/build-fluent.log" 2>&1 || { echo "FAIL the Fluent style does not build"; exit 1; }

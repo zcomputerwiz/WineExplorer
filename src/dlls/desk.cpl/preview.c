@@ -404,6 +404,17 @@ void preview_register_class(HINSTANCE instance)
     wc.hCursor=LoadCursorW(NULL,(LPCWSTR)IDC_ARROW); RegisterClassW(&wc);
 }
 void preview_unregister_class(HINSTANCE instance) { UnregisterClassW(PREVIEW_CLASS,instance); }
+/* A theme that names a visual style can only be applied when that style is installed: Royale's file is here for people who have it. */
+static BOOL style_missing(const WCHAR *theme)
+{
+    WCHAR value[MAX_PATH], style[MAX_PATH];
+
+    GetPrivateProfileStringW(L"VisualStyles", L"Path", L"", value, MAX_PATH, theme);
+    if (!value[0]) return FALSE;
+    preview_expand_path(value, style);
+    return GetFileAttributesW(style) == INVALID_FILE_ATTRIBUTES;
+}
+
 /* Installed theme discovery, shared by Themes and Appearance. */
 static int find_files(const WCHAR *folder,const WCHAR *extension,WCHAR paths[][MAX_PATH],int count,int limit,int depth)
 {
@@ -417,7 +428,8 @@ static int find_files(const WCHAR *folder,const WCHAR *extension,WCHAR paths[][M
         swprintf(path,MAX_PATH,L"%s\\%s",folder,fd.cFileName);
         if((fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) && depth<4 && !(fd.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))
             count=find_files(path,extension,paths,count,limit,depth+1);
-        else if(count<limit && !wcsicmp(PathFindExtensionW(path),extension)) lstrcpyW(paths[count++],path);
+        else if(count<limit && !wcsicmp(PathFindExtensionW(path),extension) &&
+                (wcsicmp(extension,L".theme") || !style_missing(path))) lstrcpyW(paths[count++],path);
     } while(count<limit && FindNextFileW(find,&fd));
     FindClose(find); return count;
 }

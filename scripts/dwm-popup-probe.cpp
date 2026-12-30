@@ -31,6 +31,11 @@
  *                                               without one (the window is shaped to the card)
  *   14 pixels below the card (300,394)          the orange, always
  * It writes C:\popup.log and says "popup ready" in it when the first frame is presented.
+ * Arguments (one or more words):
+ *   foreign    the child window and its target belong to a second process, as in Chromium, whose GPU process has them
+ *   late       the popup is on the screen before it becomes a sheet of glass
+ *   backdrop   the popup has GDI content, black (glass), and asks for a system backdrop (Mica), as WinUI's windows:
+ *              without desktop effects a flat colour, F3F3F3, which its child's transparent pixels show
  * Build: x86_64-w64-mingw32-g++ -municode -mwindows -o dwm-popup-probe.exe dwm-popup-probe.cpp
  *        -ld3d11 -ldxgi -ldcomp -luser32 -lgdi32 */
 
@@ -65,9 +70,17 @@ static void card_pixels( DWORD *pixels )
         }
 }
 
+static BOOL paint_glass;
+
 /* like Chromium's host window: it erases nothing and paints nothing (the DirectComposition target is its content) */
 static LRESULT CALLBACK sheet_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
+    if (msg == WM_ERASEBKGND && paint_glass)
+    {
+        RECT rect;
+        GetClientRect( hwnd, &rect );
+        FillRect( (HDC)wp, &rect, (HBRUSH)GetStockObject( BLACK_BRUSH ) );
+    }
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT)
     {
@@ -79,7 +92,8 @@ static LRESULT CALLBACK sheet_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
 
-int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
+/* the popup's client: a child window with the target, its frames */
+static int draw_client( HINSTANCE inst, HWND popup )
 {
     static DWORD pixels[POPUP_H * POPUP_W];
     WNDCLASSW wc = {};
@@ -93,44 +107,18 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     IDCompositionTarget *target = NULL;
     IDCompositionVisual *visual = NULL;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
-    HRESULT (WINAPI *extend)( HWND, const margins_t * );
     static const WCHAR *stop = L"C:\\popup.stop";
-    HWND backdrop, popup, child;
     DWORD deadline;
     BOOL ready = FALSE;
     HRESULT hr;
-    HMODULE dwmapi;
+    HWND child;
 
-    _wfreopen( L"C:\\popup.log", L"w", stdout );
     wc.hInstance     = inst;
-    wc.hbrBackground = CreateSolidBrush( RGB(255, 128, 0) );
-    wc.lpfnWndProc   = DefWindowProcW;
-    wc.lpszClassName = L"DwmPopupBackdrop";
-    RegisterClassW( &wc );
-    backdrop = CreateWindowExW( 0, wc.lpszClassName, L"Backdrop", WS_POPUP, 0, 0, 1024, 740, NULL, NULL, inst, NULL );
-    ShowWindow( backdrop, SW_SHOWNOACTIVATE );
-    UpdateWindow( backdrop );
-
-    wc.hbrBackground = NULL;
-    wc.lpfnWndProc   = sheet_proc;
-    wc.lpszClassName = L"DwmPopupSheet";
-    RegisterClassW( &wc );
     wc.lpfnWndProc   = DefWindowProcW;
     wc.lpszClassName = L"DwmPopupClient";
     RegisterClassW( &wc );
-    popup = CreateWindowExW( WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, L"DwmPopupSheet", L"Popup", WS_POPUP, 100, 100, POPUP_W, POPUP_H,
-                             NULL, NULL, inst, NULL );
     child = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP, L"DwmPopupClient", L"Client", WS_CHILD | WS_VISIBLE, 0, 0, POPUP_W, POPUP_H,
                              popup, NULL, inst, NULL );
-    /* the glass sheet: Chromium gives the whole window extended frame (margins of -1) */
-    dwmapi = LoadLibraryW( L"dwmapi.dll" );
-    extend = dwmapi ? (HRESULT (WINAPI *)( HWND, const margins_t * ))GetProcAddress( dwmapi, "DwmExtendFrameIntoClientArea" ) : NULL;
-    if (extend)
-    {
-        margins_t m = { -1, -1, -1, -1 };
-        printf( "DwmExtendFrameIntoClientArea hr %08lx\n", extend( popup, &m ) );
-    }
-    ShowWindow( popup, SW_SHOWNOACTIVATE );
 
     hr = D3D11CreateDevice( NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
                             D3D11_SDK_VERSION, &device, NULL, &context );
@@ -185,4 +173,81 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
         Sleep( 100 );
     }
     return 0;
+}
+
+int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
+{
+    WNDCLASSW wc = {};
+    HRESULT (WINAPI *extend)( HWND, const margins_t * );
+    HWND backdrop, popup;
+    HMODULE dwmapi;
+
+    if (!wcsncmp( cmdline, L"client ", 7 ))
+    {
+        _wfreopen( L"C:\\popup.log", L"a", stdout );
+        return draw_client( inst, (HWND)(ULONG_PTR)wcstoul( cmdline + 7, NULL, 16 ) );
+    }
+    _wfreopen( L"C:\\popup.log", L"w", stdout );
+    wc.hInstance     = inst;
+    wc.hbrBackground = CreateSolidBrush( RGB(255, 128, 0) );
+    wc.lpfnWndProc   = DefWindowProcW;
+    wc.lpszClassName = L"DwmPopupBackdrop";
+    RegisterClassW( &wc );
+    backdrop = CreateWindowExW( 0, wc.lpszClassName, L"Backdrop", WS_POPUP, 0, 0, 1024, 740, NULL, NULL, inst, NULL );
+    ShowWindow( backdrop, SW_SHOWNOACTIVATE );
+    UpdateWindow( backdrop );
+
+    wc.hbrBackground = NULL;
+    wc.lpfnWndProc   = sheet_proc;
+    wc.lpszClassName = L"DwmPopupSheet";
+    RegisterClassW( &wc );
+    paint_glass = wcsstr( cmdline, L"backdrop" ) != NULL;
+    popup = CreateWindowExW( WS_EX_TOOLWINDOW | (paint_glass ? 0 : WS_EX_NOREDIRECTIONBITMAP), L"DwmPopupSheet", L"Popup", WS_POPUP, 100, 100, POPUP_W, POPUP_H,
+                             NULL, NULL, inst, NULL );
+    /* the glass sheet: Chromium gives the whole window extended frame (margins of -1) */
+    dwmapi = LoadLibraryW( L"dwmapi.dll" );
+    extend = dwmapi ? (HRESULT (WINAPI *)( HWND, const margins_t * ))GetProcAddress( dwmapi, "DwmExtendFrameIntoClientArea" ) : NULL;
+    if (extend)
+    {
+        margins_t m = { -1, -1, -1, -1 };
+
+        if (wcsstr( cmdline, L"late" ))
+        {
+            MSG msg;
+            DWORD end = GetTickCount() + 500;
+
+            ShowWindow( popup, SW_SHOWNOACTIVATE );
+            while (GetTickCount() < end)
+            {
+                while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+                Sleep( 10 );
+            }
+        }
+        printf( "DwmExtendFrameIntoClientArea hr %08lx\n", extend( popup, &m ) );
+        if (paint_glass)
+        {
+            HRESULT (WINAPI *set)( HWND, DWORD, const void *, DWORD ) =
+                    (HRESULT (WINAPI *)( HWND, DWORD, const void *, DWORD ))GetProcAddress( dwmapi, "DwmSetWindowAttribute" );
+            DWORD type = 2;   /* DWMSBT_MAINWINDOW */
+            if (set) printf( "DWMWA_SYSTEMBACKDROP_TYPE hr %08lx\n", set( popup, 38, &type, sizeof(type) ) );
+        }
+    }
+    ShowWindow( popup, SW_SHOWNOACTIVATE );
+    fflush( stdout );
+
+    if (wcsstr( cmdline, L"foreign" ))
+    {
+        WCHAR path[MAX_PATH], args[MAX_PATH + 40];
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        MSG msg;
+
+        GetModuleFileNameW( NULL, path, MAX_PATH );
+        wsprintfW( args, L"\"%s\" client %x", path, (UINT)(ULONG_PTR)popup );
+        if (!CreateProcessW( path, args, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return 1;
+        while (MsgWaitForMultipleObjects( 1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT ) == WAIT_OBJECT_0 + 1)
+            while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        return 0;
+    }
+    return draw_client( inst, popup );
 }

@@ -12,7 +12,7 @@
 RC=0
 BACKEND=${BACKEND:-wayland}
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 WINEPREFIX=${WINEPREFIX:-/root/fc-pfx-$BACKEND}
 PROBE=${PROBE:-/root/dwm-flush-probe.exe}
 OUT=${OUT:-/root/fc-out-$BACKEND}

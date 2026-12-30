@@ -18,6 +18,7 @@
 #include "volumetray.h"
 #include "powertray.h"
 #include "updatetray.h"
+#include "drivetray.h"
 
 static const CLSID clsid_systray =
     {0x35cec8a3, 0x2be6, 0x11d2, {0x87,0x73,0x92,0xe2,0x20,0x52,0x41,0x53}};
@@ -56,6 +57,7 @@ static HRESULT stop_service(struct tray_service *service)
     service->started = FALSE;
     if (!--users)
     {
+        drivetray_shutdown();
         updatetray_shutdown();
         powertray_shutdown();
         volumetray_shutdown();
@@ -112,8 +114,9 @@ static HRESULT WINAPI service_exec(IOleCommandTarget *iface, const GUID *group, 
     if (!users)
     {
         service_thread = GetCurrentThreadId();
-        if (!volumetray_init(NULL) || !powertray_init(NULL) || !updatetray_init(NULL))
+        if (!volumetray_init(NULL) || !powertray_init(NULL) || !updatetray_init(NULL) || !drivetray_init())
         {
+            drivetray_shutdown();
             updatetray_shutdown();
             volumetray_shutdown();
             powertray_shutdown();

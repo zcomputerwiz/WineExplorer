@@ -101,40 +101,36 @@ failed:
     if (gio) dlclose( gio );
 }
 
-/* a PNG for an icon name from the hicolor theme or pixmaps (no SVG renderer here) */
-static BOOL find_icon( const char *icon, char *path, size_t size )
+/* The file of an icon: by its name, else that of the program whose windows have this id (the name of its desktop entry, or
+ * nearly that: some have capitals in one of the two only) */
+BOOL wex_icon_file( const char *icon, const char *app_id, int icon_size, char *path, size_t size )
 {
-    static const char *const sizes[] = { "48x48", "32x32", "64x64", "128x128", "256x256", "24x24", "16x16" };
-    const char *home = getenv( "HOME" ), *bases[2];
-    char name[256];
-    unsigned int i, j;
-    size_t len;
+    char id[300], *p;
+    int pass;
 
-    if (!icon || !*icon) return FALSE;
-    if (!strncmp( icon, ". GThemedIcon ", 14 ))   /* several names: the first one */
+    if (wex_find_png_icon( icon, icon_size, path, size )) return TRUE;
+    if (!app_id || !*app_id || strlen( app_id ) >= 256 || strchr( app_id, '/' )) return FALSE;
+    pthread_once( &once, load_gio );
+    for (pass = 0; pass < 2; pass++)
     {
-        snprintf( name, sizeof(name), "%s", icon + 14 );
-        name[strcspn( name, " " )] = 0;
-    }
-    else snprintf( name, sizeof(name), "%s", icon );
-    if (name[0] == '/')
-    {
-        len = strlen( name );
-        if (len < 4 || strcmp( name + len - 4, ".png" ) || access( name, R_OK )) return FALSE;
-        snprintf( path, size, "%s", name );
-        return TRUE;
-    }
-    bases[0] = home ? home : "";
-    bases[1] = "";
-    for (j = 0; j < 2; j++)
-        for (i = 0; i < ARRAYSIZE(sizes); i++)
+        void *app;
+
+        snprintf( id, sizeof(id), "%s", app_id );
+        if (pass) for (p = id; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 'a' - 'A';
+        if (wex_find_png_icon( id, icon_size, path, size )) return TRUE;
+        strcat( id, ".desktop" );
+        if (loaded && (app = p_g_desktop_app_info_new( id )))
         {
-            snprintf( path, size, "%s%s/icons/hicolor/%s/apps/%s.png", bases[j],
-                      j ? "/usr/share" : "/.local/share", sizes[i], name );
-            if (!access( path, R_OK )) return TRUE;
+            void *object = p_g_app_info_get_icon( app );
+            char *name = object ? p_g_icon_to_string( object ) : NULL;
+            BOOL found = wex_find_png_icon( name, icon_size, path, size );
+
+            if (name) p_g_free( name );
+            p_g_object_unref( app );
+            if (found) return TRUE;
         }
-    snprintf( path, size, "/usr/share/pixmaps/%s.png", name );
-    return !access( path, R_OK );
+    }
+    return FALSE;
 }
 
 static void append_field( char **out, char *end, const char *text, char separator )
@@ -147,11 +143,11 @@ static void append_field( char **out, char *end, const char *text, char separato
     if (*out < end) *(*out)++ = separator;
 }
 
-/* One line per program: id, name, comment, categories, icon file (UTF-8, tab separated) */
+/* One line per program: id, name, comment, categories, icon as WexIconFile wants it (UTF-8, tab separated) */
 NTSTATUS apps_list( void *args )
 {
     struct apps_list_params *params = args;
-    char *buffer = (char *)(ULONG_PTR)params->buffer, *out, *end, line[8192], icon_path[1024];
+    char *buffer = (char *)(ULONG_PTR)params->buffer, *out, *end, line[8192];
     GList *apps, *entry;
     size_t needed = 1;
 
@@ -177,7 +173,7 @@ NTSTATUS apps_list( void *args )
             append_field( &out, end - 3, p_g_app_info_get_display_name( app ), '\t' );
             append_field( &out, end - 2, p_g_app_info_get_description( app ), '\t' );
             append_field( &out, end - 1, p_g_desktop_app_info_get_categories( app ), '\t' );
-            append_field( &out, end, find_icon( icon_name, icon_path, sizeof(icon_path) ) ? icon_path : "", '\n' );
+            append_field( &out, end, icon_name ? icon_name : "", '\n' );
             if (buffer && needed - 1 + (out - line) < params->size) memcpy( buffer + needed - 1, line, out - line );
             needed += out - line;
             if (icon_name) p_g_free( icon_name );

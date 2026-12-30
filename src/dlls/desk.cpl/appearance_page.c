@@ -831,6 +831,15 @@ static void fill_choices(HWND hwnd, BOOL reset)
     update_preview(hwnd);
 }
 
+/* Wine brings a style of its own, "aero", which none of our themes uses: beside our Aero it looked like a second one */
+static BOOL is_wine_style(const WCHAR *path)
+{
+    WCHAR own[MAX_PATH];
+
+    preview_expand_path(L"%ResourceDir%\\Themes\\aero\\aero.msstyles", own);
+    return !wcsicmp(path, own);
+}
+
 static void refresh_styles(HWND hwnd)
 {
     WCHAR paths[MAX_STYLES][MAX_PATH],name[MAX_PATH],value[MAX_PATH]; int n,i,selected=pending.theme_path[0]?-1:0;
@@ -843,6 +852,7 @@ static void refresh_styles(HWND hwnd)
         THEME_NAMES check;
         ENUM_CHOICE enumerate=(ENUM_CHOICE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"),MAKEINTRESOURCEA(9));
         if(!enumerate || FAILED(enumerate(paths[i],NULL,0,&check))) continue;
+        if(is_wine_style(paths[i]) && wcsicmp(paths[i],pending.theme_path)) continue;
         lstrcpyW(styles[style_count],paths[i]);
         lstrcpyW(name,PathFindFileNameW(paths[i])); PathRemoveExtensionW(name);
         if(!wcsicmp(name,L"Luna")) lstrcpyW(name,L"Windows XP style");

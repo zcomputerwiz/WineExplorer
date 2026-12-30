@@ -6,6 +6,57 @@ has finished or left open. Master has rounds 1 to 12 and the Wine 11.23 merge (r
 rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows are `BGFX-<n>`, its own series
 (KNOWN_BUGS, "Numbering"), so it needs no more ranges.
 
+## Round 13 (2026-12-28, for a batch): Chromium's pictures on X11, the Start menu behind windows
+
+- Findings of the first installation on a real computer. Rows BGFX-13, BGFX-14 (fixed) and BGFX-15 (open, low) in KNOWN_BUGS; BNPAD-15 is fixed by the same change.
+- Branches, both from batch 1277 (their commits are on origin as part of `claude/dcomp-gpu-clip`): Wine `claude/x11-chromium-pictures` 4f2bdbf0 (from 338216cb, six commits), WineExplorer
+  `claude/x11-chromium-pictures` (from bd16e735: documents, `x11-start-menu-front.sh`, two probes). No protocol change. `wined3d.h` and `gdi_driver.h` change:
+  wined3d, dxgi, win32u and the drivers have to be built together.
+- To be looked at on the real computer with the batch that has it: Edge while it is resized, with and without effects; a window dragged over Edge without
+  effects (the empty blocks did not come up in the lab); parts of pages that came only under the pointer.
+- Lab: wexgpo3 `/root/b13` (build layers over `/root/m77`, results), WineExplorer-FX `/opt/b13-old`, `/opt/b13-new` with their prefixes, and an X server package.
+- On top of these, for the same batch or a later one: Wine `claude/dcomp-gpu-clip` fd672dd7 (three commits on 4f2bdbf0) and WineExplorer `claude/dcomp-gpu-clip`, both pushed on 2026-12-28. Rows
+  BGFX-16 and BGFX-17 (Copilot's slow drawing). Only wined3d changes. Owed: Wayland, and Copilot on the real computer. If it is still slow there without
+  desktop effects, look first at the read-back for the shape (`dcomp_shape_region`).
+- On top of that: Wine `claude/x11-layered-shadow` d1feda3d and WineExplorer `claude/x11-layered-shadow`: BGFX-15 (only winex11 changes).
+- On top of that: Wine `claude/custom-frame-edges` 5410a1e7 (dwmapi, uxtheme) and WineExplorer `claude/custom-frame-edges`: BGFX-18 and BGFX-19.
+- On top of that: Wine `claude/resize-stale-frame` b5ec8a00 (BGFX-20; win32u, opengl32 and the drivers have to be built together) and WineExplorer `claude/theme-fixes`: the Aero taskbar and the lists of Display
+  Properties (BGFX-21, 22, 23). The Aero style is installed into `Themes/AeroOpen` now; a machine root that was updated keeps the old folder `Aero`. Next free row BGFX-35.
+- On top of that (2026-12-29), stacked in this order: Wine `claude/video-memory-size` (BXAML-154), `claude/wayland-screen-capture` (BINT-180), `claude/hook-alt-flag` (BGFX-25), `claude/hook-key-order` (BGFX-26); WineExplorer
+  `claude/wayland-screen-read` (Print Screen, BGFX-24, and the tests). The last branch of each has all of them. No protocol change; the server, win32u and winewayland change.
+- On top of that: Wine `claude/wayland-cursor-position`, WineExplorer and **wexcomp** branches of the same name (BINT-129; `wex_window_manager_v1` 25, so wexcomp has to be pinned to it; old and new work together).
+- On top of that: WineExplorer `claude/restore-keeps-size` (BINT-64, BXSRV-15; the shell and the session scripts, no change to Wine or wexcomp).
+- On top of that: Wine, WineExplorer and wexcomp `claude/taskbar-in-topmost-stack` (BINT-66; `wex_window_manager_v1` 26, Wine and wexcomp in the same batch).
+- On top of that: Wine `claude/new-surface-keeps-picture` (BINT-71) and `claude/maximized-frame-one-monitor` (BINT-82); WineExplorer `claude/maximized-frame-one-monitor`.
+- On top of that: WineExplorer `claude/luna-caption-corners` (BGFX-27; only the style) and `claude/shell-follows-dpi` (BINT-143, BINT-146; wexres, wexshell and wexbrowse have to be built together).
+- On top of that: wexcomp, WineExplorer and Wine `claude/window-icons` (BGFX-28; `wex_window_manager_v1` 27; Wine has only the copy of the protocol file). wexcomp needs wayland-protocols 1.37 to build.
+- On top of that: Wine and WineExplorer `claude/copilot-start` (BGFX-30, BGFX-31; wined3d, the server, and a new file of the session package, `/etc/security/limits.d/90-wineexplorer.conf`). To be looked at on an
+  installed machine: `ps -o ni,comm -C wineserver` gives -11 in a user's session (`session0-guest.sh`, `server_priority`).
+- On top of that: Wine and WineExplorer `claude/wayland-popup-shadows` (BGFX-32, BGFX-33; `gdi_driver.h` changes: win32u and the drivers have to be built together). To be looked at on the real computer in the Wayland session: Edge, Ctrl+D.
+- On top of that: Wine and WineExplorer `claude/island-repaint` (BGFX-34, BXAML-72; win32u, wined3d and dxgi have to be built together). To be looked at on the real computer in the X11 session, with desktop effects: Calculator, Edge and Copilot minimized and restored.
+- On top of that: Wine and WineExplorer `claude/wayland-configure-order` (BGFX-35, BGFX-36, BGFX-37: a program ended by the compositor, a desktop that stood still after a change of the display mode, both on Wayland; BINT-193 from `claude/wayland-frame-clock`, merged). To be looked at on the real computer in the Wayland session: a game or program that changes the resolution.
+- On top of that (2026-12-29): Wine `claude/one-composition` (OS-211, BGFX-38: one composition for a frame, no freeze when two threads change a window; `gdi_driver.h` 113: win32u and the drivers together, wined3d and dxgi together) and
+  Wine `claude/file-operation-admin` (has `claude/file-operation-errors`; BGFX-40, 41, 42, 44, OS-212, BXSRV-30: shell32, comctl32, wininet, the server; BGFX-44 was a loss of data), which do not touch each other; WineExplorer `claude/file-operation-admin` (has `claude/desktop-file-actions`; BGFX-39: wexshell; the new program `wexfileop.exe`, which has to be in the same batch as the Wine part). To be looked at on the real computer: `scripts/frame-cost-probe.cpp`
+  (a double click) once more in both sessions, a file dragged from the desktop to a folder and to another drive.
+- On top of that: Wine and WineExplorer `claude/glass-on-gpu` (OS-211 step 4: glass top-level windows by the GPU; wined3d, the drivers and win32u together). To be looked at on the real computer: menus and flyouts of WinUI in both sessions, and the frame cost probe's `glass` line.
+- On top of that (2026-12-30): Wine `claude/signature-checks` (crypt32, wintrust) and WineExplorer `claude/program-signing` (OS-215: our programs are signed when the packages are made, the administrator's prompt names them). Into the same batch, and soon.
+  The machine that makes the images needs the test key (`PROGRAM_SIGNING.md`; it is on wexgpo2, `/root/wineexplorer-signing`) and the package `osslsigncode`; with `WEX_SIGN_REQUIRED=1` a missing key stops the packaging.
+- On top of that (2026-12-30): Wine `claude/copy-progress` (has `claude/file-operation-admin`; OS-214; ntdll, wow64 and kernelbase together: a new system call) and WineExplorer `claude/copy-progress`. To be looked at on the real computer: a large file to a USB stick, cancelled, and one that is pulled out meanwhile.
+  Added the same day: folder windows work on while they copy (OS-217), copies of many files 9 to 19 times faster (OS-218), BGFX-45 to 48, the clips of the progress window, the shell's part of OS-213. wexbrowse and wexshell have to be in the same batch
+  as shell32 (without them it works as before, in the foreground). To be looked at on the real computer: a folder window closed during a copy; a file dragged out of an archive program onto the desktop; Ctrl and a drag in the Wayland session.
+- On top of that (2026-12-30): Wine and WineExplorer `claude/usb-drives` (has `claude/copy-progress`; OS-219, 220, 222, 223, BGFX-49, 50): USB sticks, a Recycle Bin on each disk, thumbnails in the background, icons of Linux programs. mountmgr.sys, shell32, stobject, wexbrowse, wexhost and wexshell in the same batch
+  (`ddk/mountmgr.h` changes), and the image needs `udisks2`, `exfatprogs` and `ntfs-3g` (in the package list; an installed computer gets them by `apt`). To be looked at on the real computer: a stick plugged in, ejected and pulled out, formatted; a disc; a card reader.
+- On top of that (2026-12-30): Wine and WineExplorer `claude/internal-disks` (OS-226): disks inside the computer are mounted at the start by a service of the session package, and have letters that stay. To be looked at on the real computer: a second disk, and one with another Windows.
+- **Heads that have everything of round 13:** `claude/glass-on-gpu` (has `claude/one-composition`), `claude/internal-disks` (has `claude/usb-drives` and `claude/copy-progress`) and `claude/signature-checks` in Wine, `claude/internal-disks` (has `claude/usb-drives`, `claude/copy-progress` and `claude/program-signing`) in WineExplorer, `claude/window-icons` in wexcomp. Next free row BGFX-51. New and old shell and compositor work together (tried), without the icons.
+- **Numbers of open steps:** OS-211 and OS-212 were OS-187 and OS-188 in commit messages up to 2026-12-29; other branches had used those two and all up to OS-210 already. Look at all branches before you take one
+  (`git grep` over `git for-each-ref`). The next free one is OS-227.
+- **Not to be forgotten, from the work on file operations:** OS-213 (an administrator's password for standard users), OS-214 (progress window and cancel), OS-215 ("Unknown publisher" for our own programs), and BGFX-43 (F7 after a long time; waits for a journal).
+- Open of what was looked at: BINT-133 (only with a test hook and `waylanddpi`), BINT-131; X11: a program in place of the shell is not started again when it ends (BXSRV-15).
+- The owner wants Wayland to become the default session in time (2026-12-29): its bugs are worked on with the X11 ones, and what both sessions need is written once, in shared code.
+- Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and
+  `wayland-mouse-resize.sh` fail on 1277 itself. Copilot's blank starts: BGFX-31.
+- The state below is that of 2026-12-05. Its worktree `WE-b231` is gone.
+
 ## State for returning agents (2026-12-05)
 
 - Pins: Wine `development` ca2accdb (BGFX-5 pbuffer fix on top of 9bda22f9: Wine 11.23, opaque layers, BGFX-8/9),

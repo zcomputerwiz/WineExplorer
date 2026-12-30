@@ -80,6 +80,19 @@ DWORD WINAPI WexReleaseGet( WEX_RELEASE *info )
     return params.err;
 }
 
+DWORD WINAPI WexIconFile( const char *icon, DWORD size, char *file, DWORD count )
+{
+    struct icon_file_params params = {0};
+    if (!icon || !file || strlen( icon ) >= sizeof(params.icon)) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    strcpy( params.icon, icon );
+    params.size = size;
+    WEXHOST_CALL( icon_file, &params );
+    if (!params.err && strlen( params.file ) >= count) params.err = ERROR_MORE_DATA;
+    if (!params.err) strcpy( file, params.file );
+    return params.err;
+}
+
 DWORD WINAPI WexAppsLaunch( const WCHAR *id )
 {
     struct apps_launch_params params = {0};
@@ -1845,20 +1858,27 @@ DWORD WINAPI WexWmGetTitle( UINT64 window, WCHAR *title, DWORD count )
     return params.err;
 }
 
-DWORD WINAPI WexWmGetIcon( UINT64 window, DWORD size, DWORD *pixels, DWORD max, DWORD *width, DWORD *height )
+DWORD WINAPI WexWmGetIcon( HWND hwnd, UINT64 window, DWORD size, WEX_ICON *icon )
 {
     struct wm_get_icon_params params;
+    struct wm_apply_effects_params identity = { 0 };
 
-    if (!pixels || !width || !height) return ERROR_INVALID_PARAMETER;
+    if (!icon || !icon->pixels) return ERROR_INVALID_PARAMETER;
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     memset( &params, 0, sizeof(params) );
-    params.window = window;
+    if (!(params.window = window))
+    {
+        if (!effect_identity( hwnd, WEX_WM_BACKEND_AUTO, &identity )) return ERROR_NOT_READY;
+        params.window = identity.window;
+        lstrcpynA( params.handle, identity.handle, sizeof(params.handle) );
+    }
     params.size = size;
-    params.pixels = (ULONG_PTR)pixels;
-    params.max = max;
+    params.pixels = (ULONG_PTR)icon->pixels;
+    params.max = icon->max;
     WEXHOST_CALL( wm_get_icon, &params );
-    *width = params.width;
-    *height = params.height;
+    icon->width = params.width;
+    icon->height = params.height;
+    memcpy( icon->file, params.file, sizeof(icon->file) );
     return params.err;
 }
 

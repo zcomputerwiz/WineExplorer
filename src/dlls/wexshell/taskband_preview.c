@@ -33,6 +33,7 @@
 #include <wexhost.h>
 #include "wine/dwm_protocol.h"
 #include "taskband.h"
+#include "module.h"
 #include "wexsafemode.h"
 #include "shell_dpi.h"
 

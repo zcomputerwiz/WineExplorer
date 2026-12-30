@@ -97,6 +97,11 @@ libblkid1
 e2fsprogs
 dosfstools
 fdisk
+# USB sticks and other disks that are plugged in (mountmgr.sys): mounted, ejected, formatted and checked by UDisks2, with the
+# file systems of Windows. Without udisks2 a stick has no drive letter.
+udisks2
+exfatprogs
+ntfs-3g
 mdadm
 nvme-cli
 # Vintner Boot builds its BIOS core image with grub-mkimage, from its own modules (docs/VINTNER_BOOT.md). No stock

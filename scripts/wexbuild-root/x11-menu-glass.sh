@@ -41,7 +41,7 @@ themes=$SELF_DIR/../../src/resources/themes
 mkdir -p "$dir/AeroOpen"
 python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero.msstyles" >"$OUT/build-aero.log" 2>&1 ||
     { echo "FAIL the Aero style does not build"; exit 1; }
-sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
+cp "$themes/AeroOpen.theme" "$dir/AeroOpen.theme"
 (timeout 60 ./wine explorer.exe '/theme:C:\windows\Resources\Themes\AeroOpen.theme' >/dev/null 2>&1 &); sleep 10
 (timeout 60 ./wine "$OUT/menu-glass.exe" 30 >/dev/null 2>&1 &); sleep 5
 import -window root "$OUT/menu.png"

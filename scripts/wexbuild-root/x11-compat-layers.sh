@@ -55,7 +55,7 @@ if [[ $PARTS = *" aero "* ]]; then
     dir=$WINEPREFIX/drive_c/windows/Resources/Themes; [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes
     themes=$SELF_DIR/../../src/resources/themes; mkdir -p "$dir/AeroOpen"   # (not "aero", Wine's own style)
     python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero.msstyles" >"$OUT/build-aero.log" 2>&1 || { echo "FAIL the Aero style does not build"; exit 1; }
-    sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
+    cp "$themes/AeroOpen.theme" "$dir/AeroOpen.theme"
 fi
 timeout 60 ./server/wineserver -w
 (timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)

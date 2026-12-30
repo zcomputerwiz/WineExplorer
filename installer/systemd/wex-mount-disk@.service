@@ -1,0 +1,21 @@
+# A disk inside the computer (wex-mount-disk), started by 90-wineexplorer-disks.rules
+[Unit]
+Description=Mount the disk %I
+BindsTo=dev-%i.device
+# swapon takes away the mark of a hibernation of this system that was not woken up
+After=dev-%i.device local-fs.target systemd-remount-fs.service swap.target
+# so that it is unmounted when nobody is logged on any more
+Before=systemd-user-sessions.service
+Conflicts=umount.target
+Before=umount.target
+# not while Setup runs from the CD: it changes the disks
+ConditionPathExists=!/run/live
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/wineexplorer/wex-mount-disk mount %i
+ExecStop=/usr/local/libexec/wineexplorer/wex-mount-disk unmount %i
+# the logon waits for it
+TimeoutStartSec=30

@@ -18,6 +18,7 @@ SOURCES = \
 	lease.c \
 	hardware.c \
 	hostwatch.c \
+	icons.c \
 	idle.c \
 	password.c \
 	shellkeys.c \

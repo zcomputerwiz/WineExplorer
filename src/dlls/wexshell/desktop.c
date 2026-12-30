@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <ntuser.h>
 #include <wexhost.h>
 #include <wexshell.h>
@@ -110,6 +111,56 @@ static void CALLBACK composition_shadow_event( HWINEVENTHOOK hook, DWORD event, 
 }
 
 #define IDHK_TASKLIST 1   /* Ctrl+Esc on the shell window */
+#define IDHK_SNAPSHOT 2   /* only to ask whether Print Screen is another program's */
+#define WM_SNAPSHOT (WM_APP + 0x61)   /* to the desktop window; wParam: only the active window, lParam: the MOD_ flags */
+
+/* Print Screen puts a picture of all monitors on the clipboard, with Alt one of the active window as it is seen */
+static void snapshot( BOOL active, UINT modifiers )
+{
+    RECT rect, screen;
+    HDC hdc, mem;
+    HBITMAP bitmap;
+    BOOL done;
+
+    /* a program that took the key gets it alone */
+    if (!RegisterHotKey( shell_desktop, IDHK_SNAPSHOT, modifiers, VK_SNAPSHOT )) return;
+    UnregisterHotKey( shell_desktop, IDHK_SNAPSHOT );
+
+    SetRect( &screen, 0, 0, GetSystemMetrics( SM_CXVIRTUALSCREEN ), GetSystemMetrics( SM_CYVIRTUALSCREEN ) );
+    OffsetRect( &screen, GetSystemMetrics( SM_XVIRTUALSCREEN ), GetSystemMetrics( SM_YVIRTUALSCREEN ) );
+    rect = screen;
+    if (active)
+    {
+        HWND hwnd = GetForegroundWindow();
+        MONITORINFO info = { sizeof(info) };
+
+        if (!hwnd) return;
+        if (FAILED(DwmGetWindowAttribute( hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect) )) &&
+            !GetWindowRect( hwnd, &rect )) return;
+        /* a maximized window's frame lies outside its monitor */
+        if (IsZoomed( hwnd ) && GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &info ))
+            screen = info.rcMonitor;
+        if (!IntersectRect( &rect, &rect, &screen )) return;
+    }
+
+    hdc = GetDC( NULL );
+    mem = CreateCompatibleDC( hdc );
+    if ((bitmap = CreateCompatibleBitmap( hdc, rect.right - rect.left, rect.bottom - rect.top )))
+    {
+        HGDIOBJ old = SelectObject( mem, bitmap );
+        done = BitBlt( mem, 0, 0, rect.right - rect.left, rect.bottom - rect.top, hdc, rect.left, rect.top, SRCCOPY );
+        SelectObject( mem, old );
+        if (done && OpenClipboard( shell_desktop ))
+        {
+            EmptyClipboard();
+            if (SetClipboardData( CF_BITMAP, bitmap )) bitmap = NULL;
+            CloseClipboard();
+        }
+        if (bitmap) DeleteObject( bitmap );
+    }
+    DeleteDC( mem );
+    ReleaseDC( NULL, hdc );
+}
 
 static WNDPROC desktop_orig_wndproc;
 
@@ -124,6 +175,10 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
         if (!composition_running) return 0;
         composition_stop( TRUE );
         composition_failed( wp );
+        return 0;
+
+    case WM_SNAPSHOT:
+        snapshot( wp, lp );
         return 0;
 
     case WM_SYSCOMMAND:
@@ -251,6 +306,20 @@ static LRESULT CALLBACK winkey_hook( int code, WPARAM wp, LPARAM lp )
         BOOL down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
 
         pointer_rings_key( kb->vkCode, down );
+
+        if (kb->vkCode == VK_SNAPSHOT)
+        {
+            static BOOL held;
+
+            if (down && !held)
+            {
+                BOOL alt = !!(kb->flags & LLKHF_ALTDOWN);
+                UINT modifiers = (alt ? MOD_ALT : 0) | (GetAsyncKeyState( VK_CONTROL ) < 0 ? MOD_CONTROL : 0) |
+                                 (GetAsyncKeyState( VK_SHIFT ) < 0 ? MOD_SHIFT : 0) | (win_down ? MOD_WIN : 0);
+                PostMessageW( shell_hwnd, WM_SNAPSHOT, alt, modifiers );
+            }
+            held = down;
+        }
 
         /* Alt+Tab: the switcher takes Tab and its navigation keys */
         if (alttab_key( kb->vkCode, down )) return 1;

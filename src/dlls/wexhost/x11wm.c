@@ -77,7 +77,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XDestroyWindow) FUNC(XMapWindow) FUNC(XReparentWindow) FUNC(XMoveResizeWindow) FUNC(XConfigureWindow) \
     FUNC(XSetWindowBackgroundPixmap) FUNC(XChangeSaveSet) FUNC(XSetInputFocus) FUNC(XGetInputFocus) FUNC(XSendEvent) FUNC(XKillClient) \
     FUNC(XGrabButton) FUNC(XUngrabButton) FUNC(XGrabKey) FUNC(XUngrabKey) FUNC(XAllowEvents) \
-    FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
+    FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetClassHint) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
     FUNC(XLookupKeysym) FUNC(XGrabPointer) FUNC(XUngrabPointer) FUNC(XCreateFontCursor) FUNC(XFreeCursor) \
     FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard) FUNC(XCreateWindow)
@@ -1466,7 +1466,11 @@ NTSTATUS x11_wm_get_icon( void *args )
     struct wm_get_icon_params *params = args;
     unsigned long *data, count, pos, best = 0, best_size = 0, size;
     DWORD *pixels = (DWORD *)(ULONG_PTR)params->pixels, i;
+    char name[256] = "", class[256] = "";
+    XClassHint hint = { 0 };
 
+    params->width = params->height = 0;
+    params->file[0] = 0;
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
     params->err = ERROR_NOT_FOUND;
     /* width, height, then width * height ARGB pixels, for each size */
@@ -1496,7 +1500,17 @@ NTSTATUS x11_wm_get_icon( void *args )
         }
     }
     if (data) pXFree( data );
+    if (!best_size && pXGetClassHint( display, params->window, &hint ))
+    {
+        snprintf( name, sizeof(name), "%s", hint.res_name ? hint.res_name : "" );
+        snprintf( class, sizeof(class), "%s", hint.res_class ? hint.res_class : "" );
+        if (hint.res_name) pXFree( hint.res_name );
+        if (hint.res_class) pXFree( hint.res_class );
+    }
     end_call();
+    /* xterm and others bring no picture: that of their menu entry */
+    if (!best_size && (wex_icon_file( NULL, class, params->size, params->file, sizeof(params->file) ) ||
+                       wex_icon_file( NULL, name, params->size, params->file, sizeof(params->file) ))) params->err = ERROR_SUCCESS;
     return STATUS_SUCCESS;
 }
 

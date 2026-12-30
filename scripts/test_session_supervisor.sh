@@ -39,6 +39,24 @@ winlogon_reg() {   # winlogon_reg LINE: a system.reg whose Winlogon key has LINE
     printf 'WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon] 1\n%s\n' "$1" > "$WINEPREFIX/system.reg"
 }
 
+# Shell: explorer.exe when absent, else a command line
+shell_is() {   # shell_is BASE WORD...
+    local base=$1; shift
+    wex_read_shell >/dev/null
+    [ "$SHELL_BASE" = "$base" ] && [ "$(printf '<%s>' "${SHELL_WORDS[@]}")" = "$(printf '<%s>' "$@")" ] ||
+        fail "Shell: $SHELL_BASE $(printf '<%s>' "${SHELL_WORDS[@]}"), expected $base $(printf '<%s>' "$@")"
+}
+rm -f "$WINEPREFIX/system.reg"
+shell_is explorer.exe explorer.exe
+winlogon_reg '"Shell"="Explorer.exe"'
+shell_is explorer.exe Explorer.exe
+winlogon_reg '"Shell"="C:\\kiosk\\new menu.exe"'
+shell_is 'new menu.exe' 'C:\kiosk\new menu.exe'
+winlogon_reg '"Shell"="C:\\kiosk\\k.exe /full C:\\new.txt"'
+shell_is k.exe 'C:\kiosk\k.exe' /full 'C:\new.txt'
+winlogon_reg '"Shell"="\"C:\\Program Files\\K.exe\" /page \"a b\""'
+shell_is k.exe 'C:\Program Files\K.exe' /page 'a b'
+
 # AutoRestartShell: 1 when absent, the DWORD otherwise
 rm -f "$WINEPREFIX/system.reg"
 [ "$(wex_auto_restart_shell)" = 1 ] || fail 'no system.reg: AutoRestartShell is not 1'

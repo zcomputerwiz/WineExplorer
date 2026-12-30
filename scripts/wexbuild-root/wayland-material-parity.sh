@@ -11,7 +11,7 @@
 RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 WINEPREFIX=${WINEPREFIX:-/root/wmp-pfx}
 PROBE=${PROBE:-/root/dwm-material-parity-probe.exe}
 OUT=${OUT:-/root/wmp-out}

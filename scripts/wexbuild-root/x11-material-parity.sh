@@ -11,12 +11,13 @@
 # probe and the output directory; BG is the desktop colour (default 3a6ea5).
 RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 WINEPREFIX=${WINEPREFIX:-/root/mp-pfx}
 PROBE=${PROBE:-/root/dwm-material-parity-probe.exe}
 OUT=${OUT:-/root/mp-out}
 BG=${BG:-3a6ea5}
 TOL=${TOL:-6}
+CHECK_MODE=${CHECK_MODE-blend}   # the X11 composer draws Mica and Acrylic with the luminosity and colour blend; CHECK_MODE= checks the plain tints
 export DISPLAY=:97 WINEPREFIX=${WINEPREFIX:-/root/mp-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
 mkdir -p "$OUT"

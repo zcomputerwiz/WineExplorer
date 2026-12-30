@@ -574,7 +574,12 @@ DWORD WINAPI WexWmClose( UINT64 window );
 DWORD WINAPI WexWmRelease( UINT64 window, const RECT *screen );
 DWORD WINAPI WexWmGetTitle( UINT64 window, WCHAR *title, DWORD count );
 /* ARGB pixels, top-down, of the icon closest to size; ERROR_MORE_DATA when max pixels are not enough. */
-DWORD WINAPI WexWmGetIcon( UINT64 window, DWORD size, DWORD *pixels, DWORD max, DWORD *width, DWORD *height );
+/* The icon that a program gave a window: a Linux program's by its id, any other by hwnd (window 0). The smallest picture with at
+ * least size pixels, else the largest: width x height pixels ARGB, straight alpha. A Linux program in a Wayland session may have
+ * none and only name an icon, or have one as a program: width is 0 then and file its path (UTF-8, PNG). */
+#define WEX_ICON_FILE_MAX 260
+typedef struct { DWORD *pixels; DWORD max; DWORD width; DWORD height; char file[WEX_ICON_FILE_MAX]; } WEX_ICON;
+DWORD WINAPI WexWmGetIcon( HWND hwnd, UINT64 window, DWORD size, WEX_ICON *icon );
 /* Release every window to the root window and stop managing the display.
  * On a join timeout the handle is retained and GetLastError returns ERROR_TIMEOUT. */
 void  WINAPI WexWmStop( void );
@@ -722,10 +727,12 @@ DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );
 
 /* Visible freedesktop applications. UTF-8 rows: desktop ID, name, description,
- * categories, PNG path, separated by tabs and terminated by newline; final NUL.
+ * categories, icon (for WexIconFile), separated by tabs and terminated by newline; final NUL.
  * ERROR_MORE_DATA returns the required byte count, including the final NUL. */
 #define WEX_APP_ID_MAX 512
 DWORD WINAPI WexAppsList( char *buffer, DWORD size, DWORD *needed );
+/* The PNG file (a Unix path) of an icon by its name, for a picture of size x size: of the icon theme, SVG and XPM made into one. */
+DWORD WINAPI WexIconFile( const char *icon, DWORD size, char *file, DWORD count );
 /* Launch by desktop ID through GIO, without the shell's Wine environment. */
 DWORD WINAPI WexAppsLaunch( const WCHAR *id );
 

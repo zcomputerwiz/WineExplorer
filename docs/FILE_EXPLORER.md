@@ -62,6 +62,8 @@ Missing (OS-202): a file dropped on a program or a shortcut to one opens with it
 the right button can be copied as a folder on XP, here it only becomes a shortcut (Z: is the whole Linux file system); My Computer and the other
 special folders cannot be dragged into a window (XP makes a shortcut); XP leaves the icon where it is and shows a pale picture of it under
 the mouse, here the icon itself moves on the desktop, and in windows only the pointer does.
+Checked: Ctrl+A/C/X/V, Delete to the Recycle Bin with the XP confirmation, F2, file Properties (XP General page), drag and drop onto folders, type-ahead, Search (in the folder shown, also through folder shortcuts), drag and drop between
+windows and the desktop with the desktop's menu, Ctrl+C and F2 (2026-12-29, `scripts/lab/desktop-files-cases.sh`). Not checked yet: F2 rename in place in a window, keyboard navigation and type-ahead, file Properties pages, Search.
 
 ## Stages
 

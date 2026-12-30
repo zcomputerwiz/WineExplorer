@@ -205,6 +205,18 @@ for server in $SERVERS; do
         fi
     done
 done
+# Our programs are signed, so that the administrator's prompt can name WineExplorer (docs/PROGRAM_SIGNING.md). The key is on the machine
+# that makes the images. Without it the packages are made all the same, and the prompt says "Unknown publisher".
+SIGNING_DIR="${WEX_SIGNING_DIR:-/root/wineexplorer-signing}"
+if [ -f "$SIGNING_DIR/sign.key" ]; then
+    bash "$SCRIPT_DIR/signing/sign-programs.sh" "$SIGNING_DIR" "$STAGE_WINE/usr/local/lib/wine/x86_64-windows" "$STAGE_WINE/usr/local/lib/wine/i386-windows"
+elif [ "${WEX_SIGN_REQUIRED:-0}" = 1 ]; then
+    echo "ERROR: WEX_SIGN_REQUIRED=1 and no key in $SIGNING_DIR." >&2
+    exit 1
+else
+    echo "NOTE: no key in $SIGNING_DIR: the programs are not signed."
+fi
+
 mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes"
 install -m644 "$ROOT_DIR/src/resources/themes/"*.theme "$STAGE_WINE/usr/local/share/wineexplorer/themes/"
 
@@ -221,12 +233,12 @@ python3 "$ROOT_DIR/scripts/build_msstyles.py" \
     "$ROOT_DIR/src/resources/themes/luna-open" \
     "$STAGE_WINE/usr/local/share/wineexplorer/themes/Luna/Luna.msstyles"
 
-# Build open Aero visual style
+# Build open Aero visual style (not into a folder Aero: Wine's own style is in aero, and names that differ in case only are one name to Windows)
 echo "Building open Aero theme package..."
-mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes/Aero"
+mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes/AeroOpen"
 python3 "$ROOT_DIR/scripts/build_msstyles.py" \
     "$ROOT_DIR/src/resources/themes/aero-open" \
-    "$STAGE_WINE/usr/local/share/wineexplorer/themes/Aero/Aero.msstyles"
+    "$STAGE_WINE/usr/local/share/wineexplorer/themes/AeroOpen/Aero.msstyles"
 
 # Build open icon pack (Fluent) if tools are available
 echo "Building Fluent theme package..."
@@ -504,6 +516,10 @@ cp "$SCRIPT_DIR/systemd/wex-accounts.service" "$SCRIPT_DIR/systemd/wex-accounts.
 cp "$SCRIPT_DIR/systemd/wex-register-profiles.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-accounts-sync.service" "$SCRIPT_DIR/systemd/wex-accountsd.socket" "$SCRIPT_DIR/systemd/wex-accountsd.service" \
     "$STAGE_SESSION/lib/systemd/system/"
+# disks inside the computer are mounted at the start, as on Windows
+cp "$SCRIPT_DIR/systemd/wex-mount-disk@.service" "$STAGE_SESSION/lib/systemd/system/"
+install -D -m755 "$SCRIPT_DIR/systemd/wex-mount-disk" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-mount-disk"
+install -D -m644 "$SCRIPT_DIR/systemd/90-wineexplorer-disks.rules" "$STAGE_SESSION/lib/udev/rules.d/90-wineexplorer-disks.rules"
 install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/polkit-1/rules.d/49-wexaccounts.rules"
 # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of nopasswdlogin, its units, and
 # the PAM change (applied by setup-machine-root.sh with the accounts helper)
@@ -591,6 +607,9 @@ echo /etc/systemd/zram-generator.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 # no network logon for root or the Administrator account if an SSH server is ever installed (SAFE_MODE_WORKORDER C4)
 install -D -m644 "$SCRIPT_DIR/ssh/sshd-wineexplorer.conf" "$STAGE_SESSION/etc/ssh/sshd_config.d/wineexplorer.conf"
 echo /etc/ssh/sshd_config.d/wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
+# a login session may raise priorities: Windows' thread priorities, and the wineserver before the programs it serves (BGFX-31)
+install -D -m644 "$SCRIPT_DIR/session/90-wineexplorer-limits.conf" "$STAGE_SESSION/etc/security/limits.d/90-wineexplorer.conf"
+echo /etc/security/limits.d/90-wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -m644 "$SCRIPT_DIR/systemd/99-wineexplorer-memory.conf" "$STAGE_SESSION/usr/lib/sysctl.d/99-wineexplorer-memory.conf"
 # Startup and Recovery's "Automatically restart", on by default as on XP: a kernel panic and a crash of systemd itself
 # restart after 10 seconds. wex-boot1 writes the /etc files of the same names when the box is changed.

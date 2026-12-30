@@ -5,6 +5,7 @@
 #ifndef WEX_RES_H
 #define WEX_RES_H
 #include <windows.h>
+#include <commctrl.h>
 
 /* Immutable module identity for Win32 resource APIs; the DLL remains loaded. */
 HMODULE WINAPI WexResModule(void);
@@ -17,6 +18,7 @@ BOOL WINAPI WexResIconPath(WCHAR *path, DWORD count);
  * unix path: AccountsService's IconFile */
 HBITMAP wexres_account_picture(const WCHAR *path, int size);
 HBITMAP wexres_unix_account_picture(const char *path, int size);
+HICON wexres_unix_icon(const char *path, int size);   /* a PNG file, for the icons of Linux programs */
 
 /* The shell's pictures by Windows' resource numbers (shellres.c): from the theme's icon pack, else Wine's shell32 and our own. The
  * caller deletes what it gets; NULL when there is none. */
@@ -28,6 +30,7 @@ HICON shellres_app_icon(const WCHAR *exe, int size);                      /* of 
 void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size);
 HICON shellres_scaled_icon(HICON icon, int size);
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id);    /* fallback_id: of explorer.exe, 0 for none */
+HIMAGELIST shellres_image_strip(const WCHAR *module, int id, int fallback_id, int icon, COLORREF key);   /* a row of pictures, at the DPI */
 HBITMAP shellres_style_bitmap(int id);                                    /* of the visual style's shellstyle.dll */
 void shellres_premultiply(HBITMAP bitmap);                                /* for AlphaBlend; a bitmap without alpha becomes opaque */
 HWND shellres_go_button(HWND parent, UINT id);                            /* an address bar's Go button; sends WM_COMMAND id */
