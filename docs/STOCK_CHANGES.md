@@ -14646,3 +14646,19 @@ prepared disk, a full one; `shell32:shlfileop`, `shlfolder`, `shlview`, `recycle
 
 Checks: `scripts/test_mount_disk.sh`; five file systems, a copied disk and another Windows on a disk of the kernel's `scsi_debug`, with sessions before, without and after one of them; an installed system started in a virtual machine: the disks are there after half a second, before the logon, the start takes as long as before, and they are unmounted after the session.
 A second review by another model.
+
+## winebus.sys, winebth.sys, mountmgr.sys: no wake-ups while nothing happens (2026-12-30)
+
+`winedevice.exe` woke 20 times a second on every computer: ten times to ask SDL for a new game controller, ten times because the Bluetooth driver waited in libdbus for 100 ms at a
+time. Both wait for an event now.
+
+- `bus_sdl.c`: SDL looks for devices only when it is asked, so inotify watches `/dev` and `/dev/input`. A new or changed `event*`, `js*` or `hidraw*` file makes the loop ask SDL every
+  100 ms, from half a second after the last change (without udev SDL opens a new file once, and it may not be open to the user yet) for five seconds. While a controller is
+  served nothing has changed (SDL's own loop of 1 ms). Where inotify is missing it asks every 100 ms as before.
+- `winebth.sys/dbus.c`: the loop waits in `poll()` for the connection's file descriptor and a pipe that libdbus' wakeup and dispatch status functions write to. Waiting in libdbus without a
+  limit would be wrong: that thread holds the connection, and another thread's request stays unsent (with the 100 ms it was sent up to 100 ms late).
+- Both D-Bus users set `dbus_connection_set_exit_on_disconnect()` to FALSE (BGFX-53).
+
+Checked in the lab, old and new: 20.0 and 0.0 wake-ups a second; a stand-in for BlueZ (radio, a device that comes and goes, the service started again, the bus gone: both processes stay); a virtual
+Xbox controller by uinput (found, served, gone again), also with access to its file three seconds late and without `/dev/input` before it. `measure.exe` (`scripts/test-pc`) shows the wake-ups of each
+process on a real computer.
