@@ -14535,5 +14535,5 @@ Checks: `dxgi:dxgi` on Wayland, 32 bit, with the protocol recorded; `scripts/sca
 
 Checks: `frame-cost-probe.cpp`, old and new; `dcomp` with the popups' tests in a loop, eight at once (128 rounds, 0 failures; 66 before the visible part changed with the presentation); `island-backdrop.sh` and 72 cases of islands, `dcomp-popup.sh` in four
 settings, restored windows (64 restores), a swap chain that moves between glass windows; `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `user32:class`, `user32:monitor`, `d3d9:device` against the old build, parts of them 32 bit;
-`wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`. `test_layered_window_threads` in a loop on one processor each: 49 runs of 28 to 56 windows without a hang, against one in eight before.
+`wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`. `test_layered_window_threads` in a loop on one processor each: 48 runs of 56 windows without a hang, against one in eight before.
 `dcomp.c:3253` (an OpenGL window with DwmAlpha on X11 is blended with what is behind it) fails on the old build as well.
