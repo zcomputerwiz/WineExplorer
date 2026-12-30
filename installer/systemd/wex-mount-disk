@@ -27,46 +27,57 @@ type=$(blkid -p -s TYPE -o value "$dev")
 label=$(blkid -p -s LABEL -o value "$dev")
 uuid=$(blkid -p -s UUID -o value "$dev")
 
-case $type in
-ntfs | exfat | vfat) ;;
-ext2 | ext3 | ext4 | btrfs | xfs | f2fs)
-    # another Linux that sleeps on the disk would find its file systems changed when it wakes up, and destroy them
-    if blkid -t TYPE=swsuspend >/dev/null; then say "another system is hibernated: not mounted"; exit 0; fi ;;
-*) say "nothing to do for ${type:-no file system}"; exit 0 ;;
-esac
-
-# the name of the disk, as UDisks2 makes it: nothing that is a path or cannot be seen
-name=$(printf %s "${label:-$uuid}" | tr '/[:cntrl:]' '__')
-case $name in '' | .*) name=disk-$2 ;; esac
-dir=/media/$name; n=1
-while [ -e "$dir" ] && ! rmdir "$dir" 2>/dev/null; do dir=/media/$name$n; n=$((n + 1)); done
-mkdir -p /media /run/wineexplorer/disks && mkdir "$dir" && printf '%s\n' "$dir" >"$note" || exit 1
+# What Windows knows. The disks of another Linux are left alone, as Windows leaves them: if that system is hibernated, which cannot always be
+# seen from outside (a swap file, an encrypted disk), it destroys its file systems when it wakes up and finds them changed.
+case $type in ntfs | exfat | vfat) ;; *) say "nothing to do for ${type:-no file system}"; exit 0 ;; esac
+for p in /sys/class/block/*/partition; do   # not "blkid -t", which reads floppy disks and CDs too
+    p=${p%/partition}
+    [ "$(blkid -p -s TYPE -o value "/dev/${p##*/}" 2>/dev/null)" != swsuspend ] || { say "another system is hibernated, and may be using it: not mounted"; exit 0; }
+done
 
 admins=$(getent group sudo | cut -d: -f3)
-mount_it() {   # options about who may use it, for file systems that do not know the users of this computer
+mount_it() {   # FOLDER OPTIONS: who may use it; these file systems do not know the users of this computer
     case $type in
     # Windows hibernates its disk at each shutdown ("fast startup"), and is damaged when that is changed. ntfs-3g looks for it and mounts
     # such a disk read-only; the kernel's own driver, ntfs3, does not look.
-    ntfs) mount -t ntfs-3g -o "nosuid,nodev,windows_names,uid=0,$1" "$dev" "$dir" ;;
-    exfat) mount -t exfat -o "nosuid,nodev,iocharset=utf8,errors=remount-ro,uid=0,$1" "$dev" "$dir" ;;
-    vfat) mount -t vfat -o "nosuid,nodev,shortname=mixed,utf8=1,uid=0,$1" "$dev" "$dir" ;;
-    *) mount -t "$type" -o nosuid,nodev "$dev" "$dir" ;;
+    ntfs) mount -t ntfs-3g -o "nosuid,nodev,windows_names,uid=0,$2" "$dev" "$1" ;;
+    exfat) mount -t exfat -o "nosuid,nodev,iocharset=utf8,errors=remount-ro,uid=0,$2" "$dev" "$1" ;;
+    vfat) mount -t vfat -o "nosuid,nodev,shortname=mixed,utf8=1,uid=0,$2" "$dev" "$1" ;;
     esac
 }
-private="gid=${admins:-0},umask=0007" everybody="gid=0,umask=0000"
-if mount_it "$private"; then
-    case $type in
-    ntfs | exfat | vfat)
-        # The permissions of Windows are not known here. A disk for data is for everybody, as Windows sets one up; the disk of a Windows
-        # installation, with its users' files and passwords, is for administrators.
-        if [ "$(find "$dir" -mindepth 1 -maxdepth 1 -iname windows -exec find {} -mindepth 1 -maxdepth 1 -iname system32 \; 2>/dev/null)" ]; then
-            say "has a Windows installation: for administrators"
-        else
-            umount "$dir" && mount_it "$everybody"
-        fi ;;
-    esac
+
+# The permissions of Windows are not known here. A disk for data is for everybody, as Windows sets one up; the disk of a Windows installation,
+# with its users' files and passwords, is for administrators. Looked at where nobody else sees it.
+probe=/run/wineexplorer/probe-$2 who="gid=0,umask=0000"
+mkdir -p /run/wineexplorer/disks /var/lib/wineexplorer/disks /media && mkdir -p "$probe" && chmod 700 "$probe" || exit 1
+if ! mount_it "$probe" ro,umask=0077; then rmdir "$probe"; say "could not be mounted"; exit 0; fi
+for d in "$probe"/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32; do
+    [ ! -d "$d" ] || { who="gid=${admins:-0},umask=0007"; say "has a Windows installation: for administrators"; }
+done
+umount "$probe" && rmdir "$probe" || exit 1
+
+# The name of the disk, as UDisks2 makes it: nothing that is a path or cannot be seen. The folder is remembered, or one that was left behind
+# by a power failure would give the disk another name. One disk after the other: two copies of a disk have the same name and number.
+exec 9>/run/wineexplorer/disks.lock; flock 9
+name=$(printf %s "${label:-$uuid}" | tr '/[:cntrl:]' '__')
+case $name in '' | .*) name=disk-$2 ;; esac
+known=/var/lib/wineexplorer/disks/$(printf %s "${uuid:-$2}" | tr -c '[:alnum:]-' _)
+dir=$(cat "$known" 2>/dev/null)
+if [ -z "$dir" ] || grep -qxFr -e "$dir" /run/wineexplorer/disks || [ -L "$dir" ] || mountpoint -q "$dir" ||
+    { [ -e "$dir" ] && ! rmdir "$dir" 2>/dev/null; } || ! mkdir "$dir" 2>/dev/null; then
+    dir=/media/$name n=1
+    while ! mkdir "$dir" 2>/dev/null; do
+        [ $n -lt 100 ] || exit 1
+        dir=/media/$name$n n=$((n + 1))
+    done
+    printf '%s\n' "$dir" >"$known"
 fi
-if mountpoint -q "$dir"; then say "mounted at $dir"; exit 0; fi
-rmdir "$dir"; rm -f "$note"
+printf '%s\n' "$dir" >"$note"
+exec 9>&-
+for n in 1 2 3 4 5; do   # the ntfs-3g of the look at it may still be ending
+    if mount_it "$dir" "$who"; then say "mounted at $dir"; exit 0; fi
+    sleep 0.5
+done
+rmdir "$dir"; rm -f "$note" "$known"
 say "could not be mounted"
 exit 0      # it stays without a letter; that is no fault of the start

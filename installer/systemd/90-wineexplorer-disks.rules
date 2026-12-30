@@ -6,13 +6,13 @@
 # at the start and when a disk appears; not at each change, or one that somebody has unmounted would come back
 ACTION!="add", GOTO="wex_disks_end"
 SUBSYSTEM!="block", GOTO="wex_disks_end"
-KERNEL!="sd*|vd*|xvd*|hd*|nvme*|mmcblk*|md*", GOTO="wex_disks_end"
-ENV{ID_FS_USAGE}!="filesystem", GOTO="wex_disks_end"
+KERNEL!="sd*|vd*|xvd*|hd*|nvme*|mmcblk*", GOTO="wex_disks_end"
+ENV{ID_FS_TYPE}!="ntfs|exfat|vfat", GOTO="wex_disks_end"
 ENV{UDISKS_IGNORE}=="1", GOTO="wex_disks_end"
 # what can be unplugged belongs to the user who does it
 ENV{ID_BUS}=="usb|ieee1394|memstick", GOTO="wex_disks_end"
 SUBSYSTEMS=="usb|firewire|memstick", GOTO="wex_disks_end"
-ENV{ID_DRIVE_FLASH_SD}=="1", GOTO="wex_disks_end"
+SUBSYSTEMS=="mmc", ATTRS{type}=="SD|SDIO|SDcombo", GOTO="wex_disks_end"
 ATTRS{removable}=="1", GOTO="wex_disks_end"
 TAG+="systemd", ENV{SYSTEMD_WANTS}+="wex-mount-disk@%k.service"
 LABEL="wex_disks_end"
