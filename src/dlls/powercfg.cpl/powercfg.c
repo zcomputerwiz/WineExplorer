@@ -396,6 +396,8 @@ static void show_meter(HWND hwnd)
     SetDlgItemTextW(hwnd, IDC_METER_TIME, text);
 }
 
+#define WM_METER_CHANGED (WM_APP + 1)
+
 static INT_PTR CALLBACK PowerMeterPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -403,9 +405,10 @@ static INT_PTR CALLBACK PowerMeterPageProc(HWND hwnd, UINT msg, WPARAM wparam, L
     case WM_INITDIALOG:
         SendDlgItemMessageW(hwnd, IDC_METER_PROGRESS, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
         show_meter(hwnd);
-        SetTimer(hwnd, 1, 5000, NULL);
+        if (WexHostSubscribe(hwnd, WM_METER_CHANGED, WEX_HOST_CHANGE_POWER)) SetTimer(hwnd, 1, 5000, NULL);
         return TRUE;
 
+    case WM_METER_CHANGED:
     case WM_TIMER:
         if (IsWindowVisible(hwnd)) show_meter(hwnd);
         return TRUE;

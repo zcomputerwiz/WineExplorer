@@ -4366,6 +4366,25 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
             [ "$arch" = 64 ] && ok r9_e2e_elevated_through_session0 || ok r9_e2e_elevated_32
         done
 
+        # the shell asks a standard user for an administrator too when the folder is the machine's (OS-213)
+        x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/fileop64.exe" "$SRC/scripts/fileop_probe.c" || fail "cannot build the probe"
+        chmod 0755 "$ROOT/probes/fileop64.exe"
+        FO="$M/drive_c/Program Files/WexFileOp"; rm -rf "$FO"; install -d -m 2775 -o root -g "$GRP" "$FO"
+        H="/home/$STD/.wine/drive_c/users/$STD/fo"; run_as "$STD" mkdir -p "$H"; run_as "$STD" sh -c "echo std > '$H/s.txt'"
+        r9_auto "$ADM" "$R8PW"
+        el_down "$STD"
+        el_clean
+        wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
+        el_up "$STD"
+        wine_as "$STD" "$ROOT/probes/fileop64.exe" copy 0 ok 'C:\Program Files\WexFileOp' "C:\\users\\$STD\\fo\\s.txt" 2>&1 | tr -d '\r' >"$ROOT/r9_fo.log" || true
+        grep -qx 'ret=0 aborted=0' "$ROOT/r9_fo.log" && [ "$(cat "$FO/s.txt")" = std ] ||
+            { cat "$ROOT/r9_fo.log" >&2; ls -la "$FO" >&2; tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" | grep -E 'r8: |r9a: |r9b: |err:' | tail -30 >&2
+              fail "r9_fileop_a_standard_user_copies_with_an_administrators_password"; }
+        [ "$(stat -c %U:%G "$FO/s.txt")" = "$ADMINS_USER:$GRP" ] || fail "r9_fileop: the copy is $(stat -c %U:%G "$FO/s.txt")"
+        ! run_as "$STD" sh -c "echo bad >> '$FO/s.txt'" 2>/dev/null || fail "r9_fileop: a program of the user changes the copy"
+        rm -rf "$FO" "$H"
+        ok r9_fileop_a_standard_user_copies_with_an_administrators_password
+
         # r9_second_elevation_while_first_runs (review R14): a second elevation while the first elevated program
         # still runs. B0 serves one request at a time, but the first request has ended once its program started.
         # The profile is loaded; the second logon takes its own lease on it instead of being refused.
