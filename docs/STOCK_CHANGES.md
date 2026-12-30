@@ -14488,3 +14488,21 @@ Checks: `scripts/wexbuild-root/dcomp-popup.sh` (new; `scripts/dwm-popup-probe.cp
 except on X11 without effects, where the popup is cut as before. Edge's favourites bubble in both sessions. `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `win32u`, `graphicscapture`, `user32:win`, `user32:dce`, `uxtheme:ncframe` as before;
 `wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`,
 `wayland-menu-glass.sh`, `x11-menu-glass.sh`, `wayland-frameless-windows.sh`, `wayland-class-shadow.sh`. Copilot: 48 starts, none blank, idle as before.
+
+
+## dxgi, wined3d, win32u: composed content follows the window under it, and is there when the window is restored (BGFX-34, BXAML-72, Wine branch `claude/island-repaint` on `claude/wayland-popup-shadows`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`, `dlls/win32u/dce.c`, `dlls/dxgi/factory.c`, `swapchain.c`: a top-level window with DirectComposition targets in it names a receiver (`WINE_DCOMP_REPAINT_RECEIVER_PROP`), a window of dxgi's own thread that
+  lives as long as the process. A flush of the window's surface sends it one message with the window, and it repaints every target that is in the window then; targets of other processes get the message sent on. Before, the window
+  named the repaint sink of its newest target. `SetParent` gives the receiver to the new top-level window, and when the receiver's process has ended a sink that is left takes its place.
+  The mark that keeps a repaint from asking for the next one (`WINE_DCOMP_REPAINTING_PROP`) is on the top-level window now, and only while a repaint draws through GDI.
+- `dlls/wined3d/swapchain.c`, `cs.c`: `dcomp_over_window`, the last composition shows the window's pixels under the scene; a repaint then composes anew (`wined3d_swapchain_composed_over_window`). At most one repaint of a swap chain
+  waits on the command stream. A redraw of retained frames no longer adds to the count of the application's frame latency object. A Vulkan target without a Vulkan swap chain is drawn as other targets that go through GDI.
+- `dlls/win32u/window.c`: the client surface of a minimized window keeps its size, and with it its last frame; after a surface has grown its last frame is not copied again. `dlls/win32u/opengl.c`: nor is a frame that was drawn for another size.
+
+win32u, wined3d and dxgi have to be built together.
+
+Checks: `scripts/wexbuild-root/island-backdrop.sh` (now with islands that are closed, moved with `SetParent`, or lie beside opaque content while the window under them changes; the same on Windows 11), 64 and 32 bit, OpenGL and Vulkan;
+`dcomp-popup.sh` with the new rows "restored" (`scripts/restore-flash-probe.cpp`, `restore-flash-watch.c`) in both sessions; a swap chain that moves from one glass window to another (2 repaints; it stayed black before).
+`dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `graphicscapture`, `d3d9:device` as on the old build. `d3d11:d3d11` ends at the time limit (7 minutes) on the old build and on this one, so it says nothing.
+`wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`, `x11-menu-glass.sh`. Not tried: targets of two processes in one window when the first process ends.

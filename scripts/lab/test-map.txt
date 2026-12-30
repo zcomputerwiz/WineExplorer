@@ -47,9 +47,10 @@
 @theme-hosted-wayland  130  files  hosted-theme-change.sh SESSION=wayland
 @metrics-change        124  files  x11-metrics-change.sh
 @max-caption            57  files  x11-max-caption.sh
-@popups-wayland         40  batch  dcomp-popup.sh SESSION=wayland RENDERER=vulkan
-@popups-wayland-plain   40  files  dcomp-popup.sh SESSION=wayland EFFECTS=0
-@popups                 40  files  dcomp-popup.sh SESSION=x11
+@popups-wayland         60  batch  dcomp-popup.sh SESSION=wayland RENDERER=vulkan
+@popups-wayland-plain   60  files  dcomp-popup.sh SESSION=wayland EFFECTS=0
+@popups                 60  batch  dcomp-popup.sh SESSION=x11
+@islands                50  batch  island-backdrop.sh
 # PipeWire is what Debian 13 has; PulseAudio answers the same calls. The parts power and sleep need the screen of a VM
 @sound                 179  files  ../audio-power-check.sh PARTS="devices card sound" SOUND_SERVER=pipewire
 @sound-pulse           165  full   ../audio-power-check.sh PARTS="devices card sound"
@@ -68,6 +69,9 @@ unsloth-tmp/*                           none
 scripts/test_sysrun_server.sh           normalsuite,sh:scripts/test_snap_race.sh
 scripts/test_snap_race.sh               sh:scripts/test_snap_race.sh
 scripts/dwm-popup-probe.cpp             normalsuite,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
+scripts/island-backdrop-probe.cpp       desk:islands
+scripts/restore-flash-*                 desk:popups,desk:popups-wayland
+scripts/wexbuild-root/island-backdrop.sh  desk:islands
 scripts/wexbuild-root/dcomp-popup.sh    desk:popups-wayland,desk:popups-wayland-plain,desk:popups
 scripts/dwm-menu-probe.c               normalsuite
 scripts/dwm-survivor-probe.c           normalsuite
@@ -193,10 +197,11 @@ wine:dlls/riched20/*                    image,desk:altgr-keys
 wine:dlls/win32u/message.c              image,desk:altgr-keys,desk:effects,desk:effects-wayland
 wine:dlls/win32u/defwnd.c               image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
 wine:dlls/win32u/dce.c                  image,desk:effects,desk:effects-wayland,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
-wine:dlls/wined3d/swapchain.c           normalsuite,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
+wine:dlls/dxgi/*                         normalsuite,desk:islands,desk:popups
+wine:dlls/wined3d/swapchain.c           normalsuite,desk:islands,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
 wine:dlls/winewayland.drv/wayland_surface.c  image,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
 wine:dlls/winewayland.drv/opengl.c       image,desk:popups-wayland,desk:popups-wayland-plain,desk:popups
-wine:dlls/win32u/window.c               image,desk:effects,desk:effects-wayland
+wine:dlls/win32u/window.c               image,desk:effects,desk:effects-wayland,desk:popups
 wine:dlls/win32u/sysparams.c            image,desk:metrics-change,desk:shell-dpi,desk:start-looks
 wine:dlls/uxtheme/*                     image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
 wine:dlls/dwmapi/*                      image,desk:effects,desk:effects-guards,desk:effects-wayland

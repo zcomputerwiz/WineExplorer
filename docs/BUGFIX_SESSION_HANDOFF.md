@@ -33,7 +33,8 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
 - On top of that: Wine and WineExplorer `claude/copilot-start` (BGFX-30, BGFX-31; wined3d, the server, and a new file of the session package, `/etc/security/limits.d/90-wineexplorer.conf`). To be looked at on an
   installed machine: `ps -o ni,comm -C wineserver` gives -11 in a user's session (`session0-guest.sh`, `server_priority`).
 - On top of that: Wine and WineExplorer `claude/wayland-popup-shadows` (BGFX-32, BGFX-33; `gdi_driver.h` changes: win32u and the drivers have to be built together). To be looked at on the real computer in the Wayland session: Edge, Ctrl+D.
-- **Heads that have everything of round 13:** `claude/wayland-popup-shadows` in Wine and WineExplorer, `claude/window-icons` in wexcomp. New and old shell and compositor work together (tried), without the icons.
+- On top of that: Wine and WineExplorer `claude/island-repaint` (BGFX-34, BXAML-72; win32u, wined3d and dxgi have to be built together). To be looked at on the real computer in the X11 session, with desktop effects: Calculator, Edge and Copilot minimized and restored.
+- **Heads that have everything of round 13:** `claude/island-repaint` in Wine and WineExplorer, `claude/window-icons` in wexcomp. New and old shell and compositor work together (tried), without the icons.
 - Open of what was looked at: BINT-133 (only with a test hook and `waylanddpi`), BINT-131; X11: a program in place of the shell is not started again when it ends (BXSRV-15).
 - The owner wants Wayland to become the default session in time (2026-12-29): its bugs are worked on with the X11 ones, and what both sessions need is written once, in shared code.
 - Wayland was checked for all of round 13 (STOCK_CHANGES, BGFX-20). Use the wexcomp that the batch pins (wexgpo3 `/root/b13/wexcomp-1277`): with `/root/wexcomp-1265` `wayland-dwm-frame.sh` and

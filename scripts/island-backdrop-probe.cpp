@@ -82,6 +82,13 @@ static void focus_log( HWND hwnd, const char *when )
     fclose( f );
 }
 
+/* ISLAND_LATER=1 (BGFX-34): the strips are red from 2 s on; every island shows the new colour in its transparent pixels.
+ * Two more islands: one in the top strip (200x30 at 700,4) whose opaque content covers its left half only, and the newest
+ * one (100x40 at 700,200), whose window is destroyed just before the change while its target still exists.
+ * ISLAND_LATER=2: the islands are made in another, hidden window and moved here with SetParent. */
+static BOOL later;
+static HWND gone;
+
 static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     switch (msg)
@@ -92,7 +99,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         HDC hdc = BeginPaint( hwnd, &ps );
         HBRUSH editor = CreateSolidBrush( RGB(0xf9, 0xf9, 0xf9) );
         /* ISLAND_RED_STRIPS=1 (diagnosis): red strips instead of black, so the islands' transparent pixels show */
-        HBRUSH strip = getenv( "ISLAND_RED_STRIPS" ) ? CreateSolidBrush( RGB(255, 0, 0) ) :
+        HBRUSH strip = getenv( "ISLAND_RED_STRIPS" ) || later ? CreateSolidBrush( RGB(255, 0, 0) ) :
                        (HBRUSH)GetStockObject( BLACK_BRUSH );
         RECT client, rect;
         GetClientRect( hwnd, &client );
@@ -108,6 +115,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     }
     case WM_TIMER:
         if (wp >= 5 && wp <= 8) { KillTimer( hwnd, wp ); z_step( (int)wp - 5 ); return 0; }
+        if (wp == 9) { KillTimer( hwnd, 9 ); later = TRUE; DestroyWindow( gone ); InvalidateRect( hwnd, NULL, FALSE ); return 0; }
         if (wp == 4) { KillTimer( hwnd, 4 ); SetFocus( focus_edit ); return 0; }   /* once the window is up and active */
         if (wp == 2 || wp == 3) { focus_log( hwnd, wp == 2 ? "after popups" : "after key" ); return 0; }
         PostQuitMessage( 0 );
@@ -116,10 +124,27 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
 
-/* a composition swapchain on a DirectComposition target for the island: transparent, with an opaque square */
-static void make_island( HWND parent, int x, int y, int cx, int cy )
+/* The islands' class paints nothing, as WinUI's. ISLAND_STATIC=1: a static control, which fills itself with the face
+ * colour: a child's own GDI painting goes into the top-level window's surface whatever its style is, on Windows as well,
+ * and shows through the composition's transparent pixels. */
+static const WCHAR *island_class(void)
 {
-    HWND island = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP, L"Static", NULL, WS_CHILD | WS_VISIBLE,
+    static WNDCLASSW wc;
+
+    if (getenv( "ISLAND_STATIC" )) return L"Static";
+    if (!wc.lpszClassName)
+    {
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.lpszClassName = L"IslandBackdropIsland";
+        RegisterClassW( &wc );
+    }
+    return wc.lpszClassName;
+}
+
+/* a composition swapchain on a DirectComposition target for the island: transparent, with an opaque square */
+static HWND make_island( HWND parent, int x, int y, int cx, int cy, BOOL opaque_half = FALSE )
+{
+    HWND island = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP, island_class(), NULL, WS_CHILD | WS_VISIBLE,
                                    x, y, cx, cy, parent, NULL, NULL, NULL );
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     IDXGIDevice *dxgi;
@@ -131,6 +156,7 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
     IDCompositionTarget *target;
     IDCompositionVisual *visual;
     const float clear[4] = { 0, 0, 0, 0 };
+    if (opaque_half) cx /= 2;
     /* the square is written with UpdateSubresource (Wine's ClearView with rectangles is a stub) */
     D3D11_BOX square = { (UINT)(cx / 2 - cy / 2), 4, 0, (UINT)(cx / 2 + cy / 2), (UINT)(cy - 4), 1 };
     UINT square_w = square.right - square.left, square_h = square.bottom - square.top;
@@ -146,8 +172,8 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-    if (FAILED(factory->CreateSwapChainForComposition( device, &desc, NULL, &swapchain ))) return;
+    desc.AlphaMode = opaque_half ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED;
+    if (FAILED(factory->CreateSwapChainForComposition( device, &desc, NULL, &swapchain ))) return island;
     swapchain->GetBuffer( 0, __uuidof(ID3D11Texture2D), (void **)&buffer );
     device->CreateRenderTargetView( buffer, NULL, &view );
     context->ClearRenderTargetView( view, clear );
@@ -161,6 +187,7 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
     visual->SetContent( swapchain );
     target->SetRoot( visual );
     dcomp->Commit();
+    return island;
 }
 
 /* ISLAND_POPUP=1 (BINT-18, Notepad's context menu): an owned top-level popup, WS_EX_NOREDIRECTIONBITMAP |
@@ -403,8 +430,17 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
         if (SUCCEEDED(DCompositionCreateDevice( dxgi, __uuidof(IDCompositionDevice), (void **)&dcomp )))
         {
             GetClientRect( hwnd, &client );
-            make_island( hwnd, 0, 42, client.right, 33 );
-            make_island( hwnd, 0, client.bottom - BOTTOM, client.right, BOTTOM );
+            HWND home = hwnd, child;
+            BOOL moved = getenv( "ISLAND_LATER" ) && atoi( getenv( "ISLAND_LATER" ) ) == 2;
+            if (moved) home = CreateWindowExW( 0, L"Static", NULL, WS_POPUP, 0, 0, client.right, client.bottom, NULL, NULL, instance, NULL );
+            make_island( home, 0, 42, client.right, 33 );
+            make_island( home, 0, client.bottom - BOTTOM, client.right, BOTTOM );
+            if (getenv( "ISLAND_LATER" ))
+            {
+                make_island( home, 700, 4, 200, 30, TRUE );
+                gone = make_island( home, 700, 200, 100, 40 );
+            }
+            while (moved && (child = GetWindow( home, GW_CHILD ))) SetParent( child, hwnd );
             if (getenv( "ISLAND_FOCUS" ))
             {
                 INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
@@ -486,6 +522,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             }
         }
     }
+    if (getenv( "ISLAND_LATER" )) SetTimer( hwnd, 9, 2000, NULL );
     SetTimer( hwnd, 1, (seconds ? atoi( seconds ) : 60) * 1000, NULL );
     while (GetMessageW( &msg, NULL, 0, 0 ))
     {

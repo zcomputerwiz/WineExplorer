@@ -4,7 +4,9 @@
 # dcomp-popup.sh: a popup as Chromium builds one (scripts/dwm-popup-probe.cpp: a sheet of glass whose child is a DirectComposition
 # target with a card and its soft shadow) over an orange window, with the shell running (BGFX-33). The shadow is blended with what is
 # behind the popup; only on X11 without desktop effects, where nothing blends, the popup is cut to its card. The child in the same
-# process and in another one, a popup that becomes glass after it was shown, and one with a system backdrop. The same checks in both
+# process and in another one, a popup that becomes glass after it was shown, and one with a system backdrop. Then a window with such
+# content that is minimized and restored (scripts/restore-flash-probe.cpp, BXAML-72): it shows the content, on X11 at once (what is on
+# the screen each millisecond, restore-flash-watch.c), not the bare window or black before it. The same checks in both
 # sessions: SESSION=x11 (default) or wayland. EFFECTS=1 (default) or 0, RENDERER=gl (default) or vulkan (Mesa's software OpenGL shows
 # alpha also where a graphics card does not), BITS=64 (default) or 32. W: the Wine build under test, COMP: the compositor (wayland).
 # OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. Under a minute.
@@ -20,7 +22,9 @@ own_x11_dir "$@"
 mkdir -p "$OUT"; rm -f "${OUT:?}"/*.ppm "${OUT:?}"/*.txt "$OUT/display"
 CXX=x86_64-w64-mingw32-g++; [ "$BITS" = 32 ] && CXX=i686-w64-mingw32-g++
 if [ $SESSION = x11 ]; then need_tools Xvfb import; else need_tools grim wlr-randr; fi
-need_tools python3 $CXX
+need_tools python3 $CXX gcc
+$CXX -O2 -municode -mwindows -static -o "$OUT/restore.exe" "$SELF_DIR/../restore-flash-probe.cpp" -ld3d11 -ldxgi -ldcomp -luser32 -lgdi32 || exit 2
+[ $SESSION = wayland ] || gcc -O2 -o "$OUT/watch" "$SELF_DIR/../restore-flash-watch.c" -lX11 || exit 2
 $CXX -municode -mwindows -static -o "$OUT/popup.exe" "$SELF_DIR/../dwm-popup-probe.cpp" -ld3d11 -ldxgi -ldcomp -luser32 -lgdi32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset DISPLAY WAYLAND_DISPLAY
@@ -95,5 +99,32 @@ look 'foreign late' orange $how
 if [ $EFFECTS = 0 ]; then   # with effects the backdrop is a material of the compositor's
     if [ $SESSION = wayland ]; then look 'foreign backdrop' backdrop soft; else look 'foreign backdrop' orange cut; fi
 fi
+restored() { # top|child: the window's own target or a child's
+    local log=$OUT/restored-$1 said
+    FLASH_COUNT=3 FLASH_STAY=2500 timeout 60 ./wine "$OUT/restore.exe" $1 >/dev/null 2>&1 &
+    if [ $SESSION = x11 ]; then "$OUT/watch" 400 300 7 >"$log.txt"; else sleep 7; fi
+    screen "$log.ppm"
+    said=$(python3 - "$log" 2>&1 <<'EOF'
+import os, sys
+f = open(sys.argv[1] + '.ppm', 'rb'); f.readline(); line = f.readline()
+while line.startswith(b'#'): line = f.readline()
+w, h = map(int, line.split()); f.readline(); s = f.read()
+end = s[(300 * w + 400) * 3:][:3].hex()
+seen = []
+if os.path.exists(sys.argv[1] + '.txt'):
+    all = [l.split()[0] for l in open(sys.argv[1] + '.txt')]
+    at = [i for i, c in enumerate(all) if c == '2040c0']   # the first may be the last probe's window
+    if len(at) < 4: sys.exit('content seen %d times, not 4: %s' % (len(at), ' '.join(all)))
+    seen = all[at[-4]:]
+if end != '2040c0': sys.exit('after the restore ' + end)
+if set(seen) & {'ffffff', '000000'}: sys.exit('before the content: ' + ' '.join(seen))
+print('the content' + (' at once' if seen else ''))
+EOF
+    ) && echo "PASS $SESSION, $RENDERER, effects $EFFECTS: restored, $1 ($said)" ||
+        { echo "FAIL $SESSION, $RENDERER, effects $EFFECTS: restored, $1 (${said##*$'\n'})"; bad=1; }
+    wait $!
+}
+restored top
+restored child
 [ $bad = 0 ] && { echo "PASS dcomp-popup $SESSION"; exit 0; }
 echo "FAIL dcomp-popup $SESSION (pictures in $OUT)"; exit 1
