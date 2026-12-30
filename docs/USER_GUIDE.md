@@ -276,7 +276,8 @@ WineExplorer integrates Windows paths with the Linux filesystem using an intuiti
   - What you plug in is there after a moment, in My Computer under "Devices with Removable Storage", and in Linux under `/media/<username>/`.
   - Right-click the drive for **Eject**, **Format...** and **Properties** (used and free space; **Tools** has **Check Now...**). The icon **Safely Remove Hardware** beside the clock ejects it too. Wait for "Safe To Remove Hardware" before you pull it out.
   - If a program still uses a file of the drive, it stays, and a message says so.
-  - A second disk inside the computer has no letter yet; an administrator can mount it in Linux, and it is under `Z:\` then.
+  - Other disks inside the computer (NTFS, exFAT, FAT32) are there from the start, for everybody, and keep their letter. The disk of another Windows on the same computer can be opened by administrators only. If that Windows was shut down with "fast startup", or is hibernated, its disk is read-only.
+  - Disks with a file system of Linux get a letter when an administrator mounts them below `/media` or `/mnt`, by a line in `/etc/fstab` for instance.
 
 ### 9.2 Linux File System Locations
 

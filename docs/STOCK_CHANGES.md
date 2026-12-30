@@ -14634,3 +14634,15 @@ WineExplorer: `stobject/drivetray.c` (Safely Remove Hardware), `wexbrowse/explor
 
 Checks: the real udisks2 2.10 with a disk of the kernel's `scsi_debug`: mount, all three file systems, a file held open, pulled out with and without asking, the other session, a caller of low integrity (refused); bins on ext4, FAT32 and a disk where the user may not write, with `trash-cli` and GLib on the other side, 64 and 32 bit, a
 prepared disk, a full one; `shell32:shlfileop`, `shlfolder`, `shlview`, `recyclebin` 64 and 32 bit as before; the icon lookup against GTK's for 734 names (732 the same file, the other two are doubles); `scripts/lab/desktop-files-cases.sh` in both sessions. A second review of all of it by another model.
+
+## mountmgr.sys, shell32: letters for the disks inside the computer (OS-226, Wine branch `claude/internal-disks` on `claude/usb-drives`, 2026-12-30)
+
+- WineExplorer mounts them: `installer/systemd/wex-mount-disk`, started by `90-wineexplorer-disks.rules` for each NTFS, exFAT and FAT file system on a disk that cannot be unplugged, before anybody logs on. Not by a permission for the user at the screen: a standard user could then read all of another Windows installation.
+  A disk for data is for everybody; one with `Windows\System32` is for the group `sudo`. NTFS by `ntfs-3g`, which mounts a hibernated Windows read-only (the kernel's driver does not look, and the disk would be damaged). File systems of Linux are left alone, as Windows does: a system that sleeps in a swap file
+  cannot be seen from outside. A line in `/etc/fstab` wins; with `noauto` the disk is not mounted at all. Not while Setup runs from the CD.
+- `dlls/mountmgr.sys/dbus.c`: a disk that UDisks2 calls the system's and that is mounted below `/media`, `/run/media` or `/mnt` only has a letter, as a fixed disk; Eject and Format stay refused for it. `device.c`, `unixlib.c`: its link in `dosdevices` is `/dev/disk/by-uuid/...`, so the letter is the same when the order of the disks
+  changes, and is kept while the disk is away. Of two copies of a disk the second goes by the device's name.
+- `dlls/shell32/recyclebin.c`: file systems without owners (FAT, exFAT, NTFS) have a bin too when somebody else has mounted them. A file is never restored from the bin of a disk to another disk, where a link on a prepared one could lead.
+
+Checks: `scripts/test_mount_disk.sh`; five file systems, a copied disk and another Windows on a disk of the kernel's `scsi_debug`, with sessions before, without and after one of them; an installed system started in a virtual machine: the disks are there after half a second, before the logon, the start takes as long as before, and they are unmounted after the session.
+A second review by another model.
