@@ -14589,6 +14589,23 @@ Checks: `test_dwm_alpha_sheet` (`dcomp`): a translucent window over a red one, m
 popups of `claude/one-composition` again, with no new failure; `graphicscapture:capture`.
 
 
+## shell32, ntdll, winewayland, mountmgr, taskmgr: work in the background, and more of it done by Linux (OS-217, OS-218, Wine branch `claude/copy-progress`, 2026-12-30)
+
+* `dlls/shell32/shlfileop.c`: `run_in_background` calls a function on a thread of its own when the process holds a reference that threads can take (`SHSetInstanceExplorer`: the desktop and the folder windows, `src/include/wexprocessref.h`),
+  otherwise at once as before. With `wait` it returns after the work; the window is painted meanwhile and, after a second, disabled. `start_file_operation` does a file operation with it. A question whose window is closed has no owner.
+* `shlview_cmenu.c`: Paste, Delete, Undo and a copy by Send To go that way for a caller that allows it (`CMIC_MASK_ASYNCOK`: the view, `wexbrowse`). `shlview.c`: the Delete key is the menu's command; the view compares folders by the path too.
+* `shfldr_fs.c`, `dataobject.c`: the shell's data object has `IAsyncOperation`. A drop returns early only when the source has switched it on, and tells it the end. The view switches it on for its own drags.
+* `undo.c`: a record for each operation instead of one for the process, since two can be under way.
+* `can_become_administrator`: a standard user is asked too where `HKLM\Software\WineExplorer\Elevation`, `EnableStandardUserElevation` is 1 (OS-213; off).
+* `shell32.rc`, `resources/filecopy.avi`, `filedelete.avi`: clips 160, 161, 163 and 164 of our own, drawn from the icons of the same folder by `scripts/make_progress_avi.py`; `browseui/progressdlg.c` plays a clip that was set before the dialog opens.
+* `dlls/ntdll/unix/file.c`: `find_in_dir_names`. A folder of at least 128 names that a process has read 16 times for a name is remembered (16 folders at most, 200000 names each), and inotify keeps it right: the kernel queues an event before the call
+  that made the change returns, so the queue is read before each answer. Only on ext4, btrfs, XFS, F2FS, tmpfs and overlayfs. Names with a tilde in fifth place are searched as before (short names). A process that does not get there has no inotify
+  instance; a user has 128 of them.
+* `dlls/ntdll/unix/system.c`, `fill_battery_state`: `energy_*` and `power_now`, all batteries together, the sign of the rate, no mains without a supply that says so (BGFX-48).
+* `dlls/winewayland.drv/wayland_keyboard.c`, `wayland_pointer.c`: modifiers that were down when the focus came are pressed again before a mouse button if another process has released them since (BGFX-47).
+* `dlls/mountmgr.sys/dbus.c`: only changes of UDisks2's block devices have the disks fetched; before, any property of any service had.
+* `programs/taskmgr/perfdata.c`: the number of handles comes from the size of the list, not from the list.
+
 ## shell32, browseui, kernelbase, ntdll: long file operations show their progress and can be cancelled; the kernel copies (OS-214, Wine branch `claude/copy-progress` on `claude/file-operation-admin`, 2026-12-30)
 
 - `dlls/kernelbase/file.c`, `copy_file`: `CopyFileEx` and `MoveFileWithProgress` call the progress function for each megabyte and honour cancel, `CopyFile2` its cancel flag (its own progress function still not). What Windows 11 does was measured with a probe. No part of a file stays after
