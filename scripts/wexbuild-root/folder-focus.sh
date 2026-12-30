@@ -109,7 +109,7 @@ has "the Search Companion is closed: the results" "$RESULTS"
 key Home; key Delete
 has "Delete asks" "#32770 Button"
 key Return; sleep 1
-left=$(cd "$WINEPREFIX/drive_c/files" && find . -type f | sort | tr '\n' ' ')
+left=$(cd "$WINEPREFIX/drive_c/files" && find . -type f | LC_ALL=C sort | tr '\n' ' ')
 [ "$left" = "./a.txt ./b.txt ./box/a.txt ./box/b.txt ./box/c.txt ./c.txt " ] && ok "the file that was found is deleted, and no other" || bad "after Delete there are $left"
 notepad; no_notepad
 has "Notepad has ended: the results" "$RESULTS"
@@ -138,7 +138,9 @@ has "Notepad has ended: the page" "$PAGE"
 probe show 6; sleep 1; key alt+Tab; sleep 1
 case $(probe focus) in *"in a menu"*) key Escape; key Escape; key Escape;; esac
 has "minimized and restored: the page" "$PAGE"
-key F3; sleep 1; click $(probe place Edit SearchCompanionContent)
+key F3; sleep 1
+click 60 211; sleep 1             # here it begins with a question, "What do you want to search for?": the first answer. Then there is a box
+click $(probe place Edit SearchCompanionContent)
 has "a click into the Search Companion beside the page" "CabinetWClass Edit"
 probe press 103; sleep 2
 has "the Search Companion is closed: the page" "$PAGE"
