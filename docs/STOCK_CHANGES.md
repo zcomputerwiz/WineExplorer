@@ -14537,3 +14537,13 @@ Checks: `frame-cost-probe.cpp`, old and new; `dcomp` with the popups' tests in a
 settings, restored windows (64 restores), a swap chain that moves between glass windows; `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `user32:class`, `user32:monitor`, `d3d9:device` against the old build, parts of them 32 bit;
 `wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`. `test_layered_window_threads` in a loop on one processor each: 49 runs of 28 to 56 windows without a hang, against one in eight before.
 `dcomp.c:3253` (an OpenGL window with DwmAlpha on X11 is blended with what is behind it) fails on the old build as well.
+
+
+## shell32, comctl32: errors of file operations, and drops (BGFX-40, BGFX-41, BGFX-42, Wine branch `claude/file-operation-errors` on `claude/wayland-configure-order`, 2026-12-29)
+
+- `dlls/shell32/shlfileop.c`: `show_operation_error`. An operation that was stopped says why, unless `FOF_NOERRORUI` is given, and returns ERROR_CANCELLED with `fAnyOperationsAborted` then. Measured on Windows 11 with files of our own: a window for no access, the same
+  file, and a folder into itself; none for a source that does not exist and for a rename to a used name. `copy_move_item`: a folder that cannot be created is an error, also when it is empty. New strings in `shell32.rc`.
+- `dlls/shell32/shfldr_fs.c`, `ISFDropTarget_Drop`: the effect is that of the keys and the drive (`drop_effect`), out of what the source allows.
+- `dlls/comctl32/listview.c`: the mouse is captured from the press on an item until the button goes up or `LVN_BEGINDRAG` is sent, where Windows waits in `DragDetect`.
+
+Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without a failure, as on the old build, `shell32:shlfolder` 32 bit; `scripts/lab/desktop-files-cases.sh`.
