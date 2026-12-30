@@ -7,7 +7,7 @@
 # on the x11drv BadWindow error of B154, which says nothing about the lock). W, PROBE, SECS, RUNS name the build, the
 # program, its duration and the number of runs. Exit status 1 if any run hung or deadlocked.
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 PROBE=${PROBE:-/root/dwm-backdrop-lock-stress.exe}
 SECS=${SECS:-12}; RUNS=${RUNS:-6}
 WINEPREFIX=${WINEPREFIX:-/root/bdl-pfx}; XVFB_DISPLAY=:98

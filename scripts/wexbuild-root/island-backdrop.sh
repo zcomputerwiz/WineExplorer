@@ -11,7 +11,7 @@
 # fourth the islands come from another window (SetParent). On one processor, where the islands were composed before the window's
 # first flush. The wow64 build is W; the probe is built here, or named by PROBE. BITS=64 (default) or 32. Under a minute.
 RC=0
-W=${W:-/root/WE-chrome/build/wow64}
+W=${W:-/root/WE-prefetch/build/wow64}
 OUT=${OUT:-/root/island-out}
 [ "$(nproc)" = 1 ] || exec taskset -c "$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')" bash "$0" "$@"
 export DISPLAY=:96 WINEPREFIX=${WINEPREFIX:-/root/island-pfx} WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all}
