@@ -45,7 +45,7 @@ if [ -n "$WAYLAND_DISPLAY" ]; then
         local i path=
         for i in 1 2 3 4 5 6 7 8; do path="$path move $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8)) sleep 60"; done
         [ -z "$5" ] || { vk s50 d29 s3500 u29 s50 & sleep 0.4; }
-        vp move $1 $2 sleep 200 down sleep 100 $path sleep 300 up sleep 200; sleep 1.6; }
+        vp move $1 $2 sleep 200 down sleep 100 $path sleep 300 up sleep 200; sleep 1.6; [ -z "$5" ] || wait $!; }
 else
     click() { xdotool mousemove $1 $2 click ${3:-1}; }
     keys() { xdotool key $1; }
@@ -61,7 +61,7 @@ drag $(at a) $(at fold); is "$D/fold/a.txt" "an icon dropped on a folder's icon 
 (u timeout 300 env WINEDEBUG=${DDBG:--all} $WINE explorer.exe 'C:\dst' >"$O/dst.log" 2>&1 &); sleep 3; h place dst 700 100 600 500; sleep 1
 drag $(at b) 1150 480; is "$C/dst/b.txt" "an icon dropped on a folder window is in its folder"; isnt "$D/b.txt" "and no longer on the desktop"
 drag $(at c) 1150 480 ctrl; is "$C/dst/c.txt" "with Ctrl it is copied"; is "$D/c.txt" "and stays on the desktop"
-click $(at c); sleep 0.4; ctrl_click $(at c); sleep 0.6; keys ctrl+c; sleep 0.6; h clip | grep -qi c.txt && bad "Ctrl and a click take an icon out of the selection" || ok "Ctrl and a click take an icon out of the selection"
+click $(at c); sleep 0.9; ctrl_click $(at c); sleep 0.6; keys ctrl+c; sleep 0.6; h clip | grep -qi c.txt && bad "Ctrl and a click take an icon out of the selection" || ok "Ctrl and a click take an icon out of the selection"
 click $(at e); sleep 0.4; keys ctrl+c; sleep 0.6; h clip | grep -qi 'e.txt' && ok "Ctrl+C on an icon" || bad "Ctrl+C on an icon: $(h clip)"
 h place dst 700 100 600 500; click 1150 480; sleep 0.3; keys ctrl+v; sleep 1.2; is "$C/dst/e.txt" "pasted in the folder window"
 click $(at g); sleep 0.7; keys F2; sleep 0.5; keys ctrl+a; typed renamed; keys Return; sleep 1.2
