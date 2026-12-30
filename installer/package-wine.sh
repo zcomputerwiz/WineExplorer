@@ -496,6 +496,10 @@ cp "$SCRIPT_DIR/systemd/wex-accounts.service" "$SCRIPT_DIR/systemd/wex-accounts.
 cp "$SCRIPT_DIR/systemd/wex-register-profiles.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-accounts-sync.service" "$SCRIPT_DIR/systemd/wex-accountsd.socket" "$SCRIPT_DIR/systemd/wex-accountsd.service" \
     "$STAGE_SESSION/lib/systemd/system/"
+# disks inside the computer are mounted at the start, as on Windows
+cp "$SCRIPT_DIR/systemd/wex-mount-disk@.service" "$STAGE_SESSION/lib/systemd/system/"
+install -D -m755 "$SCRIPT_DIR/systemd/wex-mount-disk" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-mount-disk"
+install -D -m644 "$SCRIPT_DIR/systemd/90-wineexplorer-disks.rules" "$STAGE_SESSION/lib/udev/rules.d/90-wineexplorer-disks.rules"
 install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/polkit-1/rules.d/49-wexaccounts.rules"
 # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of nopasswdlogin, its units, and
 # the PAM change (applied by setup-machine-root.sh with the accounts helper)

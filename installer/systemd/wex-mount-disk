@@ -1,0 +1,72 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# wex-mount-disk mount|unmount KERNEL-NAME: a file system on a disk inside the computer, mounted at the start as Windows does it, for
+# everybody; mountmgr.sys gives it a letter. Started by 90-wineexplorer-disks.rules through wex-mount-disk@.service. USB disks and cards are
+# not its business: those belong to whoever plugs them in (UDisks2).
+#
+# A disk with a line in /etc/fstab is left alone; one with "noauto" keeps it from being mounted at all.
+set -u
+dev=/dev/$2
+note=/run/wineexplorer/disks/$2      # the folder that was made for it
+say() { echo "$dev: $*"; }
+
+if [ "$1" = unmount ]; then
+    [ -f "$note" ] || exit 0
+    dir=$(cat "$note"); rm -f "$note"
+    ! mountpoint -q "$dir" || umount "$dir" || umount -l "$dir"
+    rmdir "$dir" 2>/dev/null
+    exit 0
+fi
+
+[ -b "$dev" ] || exit 0
+[ -z "$(findmnt -nro TARGET -S "$dev")" ] || { say "is mounted already"; exit 0; }
+[ -z "$(findmnt --fstab --evaluate -nro TARGET -S "$dev" 2>/dev/null)" ] || { say "is in fstab"; exit 0; }
+type=$(blkid -p -s TYPE -o value "$dev")
+label=$(blkid -p -s LABEL -o value "$dev")
+uuid=$(blkid -p -s UUID -o value "$dev")
+
+case $type in
+ntfs | exfat | vfat) ;;
+ext2 | ext3 | ext4 | btrfs | xfs | f2fs)
+    # another Linux that sleeps on the disk would find its file systems changed when it wakes up, and destroy them
+    if blkid -t TYPE=swsuspend >/dev/null; then say "another system is hibernated: not mounted"; exit 0; fi ;;
+*) say "nothing to do for ${type:-no file system}"; exit 0 ;;
+esac
+
+# the name of the disk, as UDisks2 makes it: nothing that is a path or cannot be seen
+name=$(printf %s "${label:-$uuid}" | tr '/[:cntrl:]' '__')
+case $name in '' | .*) name=disk-$2 ;; esac
+dir=/media/$name; n=1
+while [ -e "$dir" ] && ! rmdir "$dir" 2>/dev/null; do dir=/media/$name$n; n=$((n + 1)); done
+mkdir -p /media /run/wineexplorer/disks && mkdir "$dir" && printf '%s\n' "$dir" >"$note" || exit 1
+
+admins=$(getent group sudo | cut -d: -f3)
+mount_it() {   # options about who may use it, for file systems that do not know the users of this computer
+    case $type in
+    # Windows hibernates its disk at each shutdown ("fast startup"), and is damaged when that is changed. ntfs-3g looks for it and mounts
+    # such a disk read-only; the kernel's own driver, ntfs3, does not look.
+    ntfs) mount -t ntfs-3g -o "nosuid,nodev,windows_names,uid=0,$1" "$dev" "$dir" ;;
+    exfat) mount -t exfat -o "nosuid,nodev,iocharset=utf8,errors=remount-ro,uid=0,$1" "$dev" "$dir" ;;
+    vfat) mount -t vfat -o "nosuid,nodev,shortname=mixed,utf8=1,uid=0,$1" "$dev" "$dir" ;;
+    *) mount -t "$type" -o nosuid,nodev "$dev" "$dir" ;;
+    esac
+}
+private="gid=${admins:-0},umask=0007" everybody="gid=0,umask=0000"
+if mount_it "$private"; then
+    case $type in
+    ntfs | exfat | vfat)
+        # The permissions of Windows are not known here. A disk for data is for everybody, as Windows sets one up; the disk of a Windows
+        # installation, with its users' files and passwords, is for administrators.
+        if [ "$(find "$dir" -mindepth 1 -maxdepth 1 -iname windows -exec find {} -mindepth 1 -maxdepth 1 -iname system32 \; 2>/dev/null)" ]; then
+            say "has a Windows installation: for administrators"
+        else
+            umount "$dir" && mount_it "$everybody"
+        fi ;;
+    esac
+fi
+if mountpoint -q "$dir"; then say "mounted at $dir"; exit 0; fi
+rmdir "$dir"; rm -f "$note"
+say "could not be mounted"
+exit 0      # it stays without a letter; that is no fault of the start

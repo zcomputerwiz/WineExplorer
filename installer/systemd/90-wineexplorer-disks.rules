@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# File systems on disks inside the computer are mounted at the start (wex-mount-disk). After 80-udisks2.rules, which knows the partitions that
+# are nobody's business (EFI, recovery): UDISKS_IGNORE.
+# at the start and when a disk appears; not at each change, or one that somebody has unmounted would come back
+ACTION!="add", GOTO="wex_disks_end"
+SUBSYSTEM!="block", GOTO="wex_disks_end"
+KERNEL!="sd*|vd*|xvd*|hd*|nvme*|mmcblk*|md*", GOTO="wex_disks_end"
+ENV{ID_FS_USAGE}!="filesystem", GOTO="wex_disks_end"
+ENV{UDISKS_IGNORE}=="1", GOTO="wex_disks_end"
+# what can be unplugged belongs to the user who does it
+ENV{ID_BUS}=="usb|ieee1394|memstick", GOTO="wex_disks_end"
+SUBSYSTEMS=="usb|firewire|memstick", GOTO="wex_disks_end"
+ENV{ID_DRIVE_FLASH_SD}=="1", GOTO="wex_disks_end"
+ATTRS{removable}=="1", GOTO="wex_disks_end"
+TAG+="systemd", ENV{SYSTEMD_WANTS}+="wex-mount-disk@%k.service"
+LABEL="wex_disks_end"
