@@ -14564,3 +14564,17 @@ Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without 
 - `dlls/wininet/urlcache.c`, `dlls/shell32/dde.c`: `FOF_NOERRORUI`; they work in the background, where a message would wait for nobody.
 
 Checks: section `c7_fileop` of `scripts/test_sysrun_server.sh` (enforced elevation, `scripts/fileop_probe.c`, 64 and 32 bit); `shell32:shlfileop`, `kernel32:file`, `kernel32:directory`, `ntdll:file`, `ntdll:directory` as on the old build, without a failure.
+
+
+## winex11, winewayland, wined3d: glass top-level windows are composed by the GPU (OS-211, Wine branch `claude/glass-on-gpu` on `claude/one-composition`, 2026-12-29)
+
+- `include/wine/dcomp_underlay.h`, `dcomp_target_wants_argb`: a top-level target that is a sheet of glass without a redirection bitmap gets a client surface with alpha too, as the children of glass windows have since BGFX-33. Both drivers use the one rule.
+- `dlls/wined3d/swapchain.c`: `dcomp_argb_target` and `dcomp_alpha_window` follow it, so such a frame takes the ordinary ways of the GPU. The processor's composition through GDI is left for a window without such a surface.
+  `dcomp_gl_fit_window`: on Wayland the frame is a surface of its own above the window's, so the window's region is cut out of the frame, and glass that was switched off is made opaque. `dcomp_window_layered`: the opacity of such a window is the compositor's work.
+- `dlls/winewayland.drv`: the opacity of SetLayeredWindowAttributes is set on the surface that is drawn directly into the window as well (`wayland_client_surface_set_opacity`); before, it did not reach OpenGL and Vulkan there either. A window surface that was
+  made for partial margins is replaced when the window becomes a sheet of glass: it is white, and showed through.
+
+Known limit: a program that captures a glass window gets what is visible on the screen, and for a covered part the window's own surface, which no longer has the composition (OS-216).
+
+Checks: `test_dwm_alpha_sheet` (`dcomp`): a translucent window over a red one, moved, with a new size, a region, opacity and margins first, both sessions; `scripts/frame-cost-probe.cpp` (`COMPOSITION_STRUCTURE.md`, "What step 4 gave"); the module tests, scripts and
+popups of `claude/one-composition` again, with no new failure; `graphicscapture:capture`.

@@ -62,7 +62,7 @@ Per output pixel, `dcomp_render_pixel` walks the tree:
 The composite then goes to one of these outputs:
 
 - the GL drawable (a blit, then SwapBuffers);
-- GDI `SetDIBitsToDevice`, for DwmAlpha top-level targets (`dcomp_alpha_window`);
+- GDI `SetDIBitsToDevice`, for DwmAlpha top-level targets (`dcomp_alpha_window`; since OS-211 only those without a drawable that has alpha);
 - the Vulkan swapchain (the same CPU composite).
 
 `dcomp_update_shape` / `dcomp_shape_region` evaluate `dcomp_render_pixel` again, at pixel centres, for glass sheet

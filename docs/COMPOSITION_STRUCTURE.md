@@ -3,7 +3,7 @@
 # The structure of composition: what makes it fragile and slow, and what to change (2026-12-29)
 
 The owner asked which structural changes would make composition and rendering less fragile and faster. This note measures one frame on each way to
-the screen, sorts the faults so far by their cause, compares with Windows and others, and proposes an order of work. Steps 1 to 3 are built ("What steps 1 to 3 gave").
+the screen, sorts the faults so far by their cause, compares with Windows and others, and proposes an order of work. Steps 1 to 4 are built ("What steps 1 to 3 gave", "What step 4 gave").
 It does not reopen what `GRAPHICS_PRIOR_ART_AUDIT.md` has settled: the shared window manager core, the effect requests, the frame clock, and that X11 keeps
 its own renderer for maintenance only.
 
@@ -75,6 +75,20 @@ lost. Popups stayed black or white in one of ten openings when nothing drew them
 processor for a frame, because 1277 composes both on the processor, twice. With layers (Wayland, `WINE_EXPERIMENTAL=dcomplayers`) the translucent child has **59** and costs 8 ms; the opaque one costs half. The glass window gains nothing: it is not a
 layer yet. So step 4 comes next, and step 6 is worth its work.
 
+## What step 4 gave
+
+Wine `claude/glass-on-gpu`, the glass top-level window of the probe with effects, the same machine, old and new measured side by side:
+
+| | Before | After |
+| --- | --- | --- |
+| X11 | 18.2 ms, composed on the processor, one picture read back from the graphics card for each frame | **4.4 ms**, composed by the GPU, nothing read back |
+| Wayland | 18.6 ms, the same | **4.6 ms**, the same |
+
+That is less than the 15 ms expected, because the way through memory went with it. The change is small: one rule, which both drivers and wined3d ask, had left top-level windows out.
+
+What the slow way did for free had to be done anew on Wayland, where the frame is a surface above the window's own: the window's opacity, its region, and a white surface below that nobody saw. A review by a second model named these three from the code; a test that does each of them
+to a window then failed nine times with the first version. X11 copies the frame into the window and needed none of it.
+
 ## The faults so far, by cause
 
 Rows of `KNOWN_BUGS.md` that touch composition:
@@ -107,7 +121,7 @@ In this order; each step stands alone, has its own numbers and can be taken back
    against loops can go, because a mark that is set twice is still one frame. Risk: programs that wait for their Present; frame statistics have to count shown frames.
 3. **Built,** as a debug channel, so in every build. **A check of the lock order in test builds** (size S). Each lock of the graphics path gets a rank; taking one of a lower rank with a higher one held is reported at once, with both places, also when no deadlock
    happens in this run. A fault inside a locked part is reported as well: Wine swallows it today, and the lock stays taken (BGFX-36). The table of held surface locks (BNPAD-44's diagnostic) is there to build on.
-4. **Glass top-level windows through the GPU** (size M). Their client surface gets an alpha channel as the children of glass windows have it since BGFX-33, and the way through the processor and GDI is for what the GPU cannot do.
+4. **Built.** **Glass top-level windows through the GPU** (size M). Their client surface gets an alpha channel as the children of glass windows have it since BGFX-33, and the way through the processor and GDI is for what the GPU cannot do.
    Expected: from 60 ms towards the 15 of the translucent child after step 2. WinUI's menus and flyouts are such windows. OS-54 and OS-126 meet here.
 5. **One record of how a window is shown** (size M to L). One function decides (opaque, alpha, glass, backdrop, which way to the screen, whose turn it is to repaint) and writes a small record into `window_shm_t`; all modules read it there, without a
    round trip and all fields at once. The properties go one by one. It changes the server's protocol, so it needs a batch of its own.
