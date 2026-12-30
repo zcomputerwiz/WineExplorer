@@ -341,47 +341,11 @@ static void pixmap(DBusMessageIter *value, WEX_TRAY_ITEM *data)
     }
 }
 
-/* GdkPixbuf is only an image decoder here; loading it does not initialize GTK,
- * open a display, or create a second tray. SVG decoding follows its installed
- * loader modules just as the desktop application launcher does. */
 static BOOL decode_icon(const char *path, WEX_TRAY_ITEM *data)
 {
-    static BOOL tried;
-    static void *(*load)(const char *, int, int, int, void **);
-    static int (*width)(void *), (*height)(void *), (*stride)(void *), (*channels)(void *);
-    static unsigned char *(*pixels)(void *);
-    static void (*unref)(void *), (*error_free)(void *);
-    void *image, *error = NULL;
-    unsigned int x, y, w, h, row, n;
-    unsigned char *bytes;
-    if (!tried)
-    {
-        void *lib = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW);
-        tried = TRUE;
-        if (lib)
-        {
-            load = dlsym(lib, "gdk_pixbuf_new_from_file_at_scale");
-            width = dlsym(lib, "gdk_pixbuf_get_width"); height = dlsym(lib, "gdk_pixbuf_get_height");
-            stride = dlsym(lib, "gdk_pixbuf_get_rowstride"); channels = dlsym(lib, "gdk_pixbuf_get_n_channels");
-            pixels = dlsym(lib, "gdk_pixbuf_get_pixels"); unref = dlsym(lib, "g_object_unref");
-            error_free = dlsym(lib, "g_error_free");
-        }
-    }
-    if (!load || !width || !height || !stride || !channels || !pixels || !unref || !error_free) return FALSE;
-    image = load(path, 24, 24, TRUE, &error);
-    if (error) error_free(error);
-    if (!image) return FALSE;
-    w = width(image); h = height(image); row = stride(image); n = channels(image); bytes = pixels(image);
-    if (!w || !h || w > 64 || h > 64 || (n != 3 && n != 4)) { unref(image); return FALSE; }
-    data->width = w; data->height = h;
-    for (y = 0; y < h; y++) for (x = 0; x < w; x++)
-    {
-        const unsigned char *p = bytes + y * row + x * n;
-        data->pixels[y * w + x] = ((DWORD)(n == 4 ? p[3] : 255) << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
-    }
-    unref(image);
-    return TRUE;
+    return wex_decode_icon(path, 24, data->pixels, &data->width, &data->height);
 }
+/* in the directory that the program itself brings, which need not be a theme */
 static BOOL search_icon(const char *root, const char *name, WEX_TRAY_ITEM *data)
 {
     static const char *patterns[] = {"%s/%s", "%s/24x24/*/%s", "%s/16x16/*/%s", "%s/*/24x24/*/%s",
@@ -403,32 +367,12 @@ static BOOL search_icon(const char *root, const char *name, WEX_TRAY_ITEM *data)
 }
 static void named_icon(const char *name, const char *custom, WEX_TRAY_ITEM *data)
 {
-    const char *home = getenv("HOME"), *xdg = getenv("XDG_DATA_HOME"), *dirs = getenv("XDG_DATA_DIRS");
-    char root[4096], *paths, *part, *save;
+    char file[1024];
     if (!*name || strpbrk(name, "*?[]")) return;
-    if (*name == '/') { decode_icon(name, data); return; }
-    if (strchr(name, '/')) return;
     /* Treat the theme path as empty if it is unsafe. */
     if (*custom && (*custom != '/' || strpbrk(custom, "*?[]") || strstr(custom, "/../") || (strlen(custom) >= 3 && !strcmp(custom + strlen(custom) - 3, "/..")))) custom = "";
-    if (*custom && search_icon(custom, name, data)) return;
-    if (home)
-    {
-        snprintf(root, sizeof(root), "%s/.icons", home);
-        if (search_icon(root, name, data)) return;
-        if (xdg && *xdg) snprintf(root, sizeof(root), "%s/icons", xdg);
-        else snprintf(root, sizeof(root), "%s/.local/share/icons", home);
-        if (search_icon(root, name, data)) return;
-    }
-    if (!(paths = strdup(dirs && *dirs ? dirs : "/usr/local/share:/usr/share"))) return;
-    for (part = strtok_r(paths, ":", &save); part; part = strtok_r(NULL, ":", &save))
-    {
-        if (*part != '/') continue;
-        snprintf(root, sizeof(root), "%s/icons", part);
-        if (search_icon(root, name, data)) break;
-        snprintf(root, sizeof(root), "%s/pixmaps", part);
-        if (search_icon(root, name, data)) break;
-    }
-    free(paths);
+    if (*custom && !strchr(name, '/') && search_icon(custom, name, data)) return;
+    if (wex_find_icon(name, 24, file, sizeof(file))) decode_icon(file, data);
 }
 static void refresh(struct item *item)
 {

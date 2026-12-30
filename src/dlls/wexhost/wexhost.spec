@@ -48,6 +48,7 @@
 @ stdcall WexWmWaitFrame(ptr long)
 @ stdcall WexAppsList(ptr long ptr)
 @ stdcall WexAppsLaunch(wstr)
+@ stdcall WexIconFile(str long ptr long)
 @ stdcall WexHardwareList(ptr long ptr)
 @ stdcall WexUsersList(ptr long ptr)
 @ stdcall WexGreeterConnect()

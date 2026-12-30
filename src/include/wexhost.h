@@ -727,10 +727,12 @@ DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );
 
 /* Visible freedesktop applications. UTF-8 rows: desktop ID, name, description,
- * categories, PNG path, separated by tabs and terminated by newline; final NUL.
+ * categories, icon (for WexIconFile), separated by tabs and terminated by newline; final NUL.
  * ERROR_MORE_DATA returns the required byte count, including the final NUL. */
 #define WEX_APP_ID_MAX 512
 DWORD WINAPI WexAppsList( char *buffer, DWORD size, DWORD *needed );
+/* The PNG file (a Unix path) of an icon by its name, for a picture of size x size: of the icon theme, SVG and XPM made into one. */
+DWORD WINAPI WexIconFile( const char *icon, DWORD size, char *file, DWORD count );
 /* Launch by desktop ID through GIO, without the shell's Wine environment. */
 DWORD WINAPI WexAppsLaunch( const WCHAR *id );
 

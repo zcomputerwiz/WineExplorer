@@ -139,9 +139,11 @@ extern BOOL wl_outputs_get(WEX_DISPLAY *display, DWORD *err);
 extern BOOL wl_outputs_set(const WEX_DISPLAY_MODE *mode, DWORD *err);
 
 struct apps_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
+struct icon_file_params { char icon[512]; DWORD size; char file[WEX_ICON_FILE_MAX]; DWORD err; };
 struct apps_launch_params { char id[WEX_APP_ID_MAX]; DWORD err; };
 extern NTSTATUS apps_list(void *args);
 extern NTSTATUS apps_launch(void *args);
+extern NTSTATUS icon_file(void *args);
 
 struct hw_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 extern NTSTATUS hw_list(void *args);
@@ -276,7 +278,10 @@ extern NTSTATUS wm_close(void *args);
 extern NTSTATUS wm_release(void *args);
 extern NTSTATUS wm_get_title(void *args);
 extern NTSTATUS wm_get_icon(void *args);
-extern BOOL wex_icon_file( const char *icon, const char *app_id, char *path, size_t size );   /* apps.c */
+extern BOOL wex_icon_file( const char *icon, const char *app_id, int icon_size, char *path, size_t size );   /* apps.c */
+extern BOOL wex_find_icon( const char *icon, int icon_size, char *path, size_t size );                  /* icons.c */
+extern BOOL wex_find_png_icon( const char *icon, int icon_size, char *path, size_t size );
+extern BOOL wex_decode_icon( const char *path, int size, DWORD *pixels, DWORD *width, DWORD *height );
 extern NTSTATUS wm_stop(void *args);
 extern NTSTATUS wm_focus(void *args);
 

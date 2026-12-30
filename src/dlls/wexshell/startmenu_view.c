@@ -78,6 +78,7 @@ static HHOOK g_mouse_hook = NULL;
 #define MAX_PROGRAM_ENTRIES 256
 static WCHAR g_program_paths[MAX_PROGRAM_ENTRIES][MAX_PATH];
 static HMENU g_program_menus[MAX_PROGRAM_ENTRIES];
+static UINT g_program_commands[MAX_PROGRAM_ENTRIES];
 static FILETIME g_program_times[MAX_PROGRAM_ENTRIES];
 static HBITMAP g_program_bitmaps[MAX_PROGRAM_ENTRIES];
 static BOOL g_program_icon_shown[MAX_PROGRAM_ENTRIES];
@@ -580,9 +581,22 @@ struct file_menu_icon
     BOOL generic;
 };
 
+#define LINUX_ICON L"linux:"   /* and a name for WexIconFile, instead of a path */
+
 static void read_file_menu_icon(void *arg)
 {
     struct file_menu_icon *result = arg;
+
+    if (!wcsncmp(result->path, LINUX_ICON, 6))
+    {
+        char name[3 * MAX_PATH], file[WEX_ICON_FILE_MAX];
+
+        if (WideCharToMultiByte(CP_UTF8, 0, result->path + 6, -1, name, sizeof(name), NULL, NULL) && !WexIconFile(name, result->size, file, sizeof(file)))
+            result->icon = wexres_unix_icon(file, result->size);
+        /* like a Windows program without an icon */
+        if (!result->icon) result->icon = load_shell_icon(-3, result->size);
+        return;
+    }
     result->icon = get_file_icon(result->path, result->size, &result->generic);
 }
 
@@ -880,7 +894,7 @@ static void publish_program_icons(BOOL reset)
 /* Re-enumerate on every opening so installed and removed desktop entries are reflected.
  * Keep desktop IDs separate from Windows paths: launching through ShellExecute would
  * inherit the desktop prefix and cannot interpret freedesktop Exec field codes. */
-static void populate_linux_programs(HMENU programs)
+static void append_linux_programs(HMENU programs)
 {
     char *buffer = NULL, *line, *next, *fields[5];
     DWORD needed = 0, err;
@@ -935,7 +949,18 @@ static void populate_linux_programs(HMENU programs)
         item.fMask = MIIM_STRING | MIIM_ID;
         item.dwTypeData = label;
         item.wID = LINUX_PROGRAM_FIRST + g_linux_count;
-        if (InsertMenuItemW(menu, position, TRUE, &item)) g_linux_count++;
+        if (!InsertMenuItemW(menu, position, TRUE, &item)) continue;
+        g_linux_count++;
+        lstrcpyW(existing, LINUX_ICON);
+        if (g_program_count < MAX_PROGRAM_ENTRIES && MultiByteToWideChar(CP_UTF8, 0, fields[4], -1, existing + 6, MAX_PATH - 6))
+        {
+            g_program_menus[g_program_count] = menu;
+            g_program_commands[g_program_count] = item.wID;
+            g_program_new[g_program_count] = FALSE;
+            memset(&g_program_times[g_program_count], 0, sizeof(g_program_times[0]));
+            lstrcpyW(g_program_paths[g_program_count], existing);
+            find_program_icon(existing, g_program_times[g_program_count++], g_program_icon_size, TRUE);
+        }
     }
     free(buffer);
     if (g_linux_count)
@@ -1432,7 +1457,7 @@ static void set_program_menu_icons(ULONGLONG until)
         if (g_program_new[i]) mark_menu_bitmap_new((ULONG_PTR)g_program_bitmaps[i]);
         item.hbmpItem = HBMMENU_CALLBACK;
         item.dwItemData = (ULONG_PTR)g_program_bitmaps[i];
-        SetMenuItemInfoW(g_program_menus[i], 2000 + i, FALSE, &item);
+        SetMenuItemInfoW(g_program_menus[i], g_program_commands[i], FALSE, &item);
         TRACE("initial Programs icon %s %s\n", debugstr_w(g_program_paths[i]),
               icon && !entry->generic ? "loaded" : "generic");
     }
@@ -1475,6 +1500,7 @@ static BOOL append_programs(HMENU menu, const struct file_menu_entry *entries, s
             lstrcpyW(g_program_paths[g_program_count], entries[i].path);
             g_program_times[g_program_count] = entries[i].time;
             g_program_menus[g_program_count] = menu;
+            g_program_commands[g_program_count] = 2000 + g_program_count;
             g_program_new[g_program_count] = g_start.notify_new_apps && entries[i].is_new;
             is_new |= g_program_new[g_program_count];
             find_program_icon(entries[i].path, entries[i].time, g_program_icon_size, TRUE);
@@ -1504,6 +1530,7 @@ static void populate_programs_menu(HMENU menu)
         const struct file_menu_listing *listing = collect_file_menu(&programs_slots[i], until);
         if (listing) append_programs(menu, listing->entries, 0, listing->count);
     }
+    append_linux_programs(menu);
     set_program_menu_icons(until);
 }
 
@@ -2087,7 +2114,6 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
 
     /* Enumerate Programs hierarchy */
     populate_programs_menu(hPrograms);
-    populate_linux_programs(hPrograms);
 
     /* Documents Submenu */
     if (SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, my_docs) == S_OK)
@@ -3029,7 +3055,6 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
     UINT cmd;
 
     populate_programs_menu(hPrograms);
-    populate_linux_programs(hPrograms);
 
     cmd = track_start_popup(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, x, y, parent);
 

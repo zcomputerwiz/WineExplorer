@@ -879,7 +879,7 @@ static NTSTATUS wayland_icon(void *args)
     if (queue) wl_event_queue_destroy(queue);
     pthread_mutex_unlock(&wl_mutex);
     /* the icon of a program is no answer for a Windows program: the shell knows its files */
-    if (!params->width && wex_icon_file(answer.name,window ? app_id : NULL,params->file,sizeof(params->file))) params->err = ERROR_SUCCESS;
+    if (!params->width && wex_icon_file(answer.name,window ? app_id : NULL,params->size,params->file,sizeof(params->file))) params->err = ERROR_SUCCESS;
     else if (!params->width && !params->err) params->err = ERROR_NOT_FOUND;
     return STATUS_SUCCESS;
 }

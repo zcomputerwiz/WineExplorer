@@ -80,6 +80,19 @@ DWORD WINAPI WexReleaseGet( WEX_RELEASE *info )
     return params.err;
 }
 
+DWORD WINAPI WexIconFile( const char *icon, DWORD size, char *file, DWORD count )
+{
+    struct icon_file_params params = {0};
+    if (!icon || !file || strlen( icon ) >= sizeof(params.icon)) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    strcpy( params.icon, icon );
+    params.size = size;
+    WEXHOST_CALL( icon_file, &params );
+    if (!params.err && strlen( params.file ) >= count) params.err = ERROR_MORE_DATA;
+    if (!params.err) strcpy( file, params.file );
+    return params.err;
+}
+
 DWORD WINAPI WexAppsLaunch( const WCHAR *id )
 {
     struct apps_launch_params params = {0};
