@@ -561,7 +561,8 @@ static DWORD WINAPI clock_proc( void *arg )
 
     while (!InterlockedCompareExchange( &clock_stopping, 0, 0 ))
     {
-        if (WexWmWaitFrame( &generation, 500 )) break;
+        /* a frame, or the end of the clock (dwm_clock_stop); nothing wakes it on an idle desktop */
+        if (WexWmWaitFrame( &generation, INFINITE )) break;
         if (generation != last) PulseEvent( clock_event );
         last = generation;
     }
@@ -643,9 +644,13 @@ void dwm_clock_start(void)
 BOOL dwm_clock_stop(void)
 {
     if (!clock_page) return TRUE;
-    /* Never release the page while a producer may still write it. */
-    if (WexWmSetClock( NULL, NULL )) return FALSE;
+    /* Never release the page while a producer may still write it. This wakes the thread, which has to see that it is to end. */
     InterlockedExchange( &clock_stopping, TRUE );
+    if (WexWmSetClock( NULL, NULL ))
+    {
+        InterlockedExchange( &clock_stopping, FALSE );
+        return FALSE;
+    }
     if (clock_thread)
     {
         if (WaitForSingleObject( clock_thread, 2000 ) != WAIT_OBJECT_0) return FALSE;

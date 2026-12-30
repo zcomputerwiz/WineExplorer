@@ -14506,3 +14506,14 @@ Checks: `scripts/wexbuild-root/island-backdrop.sh` (now with islands that are cl
 `dcomp-popup.sh` with the new rows "restored" (`scripts/restore-flash-probe.cpp`, `restore-flash-watch.c`) in both sessions; a swap chain that moves from one glass window to another (2 repaints; it stayed black before).
 `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `graphicscapture`, `d3d9:device` as on the old build. `d3d11:d3d11` ends at the time limit (7 minutes) on the old build and on this one, so it says nothing.
 `wayland-dwm-frame.sh` (82 rows), `x11-dwm-frame.sh` (153), `wayland-own-frame.sh` (122), `x11-own-frame.sh`, `x11-menu-glass.sh`. Not tried: targets of two processes in one window when the first process ends.
+
+
+## winewayland, win32u: the order of confirmed configures, and the surface behind a scaled window (BGFX-35, BGFX-36, BGFX-37, Wine branch `claude/wayland-configure-order` on `claude/island-repaint`, 2026-12-29)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `wayland_surface_reconfigure_xdg`: the first configure is taken from what was requested last only while the window's thread is not processing an earlier one.
+- `dlls/win32u/dce.c`, `scaled_surface_set_target`: the target of a scaled surface changes under the surface's lock, which a flush holds.
+- `dlls/win32u/class.c`, `get_class_long_size`: no small icon from the class of another process's window.
+
+Checks: `dxgi:dxgi` on Wayland, 32 bit, with the protocol recorded; `scripts/scaled-flush-probe.c` (new) on Wayland and X11, old and new build; `dcomp`, `dxgi`, `dwmapi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`,
+`user32:class` (also 32 bit), `user32:monitor`, `d3d9:device` as on the old build; `wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`, `island-backdrop.sh`, `dcomp-popup.sh`.
+`user32:monitor` ("Invalid clip rect") and `user32:win` on Wayland fail some rows at random on both builds.
