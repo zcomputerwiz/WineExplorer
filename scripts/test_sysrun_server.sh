@@ -4376,7 +4376,10 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         el_clean
         wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
         el_up "$STD"
-        wine_as "$STD" "$ROOT/probes/fileop64.exe" copy 0 ok 'C:\Program Files\WexFileOp' "C:\\users\\$STD\\fo\\s.txt" 2>&1 | tr -d '\r' >"$ROOT/r9_fo.log" || true
+        r9_took=$(date +%s)
+        wine_as "$STD" "$ROOT/probes/fileop64.exe" copy 0 ok 'C:\Program Files\WexFileOp' "C:\\users\\$STD\\fo\\s.txt" >"$ROOT/r9_fo.raw" 2>&1 || true
+        r9_took=$(($(date +%s) - r9_took)); tr -d '\r' <"$ROOT/r9_fo.raw" >"$ROOT/r9_fo.log"   # no pipe: the services would hold it
+        [ "$r9_took" -lt 60 ] || fail "r9_fileop: the operation took $r9_took s"
         grep -qx 'ret=0 aborted=0' "$ROOT/r9_fo.log" && [ "$(cat "$FO/s.txt")" = std ] ||
             { cat "$ROOT/r9_fo.log" >&2; ls -la "$FO" >&2; tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" | grep -E 'r8: |r9a: |r9b: |err:' | tail -30 >&2
               fail "r9_fileop_a_standard_user_copies_with_an_administrators_password"; }
@@ -4671,6 +4674,9 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
 
         # 7. r9_idle_clients_do_not_hold_broker: refusal for non-system caller
         s0_log_before=$(wc -l < "$ROOT/session0.log")
+        [ -f "$ROOT/probes/tierprobe64.exe" ] ||   # another section builds it, which this one may run without
+            { x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/tierprobe64.exe" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll &&
+              chmod 0755 "$ROOT/probes/tierprobe64.exe"; } || fail "cannot build the probe"
         hold_out="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" pipehold 'WexSession0\wexelevate.r9' 1 2>&1 | tr -d '\r' || true)"
         [ "$hold_out" = "hold=error5" ] || fail "r9_idle_clients_do_not_hold_broker: standard user pipehold got '$hold_out', expected hold=error5"
         grep -q 'session0: pipe open refused' <<<"$(tail -n +"$((s0_log_before + 1))" "$ROOT/session0.log")" ||

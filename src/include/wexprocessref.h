@@ -51,7 +51,8 @@ static inline void wait_for_process_refs(void)
 {
     MSG msg;
 
-    while (InterlockedCompareExchange(&process_refs, 0, 0) && GetMessageW(&msg, NULL, 0, 0) > 0)
+    /* not even WM_QUIT ends it */
+    while (InterlockedCompareExchange(&process_refs, 0, 0) && GetMessageW(&msg, NULL, 0, 0) >= 0)
     {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
