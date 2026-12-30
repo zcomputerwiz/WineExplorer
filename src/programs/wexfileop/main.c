@@ -111,7 +111,8 @@ static int remove_copied(WCHAR *from, const WCHAR *to)
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *cmdline, int show)
 {
-    static const FILEOP_FLAGS allowed = FOF_FILESONLY | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NORECURSION | FOF_RENAMEONCOLLISION;
+    static const FILEOP_FLAGS allowed = FOF_FILESONLY | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NORECURSION | FOF_RENAMEONCOLLISION |
+                                        FOF_SILENT;
     WCHAR **argv, *name, copy[MAX_PATH];
     FILEOP_FLAGS flags;
     int argc, ret, i;

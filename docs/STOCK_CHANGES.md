@@ -14587,3 +14587,17 @@ Known limit: a program that captures a glass window gets what is visible on the 
 
 Checks: `test_dwm_alpha_sheet` (`dcomp`): a translucent window over a red one, moved, with a new size, a region, opacity and margins first, both sessions; `scripts/frame-cost-probe.cpp` (`COMPOSITION_STRUCTURE.md`, "What step 4 gave"); the module tests, scripts and
 popups of `claude/one-composition` again, with no new failure; `graphicscapture:capture`.
+
+
+## shell32, browseui, kernelbase, ntdll: long file operations show their progress and can be cancelled; the kernel copies (OS-214, Wine branch `claude/copy-progress` on `claude/file-operation-admin`, 2026-12-30)
+
+- `dlls/kernelbase/file.c`, `copy_file`: `CopyFileEx` and `MoveFileWithProgress` call the progress function for each megabyte and honour cancel, `CopyFile2` its cancel flag (its own progress function still not). What Windows 11 does was measured with a probe. No part of a file stays after
+  a cancel or an error. A source that cannot be read to its end is an error: before, the part counted as the copy, and a move deleted the source.
+- `dlls/ntdll/unix/file.c`: `NtCopyFileChunk`, which CopyFile uses on Windows 11, by Linux' `copy_file_range`, with reading and writing where that cannot. On btrfs and XFS the copy shares the blocks: 3 GB in 10 ms, before 1.6 s. On ext4 about a third of the processor time is saved.
+- `dlls/shell32/shlfileop.c`: `update_progress`. `SHFileOperation` shows `IProgressDialog` when it takes longer than a second, unless `FOF_SILENT`; the total is counted only then. Cancel returns ERROR_CANCELLED with `fAnyOperationsAborted`. The caller's window is disabled and painted meanwhile if it is of the same thread.
+  A folder moves by rename within a drive; a file that is moved to another drive over an existing one replaces it.
+- After ten files the changes are announced by folder (SHCNE_UPDATEDIR, which `SHChangeNotifyRegister` documents), and `SHChangeNotify` makes no item lists when no window of the process listens. That took most of the time: 1500 files of 100 KB copied in 0.9 s (4.5), moved in 1.3 s (7.9), deleted in 0.2 s (3.5). `shlview.c` knows its folder by the path too, so that the desktop's view follows.
+- `dlls/browseui/progressdlg.c`: the third line can be set; the parent of a modal dialog is enabled again; the end no longer waits for a dialog that waits for the lock (Cancel at the last moment).
+
+Checks: `scripts/copy_progress_probe.c` (20,000 files between two file systems, cancelled: each file is complete in one place; a full disk), 99 copies of awkward sizes on ext4, tmpfs and btrfs compared byte by byte, `kernel32:file` 64 and 32 bit (six known gaps closed), `ntdll:file`, `shell32:shlfileop`, `shlfolder`,
+`recyclebin`, `wininet:urlcache`, `browseui:progressdlg`, `scripts/lab/desktop-files-cases.sh` in both sessions.
