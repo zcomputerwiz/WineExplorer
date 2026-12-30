@@ -42,6 +42,7 @@
 #include <shlwapi.h>
 #include <commoncontrols.h>
 #include <commctrl.h>
+#include <dbt.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
@@ -1041,6 +1042,34 @@ static BOOL CALLBACK tell_new_colors(HWND child, LPARAM lparam)
     return TRUE;
 }
 
+/* A window that shows a drive which is to be ejected, or has gone, goes to My Computer, or it would keep the drive busy. The rest of the
+ * shell hears of the drives from here: the mount manager tells only top-level windows. */
+static void drive_changed(explorer_info *info, UINT code, const DEV_BROADCAST_HDR *header)
+{
+    const DEV_BROADCAST_VOLUME *volume = (const DEV_BROADCAST_VOLUME *)header;
+    WCHAR path[MAX_PATH], root[] = L"A:\\";
+    LPITEMIDLIST drives;
+    int i;
+
+    if (header->dbch_devicetype != DBT_DEVTYP_VOLUME) return;
+    if (code == DBT_DEVICEQUERYREMOVE || code == DBT_DEVICEREMOVECOMPLETE)
+    {
+        if (info->pidl && SHGetPathFromIDListW(info->pidl, path) && (i = PathGetDriveNumberW(path)) != -1 && (volume->dbcv_unitmask & (1 << i)) &&
+            SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &drives)))
+        {
+            IExplorerBrowser_BrowseToIDList(info->browser, drives, SBSP_ABSOLUTE);
+            ILFree(drives);
+        }
+    }
+    if (code != DBT_DEVICEARRIVAL && code != DBT_DEVICEREMOVECOMPLETE) return;
+    for (i = 0; i < 26; i++)
+    {
+        if (!(volume->dbcv_unitmask & (1 << i))) continue;
+        root[0] = 'A' + i;
+        SHChangeNotify(code == DBT_DEVICEARRIVAL ? SHCNE_DRIVEADD : SHCNE_DRIVEREMOVED, SHCNF_PATHW, root, NULL);
+    }
+}
+
 static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     explorer_info *info
@@ -1055,6 +1084,9 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
     case WM_SETFOCUS:
         if (info && categories_take_focus(info)) return 0;
         break;
+    case WM_DEVICECHANGE:
+        if (info && lParam && (wParam & 0x8000)) drive_changed(info, wParam, (const DEV_BROADCAST_HDR *)lParam);
+        return TRUE;
     case WM_BROWSER_FOLDER_CHANGED:
         if (info)
         {

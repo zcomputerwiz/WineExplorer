@@ -10,6 +10,7 @@ SOURCES = \
     powertray.c \
     powerpolicy.c \
     updatetray.c \
+    drivetray.c \
     audio_backend.c \
     power_backend.c \
     stobject.rc
