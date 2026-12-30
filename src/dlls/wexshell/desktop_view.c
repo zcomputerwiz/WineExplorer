@@ -36,6 +36,7 @@
 #include <wexwayland.h>
 #include <ntuser.h>
 #include <shlobj.h>
+#include <shldisp.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <commctrl.h>
@@ -56,6 +57,7 @@
 #include "startmenu_view.h"
 #include "toolbars.h"
 #include "wexsafemode.h"
+#include "wexprocessref.h"
 #include "wexsearch.h"
 #include "wexwlan.h"
 #include "wexres.h"
@@ -3041,11 +3043,18 @@ static IDropSource drag_source = { &drag_source_vtbl };
 static BOOL drag_files(HWND hwnd)
 {
     DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
+    IAsyncOperation *async;
     IDataObject *data;
     DWORD effect;
 
     if (item->type == DESKTOP_ITEM_NAMESPACE || !item->selected || !desktop_path_answers(item->target_path, FALSE) ||
         FAILED(get_items_object(hwnd, item, &IID_IDataObject, (void **)&data))) return FALSE;
+    /* the files stay where they are when the drop returns */
+    if (SUCCEEDED(IDataObject_QueryInterface(data, &IID_IAsyncOperation, (void **)&async)))
+    {
+        IAsyncOperation_SetAsyncMode(async, TRUE);
+        IAsyncOperation_Release(async);
+    }
     ReleaseCapture();
     own_drag = TRUE;
     own_drag_placed = FALSE;
@@ -3198,6 +3207,7 @@ static HRESULT WINAPI view_drop_Drop(IDropTarget *iface, IDataObject *data, DWOR
 {
     FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
     DWORD wanted = drag_over(keys, pt, *effect);
+    IDropTarget *folder = NULL;
     STGMEDIUM medium;
     WCHAR *paths;
     size_t len;
@@ -3207,17 +3217,30 @@ static HRESULT WINAPI view_drop_Drop(IDropTarget *iface, IDataObject *data, DWOR
     if (is_own_place(keys)) own_drag_placed = TRUE;
     else if (wanted && SUCCEEDED(IDataObject_GetData(data, &format, &medium)))
     {
-        /* on a thread, as a paste: the desktop does not wait for the files. They are moved there: the source is told of a copy, or
-         * it would remove them itself. */
         if ((paths = get_hdrop_paths(medium.hGlobal, &count, &len)))
         {
-            if (view_drop.index == DROP_DESKTOP && wanted != DROPEFFECT_LINK) store_drop_place(paths, pt);
-            start_paste(g_desktop_view.hwnd, paths, is_recycle_bin_drop() ? NULL : view_drop.path, wanted, FALSE);
+            if (is_recycle_bin_drop()) start_paste(g_desktop_view.hwnd, paths, NULL, wanted, FALSE);
+            else
+            {
+                if (view_drop.index == DROP_DESKTOP && wanted != DROPEFFECT_LINK) store_drop_place(paths, pt);
+                free(paths);
+                /* the next drag may come before this one's files are copied */
+                folder = view_drop.folder;
+                view_drop.folder = NULL;
+            }
         }
         ReleaseStgMedium(&medium);
-        if (wanted & DROPEFFECT_MOVE) *effect = DROPEFFECT_COPY;
     }
     view_drop_DragLeave(iface);
+    if (folder)
+    {
+        /* the shell copies them in the background when the source allows it; else this returns when they are there, with the desktop's
+         * windows alive (run_in_background) */
+        IDropTarget_Drop(folder, data, keys, pt, effect);
+        IDropTarget_Release(folder);
+    }
+    /* they are moved there: the source is told of a copy, or it would remove them itself */
+    if (*effect & DROPEFFECT_MOVE) *effect = DROPEFFECT_COPY;
     return S_OK;
 }
 
@@ -3481,7 +3504,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
                 item->focused = i == hit_idx;
                 item->drag_from = item->pos;
-                if (wparam & MK_CONTROL) item->selected ^= i == hit_idx;
+                if (wparam & MK_CONTROL) item->selected |= i == hit_idx;
                 else if (!was_selected) item->selected = i == hit_idx;
             }
 
@@ -3489,6 +3512,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             g_desktop_view.dragged_index = hit_idx;
             g_desktop_view.drag_start = pt;
             g_desktop_view.drag_moved = FALSE;
+            /* Ctrl takes a selected item out of the selection when the button goes up: until then it may be dragged, for a copy */
+            g_desktop_view.deselect = was_selected && (wparam & MK_CONTROL);
         }
         else
         {
@@ -3704,6 +3729,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                     for (i = 0; i < g_desktop_view.item_count; i++) g_desktop_view.items[i]->selected = i == clicked_idx;
                     InvalidateRect(hwnd, NULL, FALSE);
                     if (g_desktop_view.single_click) clicked = g_desktop_view.items[clicked_idx];
+                }
+                else if (g_desktop_view.deselect && clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count)
+                {
+                    g_desktop_view.items[clicked_idx]->selected = FALSE;
+                    InvalidateRect(hwnd, NULL, FALSE);
                 }
             }
             if (clicked)
@@ -4054,6 +4084,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
         HANDLE watcher;
         HRESULT hr;
 
+        set_process_ref();
         view_drop.IDropTarget_iface.lpVtbl = &view_drop_vtbl;
         if (FAILED(hr = OleInitialize(NULL)) || FAILED(hr = RegisterDragDrop(g_desktop_view.hwnd, &view_drop.IDropTarget_iface)))
             WARN("No drag and drop on the desktop, hr %#lx\n", hr);

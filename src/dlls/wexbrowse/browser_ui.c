@@ -88,7 +88,7 @@ static void invoke_verb(explorer_info *info, int which, const char *verb)
         HMENU popup = CreatePopupMenu();
         if (popup && SUCCEEDED(IContextMenu_QueryContextMenu(menu, popup, 0, 1, 0x7fff, CMF_NORMAL | CMF_CANRENAME)))
         {
-            CMINVOKECOMMANDINFO ici = { sizeof(ici), 0, menu_owner(info), verb, NULL, NULL, SW_SHOWNORMAL };
+            CMINVOKECOMMANDINFO ici = { sizeof(ici), CMIC_MASK_ASYNCOK, menu_owner(info), verb, NULL, NULL, SW_SHOWNORMAL };
             IContextMenu_InvokeCommand(menu, &ici);
         }
         if (popup) DestroyMenu(popup);
@@ -1228,7 +1228,7 @@ void browser_command(explorer_info *info, UINT id)
         else if (id >= FILE_ITEM_FIRST && id <= FILE_BG_LAST)
         {
             IContextMenu *menu = id >= FILE_BG_FIRST ? file_bg_menu : file_item_menu;
-            CMINVOKECOMMANDINFOEX ici = { sizeof(CMINVOKECOMMANDINFO), 0, menu_owner(info), NULL, NULL, NULL, SW_SHOWNORMAL };
+            CMINVOKECOMMANDINFOEX ici = { sizeof(CMINVOKECOMMANDINFO), CMIC_MASK_ASYNCOK, menu_owner(info), NULL, NULL, NULL, SW_SHOWNORMAL };
             WCHAR directory[MAX_PATH];
 
             ici.lpVerb = MAKEINTRESOURCEA(id - (id >= FILE_BG_FIRST ? FILE_BG_FIRST : FILE_ITEM_FIRST));
@@ -1236,7 +1236,7 @@ void browser_command(explorer_info *info, UINT id)
             {
                 /* a program that is opened starts in this folder, as from the view's own menu */
                 ici.cbSize = sizeof(ici);
-                ici.fMask = CMIC_MASK_UNICODE;
+                ici.fMask |= CMIC_MASK_UNICODE;
                 ici.lpVerbW = (const WCHAR *)ici.lpVerb;
                 ici.lpDirectoryW = directory;
             }

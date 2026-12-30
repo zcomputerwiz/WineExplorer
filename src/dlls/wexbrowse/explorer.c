@@ -33,6 +33,7 @@
 #include "search_dispatch.h"
 #include "wexres.h"
 #include "wexshellpolicy.h"
+#include "wexprocessref.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -1213,7 +1214,9 @@ BOOL WINAPI WexBrowseOpen(const WCHAR *root, const WCHAR *selection, BOOL explor
         return FALSE;
     }
     register_explorer_window_class();
+    set_process_ref();
     make_explorer_window(&parameters);
+    wait_for_process_refs();
     OleUninitialize();
     return TRUE;
 }

@@ -18,10 +18,10 @@ u() { $RUN "$@"; }
 if [ "$1" = files ]; then
 u timeout 60 $WINE cmd /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r' >"$O/profile"
 H=$(u $WINE winepath -u "$(cat "$O/profile")" 2>/dev/null | tr -d '\r'); D=$(readlink -f "$H/Desktop"); C=$P/drive_c
-u mkdir -p "$D/fold" "$C/dst"; for f in a b c e g; do echo $f | u tee "$D/$f.txt" >/dev/null; done; mkdir -m 755 "$C/denied"; u mkdir "$D/emptyf"
+u mkdir -p "$D/fold" "$C/dst"; for f in a b c e g; do echo $f | u tee "$D/$f.txt" >/dev/null; done; mkdir -m 755 "$C/denied"; u mkdir "$D/emptyf" "$D/many"
 X=$(sed 's/\\/\\\\/g' "$O/profile" | tr A-Z a-z)'\\desktop\\'
 { echo 'Windows Registry Editor Version 5.00'; echo; echo '[HKEY_CURRENT_USER\Software\WineExplorer\Desktop\ItemPositions]'
-  n=0; for f in a.txt b.txt c.txt e.txt g.txt fold emptyf; do echo "\"$X$f\"=\"$((250 + n % 4 * 100)),$((100 + n / 4 * 120))\""; n=$((n + 1)); done; } >"$O/pos.reg"
+  n=0; for f in a.txt b.txt c.txt e.txt g.txt fold emptyf many; do echo "\"$X$f\"=\"$((250 + n % 4 * 100)),$((100 + n / 4 * 120))\""; n=$((n + 1)); done; } >"$O/pos.reg"
 u timeout 60 $WINE regedit /S "Z:$O/pos.reg" >/dev/null 2>&1
 exit
 fi
@@ -30,21 +30,21 @@ x86_64-w64-mingw32-gcc -municode -O2 -o "$O/h.exe" "$S/desktop-files-helper.c" -
 h() { u timeout 20 $WINE "$O/h.exe" "$@" 2>/dev/null | tr -d '\r'; }
 ok() { echo "ok   $1"; }; bad() { echo "BAD  $1"; }
 is() { if [ -e "$1" ]; then ok "$2"; else bad "$2"; fi; }; isnt() { if [ ! -e "$1" ]; then ok "$2"; else bad "$2"; fi; }
-at() { local n; case $1 in a) n=0;; b) n=1;; c) n=2;; e) n=3;; g) n=4;; fold) n=5;; emptyf) n=6;; esac; echo $((250 + n % 4 * 100 + 37)) $((100 + n / 4 * 120 + 22)); }
+at() { local n; case $1 in a) n=0;; b) n=1;; c) n=2;; e) n=3;; g) n=4;; fold) n=5;; emptyf) n=6;; many) n=7;; esac; echo $((250 + n % 4 * 100 + 37)) $((100 + n / 4 * 120 + 22)); }
 if [ -n "$WAYLAND_DISPLAY" ]; then
     # evdev codes: wtype makes up its own, which Wine cannot take for Enter, F2 or Ctrl
     vk() { "$VK" "$@" >/dev/null 2>&1; }
-    code() { case $1 in c) echo 46;; v) echo 47;; a) echo 30;; Return) echo 28;; Delete) echo 111;; F2) echo 60;; esac; }
+    code() { case $1 in c) echo 46;; v) echo 47;; a) echo 30;; Return) echo 28;; Delete) echo 111;; BackSpace) echo 14;; F2) echo 60;; esac; }
     press() { vk s80 d$1 s30 u$1 s120; }
     vp() { "$VP" 1366 768 "$@" >/dev/null 2>&1; }
     click() { vp move $1 $2 sleep 150 down sleep 60 up sleep 100; }
     keys() { case $1 in ctrl+*) local c=$(code ${1#ctrl+}); vk s80 d29 s30 d$c s30 u$c s30 u29 s120;; *) press $(code $1);; esac; }
     typed() { local c; for c in 19 18 49 30 50 18 32; do press $c; done; }   # "renamed"
-    ctrl_click() { vk s50 d29 s900 u29 s50 & sleep 0.4; click $1 $2; wait $!; }
+    ctrl_click() { vk s50 d29 s1500 u29 s50 & sleep 0.4; click $1 $2; wait $!; }
     drag() { # x y x y [ctrl]
         local i path=
         for i in 1 2 3 4 5 6 7 8; do path="$path move $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8)) sleep 60"; done
-        [ -z "$5" ] || { vk s50 d29 s2500 u29 s50 & sleep 0.4; }
+        [ -z "$5" ] || { vk s50 d29 s3500 u29 s50 & sleep 0.4; }
         vp move $1 $2 sleep 200 down sleep 100 $path sleep 300 up sleep 200; sleep 1.6; }
 else
     click() { xdotool mousemove $1 $2 click ${3:-1}; }
@@ -61,6 +61,7 @@ drag $(at a) $(at fold); is "$D/fold/a.txt" "an icon dropped on a folder's icon 
 (u timeout 300 env WINEDEBUG=${DDBG:--all} $WINE explorer.exe 'C:\dst' >"$O/dst.log" 2>&1 &); sleep 3; h place dst 700 100 600 500; sleep 1
 drag $(at b) 1150 480; is "$C/dst/b.txt" "an icon dropped on a folder window is in its folder"; isnt "$D/b.txt" "and no longer on the desktop"
 drag $(at c) 1150 480 ctrl; is "$C/dst/c.txt" "with Ctrl it is copied"; is "$D/c.txt" "and stays on the desktop"
+click $(at c); sleep 0.4; ctrl_click $(at c); sleep 0.6; keys ctrl+c; sleep 0.6; h clip | grep -qi c.txt && bad "Ctrl and a click take an icon out of the selection" || ok "Ctrl and a click take an icon out of the selection"
 click $(at e); sleep 0.4; keys ctrl+c; sleep 0.6; h clip | grep -qi 'e.txt' && ok "Ctrl+C on an icon" || bad "Ctrl+C on an icon: $(h clip)"
 h place dst 700 100 600 500; click 1150 480; sleep 0.3; keys ctrl+v; sleep 1.2; is "$C/dst/e.txt" "pasted in the folder window"
 click $(at g); sleep 0.7; keys F2; sleep 0.5; keys ctrl+a; typed renamed; keys Return; sleep 1.2
@@ -79,5 +80,23 @@ for k in e emptyf; do
     h place dst 1500 100 600 500; click $(at $k); sleep 0.4; keys ctrl+c; sleep 0.5
     (u timeout 300 $WINE explorer.exe 'C:\denied' >/dev/null 2>&1 &); sleep 3; h place denied 700 100 600 500; click 1150 480; sleep 0.3; keys ctrl+v; sleep 1.5
     m=$(h title 'Error Copying'); [ -n "$m" ] && ok "no access is said ($k): $m" || bad "no access is not said ($k)"; h close 'Error Copying'; sleep 0.5; h close denied; sleep 0.5
+done
+# a copy goes on in the background: its folder window can be used and closed meanwhile
+files() { ls "$1" 2>/dev/null | wc -l; }
+all_there() { local i; for i in $(seq 60); do [ $(files "$1") -ge 20000 ] && [ -z "$(h title Copying...)" ] && return; sleep 0.5; done; }
+u mkdir -p "$C/up/pasted" "$C/up/dropped"; u bash -c 'cd "$1" && for i in $(seq 20000); do echo $i >f$i; done' - "$D/many"; sleep 2
+for k in pasted dropped; do
+    m="605 255"   # the grid has moved the icons a little by now
+    (u timeout 300 $WINE explorer.exe "C:\\up\\$k" >/dev/null 2>&1 &); sleep 3; h place $k 700 100 600 500; sleep 0.5
+    if [ $k = pasted ]; then click $m; sleep 0.4; keys ctrl+c; sleep 0.6; h place $k 700 100 600 500; click 1150 480; sleep 0.3; keys ctrl+v; sleep 1.5
+    else drag $m 1150 480 ctrl; fi
+    n=$(files "$C/up/$k/many"); m=$(h title Copying...)
+    [ $n -gt 0 ] && [ $n -lt 20000 ] && [ -n "$m" ] && ok "$k: a long copy is under way with its window ($n files)" || bad "$k: no long copy: $n files, $m"
+    click 1150 480; sleep 0.2; keys BackSpace; sleep 1; h title up >/dev/null; m=$(h list | grep -c "'up'"); n=$(files "$C/up/$k/many")
+    [ $m = 1 ] && [ $n -lt 20000 ] && ok "$k: the folder window goes to another folder meanwhile" || bad "$k: the folder window: $(h list | grep 700,100), $n files"
+    h close up; sleep 0.7; m=$(h list | grep -c "'up'"); n=$(files "$C/up/$k/many")
+    [ $m = 0 ] && [ $n -lt 20000 ] && ok "$k: and closes ($n files)" || bad "$k: not closed in time: $m, $n files"
+    all_there "$C/up/$k/many"; u diff -r "$D/many" "$C/up/$k/many" >/dev/null && ok "$k: every file is copied all the same" || bad "$k: $(files "$C/up/$k/many") files"
+    sleep 1; pgrep -f "explorer.exe C:.*$k" >/dev/null && bad "$k: the window's process stays" || ok "$k: the window's process is gone"
 done
 w=$(u timeout 20 $WINE reg query "HKCU\Software\WineExplorer\Desktop\ItemPositions" 2>/dev/null | tr -d "\r" | grep -i "desktop.b.txt" | awk '{ print $NF }'); echo "     b.txt was dropped at 620,600, its icon is at $w"
