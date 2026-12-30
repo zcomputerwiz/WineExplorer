@@ -7311,6 +7311,13 @@ fo_links; fo movelink "$ADM" 64 ok approve 0 0 move 0 "$FOW" "$HW\\del"
     { ls -laR "$H" "$FO" >&2; fail "a folder with a link moved as administrator"; }
 fo delmoved "$ADM" 64 ok approve 0 0 delete 10 - "$FOW\\del"; [ ! -e "$FO/del" ] || fail "the moved folder stays"
 ok c7_fileop_a_link_to_a_folder_is_not_the_folder
+# a long copy that goes on as administrator shows its progress
+run_as "$ADM" sh -c "head -c 4000000000 /dev/zero > '$H/big.bin'"
+fo big "$ADM" 64 ok approve 0 0 copy 0 "$FOW" "$HW\\big.bin"
+grep -qx 'other=Copying...' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "no progress window of the elevated copy"; }
+cmp "$H/big.bin" "$FO/big.bin" || fail "the large copy differs"
+rm -f "$FO/big.bin" "$H/big.bin"
+ok c7_fileop_a_long_copy_as_administrator_shows_its_progress
 # no: in the question, and in the prompt
 fo no1 "$ADM" 64 cancel none 1223 1 copy 0 "$FOW" "$HW\\d.txt"
 fo no2 "$ADM" 64 ok cancel 1223 1 copy 0 "$FOW" "$HW\\d.txt"

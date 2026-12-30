@@ -33,6 +33,7 @@
 static const WCHAR *click;
 static HWND seen[16];
 static int count;
+static BOOL other;
 
 static BOOL CALLBACK find_window( HWND hwnd, LPARAM lparam )
 {
@@ -43,6 +44,14 @@ static BOOL CALLBACK find_window( HWND hwnd, LPARAM lparam )
 
     GetWindowThreadProcessId( hwnd, &pid );
     GetClassNameW( hwnd, cls, ARRAYSIZE(cls) );
+    /* the progress window of wexfileop.exe */
+    if (pid != GetCurrentProcessId() && !other && IsWindowVisible( hwnd ) && !wcscmp( cls, L"#32770" ) &&
+        GetWindowTextW( hwnd, title, ARRAYSIZE(title) ) && !wcscmp( title, L"Copying..." ))
+    {
+        other = TRUE;
+        printf( "other=%ls\n", title );
+        fflush( stdout );
+    }
     if (pid != GetCurrentProcessId() || !IsWindowVisible( hwnd ) || wcscmp( cls, L"#32770" )) return TRUE;
     for (i = 0; i < count; i++) if (seen[i] == hwnd) return TRUE;
     if (count == ARRAYSIZE(seen)) return TRUE;
