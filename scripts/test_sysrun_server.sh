@@ -7199,7 +7199,7 @@ ok bxsrv37_an_exchanged_folder_does_not_lend_its_name_to_another_file
 ok bxsrv37_a_file_without_a_name_does_not_end_the_users_server
 true; ); section_leave $?; fi
 if section c7_fileop; then set +e; ( section_enter
-# A copy, move, delete or rename that only administrators may do (OS-188): SHFileOperation asks a filtered administrator, and goes on
+# A copy, move, delete or rename that only administrators may do (OS-212): SHFileOperation asks a filtered administrator, and goes on
 # in wexfileop.exe after the consent prompt; everybody else is told that access is denied.
 for a in 64:x86_64 32:i686; do
     "${a#*:}-w64-mingw32-gcc" -O2 -Wall -municode -o "$ROOT/probes/fileop${a%:*}.exe" "$SRC/scripts/fileop_probe.c" || fail "cannot build the probe"

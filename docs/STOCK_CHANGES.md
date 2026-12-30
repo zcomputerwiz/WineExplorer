@@ -14519,7 +14519,7 @@ Checks: `dxgi:dxgi` on Wayland, 32 bit, with the protocol recorded; `scripts/sca
 `user32:monitor` ("Invalid clip rect") and `user32:win` on Wayland fail some rows at random on both builds.
 
 
-## winewayland, wined3d, dxgi, win32u: one composition for a frame, and the order of the locks (OS-187, BGFX-38, Wine branch `claude/one-composition` on `claude/wayland-configure-order`, 2026-12-29)
+## winewayland, wined3d, dxgi, win32u: one composition for a frame, and the order of the locks (OS-211, BGFX-38, Wine branch `claude/one-composition` on `claude/wayland-configure-order`, 2026-12-29)
 
 - `dlls/winewayland.drv/wayland_surface.c`, `window.c`, `wayland_layer.c`: `wayland_stack_changed` counts what can change the order or the set of the subsurfaces; `wayland_surface_restack_subsurfaces` lists the windows only after a change.
 - `dlls/wined3d/swapchain.c`, `cs.c`: `wined3d_swapchain_activate_target_scene` gives S_FALSE when the target shows the scene already (`dcomp_scene_shown`), and dxgi presents nothing then. A Present leaves the composition to a Commit that waits on the
@@ -14549,7 +14549,7 @@ settings, restored windows (64 restores), a swap chain that moves between glass 
 Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without a failure, as on the old build, `shell32:shlfolder` 32 bit; `scripts/lab/desktop-files-cases.sh`.
 
 
-## shell32, server: a file operation goes on as administrator, and a delete that Linux refuses is refused (OS-188, BXSRV-30, Wine branch `claude/file-operation-admin` on `claude/file-operation-errors`, 2026-12-29)
+## shell32, server: a file operation goes on as administrator, and a delete that Linux refuses is refused (OS-212, BXSRV-30, Wine branch `claude/file-operation-admin` on `claude/file-operation-errors`, 2026-12-29)
 
 - `dlls/shell32/shlfileop.c`: `continue_as_administrator`. When SHFileOperation is denied access to a folder of the machine (the system drive outside the users' profiles) and the caller is an administrator without elevation, the shell asks and
   starts `wexfileop.exe` with the verb `runas`. What is left of the operation is on its command line and nowhere else: the consent prompt shows it, and no other program can change it afterwards. The user's own files are named by their Unix place
