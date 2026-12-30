@@ -53,6 +53,7 @@ typedef struct _DESKTOP_ITEM
     struct desktop_picture *picture;   /* its own, asked for and not there yet (desktop_pictures.h) */
     POINT pos;
     RECT  bounds;
+    POINT drag_from;            /* pos when the button went down */
     BOOL  selected;
     BOOL  focused;
     int   grid_x;               /* the cell on its monitor */
@@ -94,7 +95,6 @@ typedef struct _DESKTOP_VIEW
 
     /* Dragging item */
     BOOL  drag_active;
-    POINT drag_offset;
     POINT drag_start;
     int   dragged_index;
     BOOL  drag_moved;       /* farther than a click: it stays a drag when it comes back */

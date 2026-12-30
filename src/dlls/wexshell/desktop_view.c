@@ -46,6 +46,7 @@
 #include "restrictions.h"
 #include "wextheme.h"
 #include <wincodec.h>
+#include <oleidl.h>
 #include "desktop_pictures.h"
 #include "desktop_view.h"
 #include "linux_windows.h"
@@ -2036,7 +2037,7 @@ static BOOL item_hit(HDC hdc, DESKTOP_ITEM *item, HFONT font, POINT pt)
 }
 
 /* topmost item under a screen point, or -1 */
-static int item_at(HWND hwnd, POINT pt)
+static int hit_item(HWND hwnd, POINT pt, BOOL skip_selected)
 {
     HDC hdc;
     HFONT font;
@@ -2046,10 +2047,15 @@ static int item_at(HWND hwnd, POINT pt)
     hdc = GetDC(hwnd);
     font = create_label_font();
     for (i = g_desktop_view.item_count - 1; i >= 0 && found < 0; i--)
-        if (item_hit(hdc, g_desktop_view.items[i], font, pt)) found = i;
+        if (!(skip_selected && g_desktop_view.items[i]->selected) && item_hit(hdc, g_desktop_view.items[i], font, pt)) found = i;
     DeleteObject(font);
     ReleaseDC(hwnd, hdc);
     return found;
+}
+
+static int item_at(HWND hwnd, POINT pt)
+{
+    return hit_item(hwnd, pt, FALSE);
 }
 
 void desktop_view_paint(HDC hdc, const RECT *clip_rect)
@@ -2372,6 +2378,29 @@ static BOOL clipboard_can_paste(void)
            (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist));
 }
 
+/* the names, a null behind each and one more at the end; NULL when there are none */
+static WCHAR *get_hdrop_paths(HDROP hdrop, int *count, size_t *len)
+{
+    UINT i, n = DragQueryFileW(hdrop, 0xffffffff, NULL, 0);
+    size_t size = 1;
+    WCHAR *paths;
+
+    *count = 0;
+    *len = 0;
+    for (i = 0; i < n; i++) size += DragQueryFileW(hdrop, i, NULL, 0) + 1;
+    if (!(paths = calloc(size, sizeof(*paths)))) return NULL;
+    for (i = 0; i < n; i++)
+    {
+        UINT copied = DragQueryFileW(hdrop, i, paths + *len, size - *len);
+        if (!copied) continue;
+        *len += copied + 1;
+        ++*count;
+    }
+    if (*count) return paths;
+    free(paths);
+    return NULL;
+}
+
 static WCHAR *clipboard_get_paths(HWND hwnd, int *out_count)
 {
     static UINT cf_shellidlist;
@@ -2387,28 +2416,7 @@ static WCHAR *clipboard_get_paths(HWND hwnd, int *out_count)
     if (IsClipboardFormatAvailable(CF_HDROP))
     {
         HDROP hdrop = (HDROP)GetClipboardData(CF_HDROP);
-        if (hdrop)
-        {
-            UINT i, n = DragQueryFileW(hdrop, 0xffffffff, NULL, 0);
-            for (i = 0; i < n; i++)
-            {
-                UINT plen = DragQueryFileW(hdrop, i, NULL, 0);
-                if (!plen) continue;
-                if (len + plen + 2 > cap)
-                {
-                    size_t ncap = max(cap * 2, len + plen + 256);
-                    WCHAR *nbuf = realloc(buf, ncap * sizeof(WCHAR));
-                    if (!nbuf) break;
-                    buf = nbuf;
-                    cap = ncap;
-                }
-                if (DragQueryFileW(hdrop, i, buf + len, plen + 1))
-                {
-                    len += plen + 1;
-                    count++;
-                }
-            }
-        }
+        if (hdrop) buf = get_hdrop_paths(hdrop, &count, &len);
     }
     else if (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist))
     {
@@ -2562,10 +2570,13 @@ struct paste
     WCHAR folder[MAX_PATH + 1];   /* and the second null of a list */
     BOOL shortcut;
     BOOL move;
+    BOOL remove;                  /* to the Recycle Bin */
     BOOL in_place;
+    BOOL from_clipboard;
     DWORD clipboard;              /* its state when the files were taken from it */
 };
 
+/* SHFileOperation shows its own errors; this is for the shortcuts */
 static void show_paste_error(HWND hwnd)
 {
     WCHAR text[256], title[64];
@@ -2583,6 +2594,8 @@ static DWORD CALLBACK paste_files(void *arg)
     SHFILEOPSTRUCTW op;
     int ret;
 
+    /* a question or an error it shows gets the keyboard, as if the desktop itself had asked */
+    AttachThreadInput(GetCurrentThreadId(), GetWindowThreadProcessId(paste->hwnd, NULL), TRUE);
     if (paste->shortcut)
     {
         const WCHAR *p;
@@ -2597,7 +2610,7 @@ static DWORD CALLBACK paste_files(void *arg)
 
     memset(&op, 0, sizeof(op));
     op.hwnd = paste->hwnd;
-    op.wFunc = paste->move ? FO_MOVE : FO_COPY;
+    op.wFunc = paste->remove ? FO_DELETE : paste->move ? FO_MOVE : FO_COPY;
     op.pFrom = paste->paths;
     op.pTo = paste->folder;
     /* a copy beside its original becomes "Copy of ..."; elsewhere the user is asked before a file is replaced */
@@ -2605,14 +2618,12 @@ static DWORD CALLBACK paste_files(void *arg)
     ret = SHFileOperationW(&op);
     /* what was cut is moved once; it stays on the clipboard when the user cancels, as does what another program has
      * put there by now */
-    if (!ret && !op.fAnyOperationsAborted && paste->move && GetClipboardSequenceNumber() == paste->clipboard &&
-        OpenClipboard(NULL))
+    if (!ret && !op.fAnyOperationsAborted && paste->move && paste->from_clipboard &&
+        GetClipboardSequenceNumber() == paste->clipboard && OpenClipboard(NULL))
     {
         EmptyClipboard();
         CloseClipboard();
     }
-    /* SHFileOperation shows its questions, but no errors */
-    if (ret && !op.fAnyOperationsAborted) show_paste_error(paste->hwnd);
     PostMessageW(paste->hwnd, WM_DESKTOP_CHANGED, 0, 0);
 done:
     free(paste->paths);
@@ -2621,42 +2632,49 @@ done:
     return 0;
 }
 
-static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
+/* Takes over paths. effect: DROPEFFECT_COPY, _MOVE or _LINK into folder; no folder: to the Recycle Bin. */
+static void start_paste(HWND hwnd, WCHAR *paths, const WCHAR *folder, DWORD effect, BOOL from_clipboard)
 {
     struct paste *paste;
-    HANDLE thread;
-    DWORD effect;
+    HANDLE thread = NULL;
+
+    if ((paste = calloc(1, sizeof(*paste))))
+    {
+        paste->hwnd = hwnd;
+        paste->paths = paths;
+        paste->remove = !folder;
+        if (folder) lstrcpynW(paste->folder, folder, MAX_PATH);
+        paste->shortcut = folder && (effect & DROPEFFECT_LINK) && !(effect & (DROPEFFECT_COPY | DROPEFFECT_MOVE));
+        paste->move = folder && (effect & DROPEFFECT_MOVE) && !(effect & DROPEFFECT_COPY);
+        paste->in_place = folder && all_in_folder(paths, folder);
+        paste->from_clipboard = from_clipboard;
+        paste->clipboard = GetClipboardSequenceNumber();
+        /* Moving items onto the folder they are already in is a no-op. */
+        if (!(paste->move && paste->in_place))
+        {
+            if ((thread = CreateThread(NULL, 0, paste_files, paste, 0, NULL)))
+            {
+                CloseHandle(thread);
+                return;
+            }
+            show_paste_error(hwnd);
+        }
+        free(paste);
+    }
+    free(paths);
+}
+
+static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
+{
+    WCHAR folder[MAX_PATH], *paths;
     int count = 0;
 
-    if (!(paste = calloc(1, sizeof(*paste)))) return;
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY | CSIDL_FLAG_DONT_VERIFY, NULL, 0, paste->folder)) ||
-        !(paste->paths = clipboard_get_paths(hwnd, &count)))
-    {
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY | CSIDL_FLAG_DONT_VERIFY, NULL, 0, folder)) ||
+        !(paths = clipboard_get_paths(hwnd, &count)))
         /* what is there has no files behind it, such as a part of Control Panel */
         MessageBeep(MB_OK);
-        free(paste);
-        return;
-    }
-
-    effect = shortcut ? DROPEFFECT_LINK : clipboard_drop_effect(hwnd);
-    paste->hwnd = hwnd;
-    paste->shortcut = shortcut;
-    paste->move = (effect & DROPEFFECT_MOVE) && !(effect & DROPEFFECT_COPY);
-    paste->in_place = all_in_folder(paste->paths, paste->folder);
-    paste->clipboard = GetClipboardSequenceNumber();
-    /* Moving items onto the folder they are already in is a no-op. */
-    if (paste->move && paste->in_place)
-    {
-        free(paste->paths);
-        free(paste);
-    }
-    else if ((thread = CreateThread(NULL, 0, paste_files, paste, 0, NULL))) CloseHandle(thread);
     else
-    {
-        free(paste->paths);
-        free(paste);
-        show_paste_error(hwnd);
-    }
+        start_paste(hwnd, paths, folder, shortcut ? DROPEFFECT_LINK : clipboard_drop_effect(hwnd), TRUE);
 }
 
 static void show_desktop_context_menu(HWND hwnd, POINT pt)
@@ -2726,6 +2744,489 @@ static void delete_selected_items(HWND hwnd)
     if (g_desktop_view.hwnd == hwnd) desktop_view_refresh();
 }
 
+/* What a folder window does with its files, the desktop has from the shell as well: their menu, the data that is dragged or copied,
+ * and what a folder does with a drop. */
+
+/* The shell's object for the selected files. A shell folder answers for its own items only: they are the ones in the folder of
+ * first, the user's desktop or that of all users. */
+static HRESULT get_items_object(HWND hwnd, const DESKTOP_ITEM *first, REFIID iid, void **out)
+{
+    WCHAR folder_path[MAX_PATH], path[MAX_PATH];
+    LPITEMIDLIST pidl, *children;
+    IShellFolder *folder;
+    UINT count = 0, i;
+    HRESULT hr;
+
+    *out = NULL;
+    lstrcpynW(folder_path, first->target_path, ARRAY_SIZE(folder_path));
+    PathRemoveFileSpecW(folder_path);
+    if (FAILED(hr = SHParseDisplayName(folder_path, NULL, &pidl, 0, NULL))) return hr;
+    hr = SHBindToObject(NULL, pidl, NULL, &IID_IShellFolder, (void **)&folder);
+    ILFree(pidl);
+    if (FAILED(hr)) return hr;
+    if (!(children = calloc(g_desktop_view.item_count, sizeof(*children)))) hr = E_OUTOFMEMORY;
+    for (i = 0; children && i < g_desktop_view.item_count; i++)
+    {
+        const DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (!item->selected || item->type == DESKTOP_ITEM_NAMESPACE) continue;
+        lstrcpynW(path, item->target_path, ARRAY_SIZE(path));
+        PathRemoveFileSpecW(path);
+        if (!same_name(path, folder_path)) continue;
+        lstrcpynW(path, PathFindFileNameW(item->target_path), ARRAY_SIZE(path));
+        if (SUCCEEDED(IShellFolder_ParseDisplayName(folder, hwnd, NULL, path, NULL, &children[count], NULL))) count++;
+    }
+    if (SUCCEEDED(hr))
+        hr = count ? IShellFolder_GetUIObjectOf(folder, hwnd, count, (LPCITEMIDLIST *)children, iid, NULL, out) : E_FAIL;
+    for (i = 0; i < count; i++) ILFree(children[i]);
+    free(children);
+    IShellFolder_Release(folder);
+    return hr;
+}
+
+static DESKTOP_ITEM *first_selected_file(void)
+{
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (g_desktop_view.items[i]->selected && g_desktop_view.items[i]->type != DESKTOP_ITEM_NAMESPACE)
+            return g_desktop_view.items[i];
+    return NULL;
+}
+
+/* Ctrl+C and Ctrl+X */
+static void invoke_item_verb(HWND hwnd, const char *verb)
+{
+    CMINVOKECOMMANDINFO info = { sizeof(info), 0, hwnd, verb, NULL, NULL, SW_SHOWNORMAL };
+    DESKTOP_ITEM *item = first_selected_file();
+    IContextMenu *menu;
+
+    if (!item || !desktop_path_answers(item->target_path, FALSE) ||
+        FAILED(get_items_object(hwnd, item, &IID_IContextMenu, (void **)&menu)))
+    {
+        MessageBeep(MB_OK);
+        return;
+    }
+    IContextMenu_InvokeCommand(menu, &info);
+    IContextMenu_Release(menu);
+}
+
+/* Rename: the name is edited on the icon */
+static HWND rename_edit;
+static HFONT rename_font;
+static WNDPROC rename_edit_proc;
+static WCHAR rename_path[MAX_PATH];
+static WCHAR rename_ext[MAX_PATH];   /* that is not shown, and stays */
+
+static void end_rename(BOOL keep)
+{
+    WCHAR name[MAX_PATH], from[MAX_PATH + 1] = {0}, to[MAX_PATH + 1] = {0};
+    HWND edit = rename_edit;
+    SHFILEOPSTRUCTW op = {0};
+    int i;
+
+    if (!edit) return;
+    rename_edit = NULL;   /* it loses the focus when it goes, which leads here again */
+    GetWindowTextW(edit, name, ARRAY_SIZE(name));
+    DestroyWindow(edit);
+    DeleteObject(rename_font);
+    if (!keep) return;
+    StrTrimW(name, L" ");
+    lstrcpynW(from, rename_path, MAX_PATH);
+    lstrcpynW(to, rename_path, MAX_PATH);
+    PathRemoveFileSpecW(to);
+    if (!name[0] || lstrlenW(to) + lstrlenW(name) + lstrlenW(rename_ext) + 1 >= MAX_PATH)
+    {
+        MessageBeep(MB_OK);
+        return;
+    }
+    lstrcatW(to, L"\\");
+    lstrcatW(to, name);
+    lstrcatW(to, rename_ext);
+    if (!wcscmp(from, to)) return;
+
+    op.hwnd = g_desktop_view.hwnd;
+    op.wFunc = FO_RENAME;
+    op.pFrom = from;
+    op.pTo = to;
+    op.fFlags = FOF_ALLOWUNDO;
+    if (!SHFileOperationW(&op) && !op.fAnyOperationsAborted)
+    {
+        /* it keeps its place */
+        for (i = 0; i < g_desktop_view.item_count; i++)
+            if (same_name(g_desktop_view.items[i]->target_path, from)) lstrcpynW(g_desktop_view.items[i]->target_path, to, MAX_PATH);
+        save_positions();
+    }
+    desktop_view_refresh();
+}
+
+static LRESULT CALLBACK rename_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_KILLFOCUS || (msg == WM_KEYDOWN && (wparam == VK_RETURN || wparam == VK_ESCAPE)))
+    {
+        end_rename(msg == WM_KILLFOCUS || wparam == VK_RETURN);
+        return 0;
+    }
+    return CallWindowProcW(rename_edit_proc, hwnd, msg, wparam, lparam);
+}
+
+static void begin_rename(HWND hwnd, DESKTOP_ITEM *item)
+{
+    const WCHAR *file = PathFindFileNameW(item->target_path);
+    size_t len = lstrlenW(item->display_name);
+    RECT icon_rc, label_rc;
+    int height;
+    HDC hdc;
+
+    end_rename(TRUE);
+    if (item->type == DESKTOP_ITEM_NAMESPACE) return;
+    lstrcpyW(rename_path, item->target_path);
+    /* the name as it is shown, and the rest of it */
+    rename_ext[0] = 0;
+    if (!wcsnicmp(file, item->display_name, len) && file[len] == '.') lstrcpyW(rename_ext, file + len);
+
+    rename_font = create_label_font();
+    hdc = GetDC(hwnd);
+    item_layout(hdc, item, rename_font, TRUE, &icon_rc, &label_rc);
+    ReleaseDC(hwnd, hdc);
+    height = 20 * view_dpi() / USER_DEFAULT_SCREEN_DPI;
+    rename_edit = CreateWindowExW(0, L"Edit", rename_ext[0] ? item->display_name : file,
+                                  WS_CHILD | WS_BORDER | WS_VISIBLE | ES_AUTOHSCROLL | ES_CENTER,
+                                  item->bounds.left - g_desktop_view.origin.x, label_rc.top - g_desktop_view.origin.y,
+                                  g_desktop_view.grid_cx, height, hwnd, NULL, explorer_hInstance, NULL);
+    if (!rename_edit)
+    {
+        DeleteObject(rename_font);
+        return;
+    }
+    rename_edit_proc = (WNDPROC)SetWindowLongPtrW(rename_edit, GWLP_WNDPROC, (LONG_PTR)rename_proc);
+    SendMessageW(rename_edit, WM_SETFONT, (WPARAM)rename_font, FALSE);
+    SendMessageW(rename_edit, EM_LIMITTEXT, MAX_PATH - 1, 0);
+    SendMessageW(rename_edit, EM_SETSEL, 0, -1);
+    SetFocus(rename_edit);
+}
+
+static IContextMenu3 *item_menu;   /* while it is open */
+
+/* The menu that a folder window shows for the selected files. FALSE: the shell gives none, or its folder does not answer. */
+static BOOL show_shell_item_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
+{
+    CMINVOKECOMMANDINFOEX info = { sizeof(info), CMIC_MASK_UNICODE, hwnd };
+    WCHAR verb[32] = {0}, folder[MAX_PATH];
+    DESKTOP_ITEM copy = *item;   /* a refresh while the menu is open makes the items anew */
+    char folderA[MAX_PATH];
+    IContextMenu *menu;
+    HMENU popup;
+    int i, count = 0;
+    UINT cmd;
+
+    if (!desktop_path_answers(item->target_path, FALSE) ||
+        FAILED(get_items_object(hwnd, item, &IID_IContextMenu, (void **)&menu))) return FALSE;
+    popup = CreatePopupMenu();
+    if (FAILED(IContextMenu_QueryContextMenu(menu, popup, 0, 1, 0x7fff, CMF_NORMAL)) || !GetMenuItemCount(popup))
+    {
+        DestroyMenu(popup);
+        IContextMenu_Release(menu);
+        return FALSE;
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++) count += g_desktop_view.items[i]->selected;
+
+    if (FAILED(IContextMenu_QueryInterface(menu, &IID_IContextMenu3, (void **)&item_menu))) item_menu = NULL;
+    SetForegroundWindow(hwnd);
+    g_desktop_view.menu_open = TRUE;
+    cmd = TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, NULL);
+    g_desktop_view.menu_open = FALSE;
+    if (item_menu) IContextMenu3_Release(item_menu);
+    item_menu = NULL;
+
+    if (cmd && g_desktop_view.hwnd == hwnd)
+    {
+        if (FAILED(IContextMenu_GetCommandString(menu, cmd - 1, GCS_VERBW, NULL, (char *)verb, ARRAY_SIZE(verb)))) verb[0] = 0;
+        /* these the desktop does itself: they do not make it wait for a folder that does not answer, or change its icons */
+        if (!wcscmp(verb, L"open") && count == 1) execute_item(&copy);
+        else if (!wcscmp(verb, L"delete")) delete_selected_items(hwnd);
+        else if (!wcscmp(verb, L"rename")) begin_rename(hwnd, &copy);
+        else if (!wcscmp(verb, L"properties") && count == 1) SHObjectProperties(hwnd, SHOP_FILEPATH, copy.target_path, NULL);
+        else
+        {
+            lstrcpynW(folder, copy.target_path, ARRAY_SIZE(folder));
+            PathRemoveFileSpecW(folder);
+            WideCharToMultiByte(CP_ACP, 0, folder, -1, folderA, ARRAY_SIZE(folderA), NULL, NULL);
+            info.lpVerb = MAKEINTRESOURCEA(cmd - 1);
+            info.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
+            info.lpDirectory = folderA;
+            info.lpDirectoryW = folder;
+            info.nShow = SW_SHOWNORMAL;
+            IContextMenu_InvokeCommand(menu, (CMINVOKECOMMANDINFO *)&info);
+        }
+    }
+    DestroyMenu(popup);
+    IContextMenu_Release(menu);
+    return TRUE;
+}
+
+/* ---- dragging the icons */
+
+static BOOL own_drag;           /* the files that are dragged are the desktop's selected icons */
+static BOOL own_drag_placed;    /* and they were dropped on the desktop itself */
+
+/* the dragged icons follow the mouse */
+static void move_dragged(POINT pt)
+{
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (!item->selected) continue;
+        item->pos.x = item->drag_from.x + pt.x - g_desktop_view.drag_start.x;
+        item->pos.y = item->drag_from.y + pt.y - g_desktop_view.drag_start.y;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+    }
+    InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
+}
+
+/* placed: they stay where they are now, else they go back */
+static void finish_drag(BOOL placed)
+{
+    int i;
+
+    g_desktop_view.drag_active = FALSE;
+    if (!placed) move_dragged(g_desktop_view.drag_start);
+    else
+    {
+        for (i = 0; i < g_desktop_view.item_count; i++)
+            if (g_desktop_view.items[i]->selected) g_desktop_view.items[i]->displaced = FALSE;
+        if (g_desktop_view.auto_arrange) insert_dropped_item(g_desktop_view.dragged_index);
+        else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+        save_positions();
+    }
+}
+
+static HRESULT WINAPI drag_source_QueryInterface(IDropSource *iface, REFIID iid, void **out)
+{
+    *out = IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDropSource) ? iface : NULL;
+    return *out ? S_OK : E_NOINTERFACE;
+}
+
+static ULONG WINAPI drag_source_AddRef(IDropSource *iface)
+{
+    return 2;   /* static */
+}
+
+static ULONG WINAPI drag_source_Release(IDropSource *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI drag_source_QueryContinueDrag(IDropSource *iface, BOOL escape, DWORD keys)
+{
+    if (escape || (keys & MK_RBUTTON)) return DRAGDROP_S_CANCEL;
+    return keys & MK_LBUTTON ? S_OK : DRAGDROP_S_DROP;
+}
+
+static HRESULT WINAPI drag_source_GiveFeedback(IDropSource *iface, DWORD effect)
+{
+    return DRAGDROP_S_USEDEFAULTCURSORS;
+}
+
+static const IDropSourceVtbl drag_source_vtbl =
+{
+    drag_source_QueryInterface, drag_source_AddRef, drag_source_Release, drag_source_QueryContinueDrag, drag_source_GiveFeedback
+};
+static IDropSource drag_source = { &drag_source_vtbl };
+
+/* Until the button goes up. FALSE: what is dragged is not a file, or not one that can be read now. */
+static BOOL drag_files(HWND hwnd)
+{
+    DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
+    IDataObject *data;
+    DWORD effect;
+
+    if (item->type == DESKTOP_ITEM_NAMESPACE || !item->selected || !desktop_path_answers(item->target_path, FALSE) ||
+        FAILED(get_items_object(hwnd, item, &IID_IDataObject, (void **)&data))) return FALSE;
+    ReleaseCapture();
+    own_drag = TRUE;
+    own_drag_placed = FALSE;
+    DoDragDrop(data, &drag_source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
+    own_drag = FALSE;
+    IDataObject_Release(data);
+    if (g_desktop_view.hwnd == hwnd) finish_drag(own_drag_placed);
+    return TRUE;
+}
+
+/* ---- drops on the desktop: on its folder, on the icon of a folder or of the Recycle Bin */
+
+#define DROP_NOWHERE (-2)
+#define DROP_DESKTOP (-1)
+
+static struct
+{
+    IDropTarget IDropTarget_iface;
+    IDataObject *data;
+    IDropTarget *folder;    /* the shell's, which knows what the keys and the drives mean */
+    int index;              /* the icon, or one of the above */
+    WCHAR path[MAX_PATH];
+} view_drop;
+
+static BOOL is_recycle_bin_drop(void)
+{
+    return view_drop.index >= 0 && view_drop.index < g_desktop_view.item_count &&
+           g_desktop_view.items[view_drop.index]->csidl == CSIDL_BITBUCKET;
+}
+
+static int get_drop_index(POINT pt)
+{
+    int i = hit_item(g_desktop_view.hwnd, pt, own_drag);
+    const DESKTOP_ITEM *item = i >= 0 ? g_desktop_view.items[i] : NULL;
+
+    return item && (item->type == DESKTOP_ITEM_FOLDER || item->csidl == CSIDL_PERSONAL || item->csidl == CSIDL_BITBUCKET) ? i : DROP_DESKTOP;
+}
+
+static void leave_drop_folder(void)
+{
+    if (view_drop.folder)
+    {
+        IDropTarget_DragLeave(view_drop.folder);
+        IDropTarget_Release(view_drop.folder);
+    }
+    view_drop.folder = NULL;
+    view_drop.index = DROP_NOWHERE;
+}
+
+static void find_drop_folder(int index)
+{
+    const DESKTOP_ITEM *item = index >= 0 ? g_desktop_view.items[index] : NULL;
+    IShellFolder *folder;
+    LPITEMIDLIST pidl;
+
+    leave_drop_folder();
+    view_drop.index = index;
+    if (is_recycle_bin_drop()) return;
+    if (item && item->type == DESKTOP_ITEM_FOLDER) lstrcpyW(view_drop.path, item->target_path);
+    else if (SHGetFolderPathW(NULL, item ? CSIDL_PERSONAL : CSIDL_DESKTOPDIRECTORY, NULL, 0, view_drop.path)) return;
+    if (!desktop_path_answers(view_drop.path, FALSE) || FAILED(SHParseDisplayName(view_drop.path, NULL, &pidl, 0, NULL))) return;
+    if (SUCCEEDED(SHBindToObject(NULL, pidl, NULL, &IID_IShellFolder, (void **)&folder)))
+    {
+        IShellFolder_QueryInterface(folder, &IID_IDropTarget, (void **)&view_drop.folder);
+        IShellFolder_Release(folder);
+    }
+    ILFree(pidl);
+}
+
+/* icons that are dropped where they come from get another place there, unless a key asks for a copy or a shortcut */
+static BOOL is_own_place(DWORD keys)
+{
+    return own_drag && view_drop.index == DROP_DESKTOP && !(keys & (MK_CONTROL | MK_SHIFT | MK_ALT));
+}
+
+static DWORD drag_over(DWORD keys, POINTL ptl, DWORD allowed)
+{
+    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    POINT pt = { ptl.x, ptl.y };
+    DWORD effect = allowed;
+    int index = get_drop_index(pt);
+
+    if (own_drag) move_dragged(pt);
+    if (index != view_drop.index)
+    {
+        find_drop_folder(index);
+        if (view_drop.folder) IDropTarget_DragEnter(view_drop.folder, view_drop.data, keys, ptl, &effect);
+    }
+    else if (view_drop.folder) IDropTarget_DragOver(view_drop.folder, keys, ptl, &effect);
+    if (is_recycle_bin_drop()) return IDataObject_QueryGetData(view_drop.data, &format) == S_OK ? allowed & DROPEFFECT_MOVE : DROPEFFECT_NONE;
+    if (is_own_place(keys)) return allowed & DROPEFFECT_MOVE;
+    return view_drop.folder ? effect & allowed : DROPEFFECT_NONE;
+}
+
+static HRESULT WINAPI view_drop_QueryInterface(IDropTarget *iface, REFIID iid, void **out)
+{
+    *out = IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDropTarget) ? iface : NULL;
+    return *out ? S_OK : E_NOINTERFACE;
+}
+
+static ULONG WINAPI view_drop_AddRef(IDropTarget *iface)
+{
+    return 2;   /* static */
+}
+
+static ULONG WINAPI view_drop_Release(IDropTarget *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI view_drop_DragLeave(IDropTarget *iface)
+{
+    leave_drop_folder();
+    if (view_drop.data) IDataObject_Release(view_drop.data);
+    view_drop.data = NULL;
+    /* the icons themselves stay behind */
+    if (own_drag && !own_drag_placed) move_dragged(g_desktop_view.drag_start);
+    return S_OK;
+}
+
+static HRESULT WINAPI view_drop_DragEnter(IDropTarget *iface, IDataObject *data, DWORD keys, POINTL pt, DWORD *effect)
+{
+    view_drop.index = DROP_NOWHERE;
+    view_drop.data = data;
+    IDataObject_AddRef(data);
+    *effect = drag_over(keys, pt, *effect);
+    return S_OK;
+}
+
+static HRESULT WINAPI view_drop_DragOver(IDropTarget *iface, DWORD keys, POINTL pt, DWORD *effect)
+{
+    *effect = drag_over(keys, pt, *effect);
+    return S_OK;
+}
+
+/* A file that is dropped on the desktop's free space has its icon there; more of them take the next free places. */
+static void store_drop_place(const WCHAR *path, POINTL pt)
+{
+    WCHAR name[MAX_PATH];
+    HKEY key;
+
+    if (!PathCombineW(name, view_drop.path, PathFindFileNameW(path)) || PathFileExistsW(name)) return;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL)) return;
+    CharLowerW(name);
+    store_point(key, name, pt.x - g_desktop_view.grid_cx / 2, pt.y - g_desktop_view.icon_size / 2);
+    RegCloseKey(key);
+}
+
+static HRESULT WINAPI view_drop_Drop(IDropTarget *iface, IDataObject *data, DWORD keys, POINTL pt, DWORD *effect)
+{
+    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    DWORD wanted = drag_over(keys, pt, *effect);
+    STGMEDIUM medium;
+    WCHAR *paths;
+    size_t len;
+    int count;
+
+    *effect = wanted;
+    if (is_own_place(keys)) own_drag_placed = TRUE;
+    else if (wanted && SUCCEEDED(IDataObject_GetData(data, &format, &medium)))
+    {
+        /* on a thread, as a paste: the desktop does not wait for the files. They are moved there: the source is told of a copy, or
+         * it would remove them itself. */
+        if ((paths = get_hdrop_paths(medium.hGlobal, &count, &len)))
+        {
+            if (view_drop.index == DROP_DESKTOP && wanted != DROPEFFECT_LINK) store_drop_place(paths, pt);
+            start_paste(g_desktop_view.hwnd, paths, is_recycle_bin_drop() ? NULL : view_drop.path, wanted, FALSE);
+        }
+        ReleaseStgMedium(&medium);
+        if (wanted & DROPEFFECT_MOVE) *effect = DROPEFFECT_COPY;
+    }
+    view_drop_DragLeave(iface);
+    return S_OK;
+}
+
+static const IDropTargetVtbl view_drop_vtbl =
+{
+    view_drop_QueryInterface, view_drop_AddRef, view_drop_Release, view_drop_DragEnter, view_drop_DragOver, view_drop_DragLeave,
+    view_drop_Drop
+};
+
 static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
 {
     HMENU hMenu = CreatePopupMenu();
@@ -2736,6 +3237,11 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     DESKTOP_ITEM copy = *item;   /* a refresh while the menu is open makes the items anew */
     UINT cmd;
 
+    if (!is_namespace && show_shell_item_menu(hwnd, item, pt))
+    {
+        DestroyMenu(hMenu);
+        return;
+    }
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, IDM_ITEM_OPEN, L"&Open");
     if (item->type == DESKTOP_ITEM_FOLDER || (is_namespace && item->csidl != CSIDL_INTERNET))
         AppendMenuW(hMenu, MF_STRING, IDM_ITEM_EXPLORE, L"&Explore");
@@ -2820,7 +3326,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
 /* The icons are not made anew under the user's hand: a drag would end. Who asks sets a timer and looks again. */
 static BOOL user_is_busy(void)
 {
-    return g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open;
+    return g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open || rename_edit;
 }
 
 /* Ctrl for a shortcut; with Alt it is AltGr, which types a character */
@@ -2958,24 +3464,31 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
         POINT pt = view_point(lparam);
         int i, hit_idx = -1;
+        BOOL was_selected;
 
         SetFocus(hwnd);
         SetCapture(hwnd);
 
         hit_idx = item_at(hwnd, pt);
+        was_selected = hit_idx != -1 && g_desktop_view.items[hit_idx]->selected;
 
         if (hit_idx != -1)
         {
-            /* Item clicked */
+            /* Several selected items stay so when one of them is pressed: they may be dragged. A click selects it alone (WM_LBUTTONUP). */
             for (i = 0; i < g_desktop_view.item_count; i++)
-                g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit_idx);
+            {
+                DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+                item->focused = i == hit_idx;
+                item->drag_from = item->pos;
+                if (wparam & MK_CONTROL) item->selected ^= i == hit_idx;
+                else if (!was_selected) item->selected = i == hit_idx;
+            }
 
             g_desktop_view.drag_active = TRUE;
             g_desktop_view.dragged_index = hit_idx;
             g_desktop_view.drag_start = pt;
             g_desktop_view.drag_moved = FALSE;
-            g_desktop_view.drag_offset.x = pt.x - g_desktop_view.items[hit_idx]->pos.x;
-            g_desktop_view.drag_offset.y = pt.y - g_desktop_view.items[hit_idx]->pos.y;
         }
         else
         {
@@ -3005,13 +3518,15 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0 && g_desktop_view.dragged_index < g_desktop_view.item_count)
         {
-            DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
-            if (abs(pt.x - g_desktop_view.drag_start.x) >= GetSystemMetrics(SM_CXDRAG) ||
-                abs(pt.y - g_desktop_view.drag_start.y) >= GetSystemMetrics(SM_CYDRAG)) g_desktop_view.drag_moved = TRUE;
-            item->pos.x = pt.x - g_desktop_view.drag_offset.x;
-            item->pos.y = pt.y - g_desktop_view.drag_offset.y;
-            update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-            InvalidateRect(hwnd, NULL, FALSE);
+            if (!g_desktop_view.drag_moved)
+            {
+                if (abs(pt.x - g_desktop_view.drag_start.x) < GetSystemMetrics(SM_CXDRAG) &&
+                    abs(pt.y - g_desktop_view.drag_start.y) < GetSystemMetrics(SM_CYDRAG)) return 0;
+                g_desktop_view.drag_moved = TRUE;
+                if (drag_files(hwnd)) return 0;
+            }
+            /* a special folder has no file to give away: it gets another place, no more */
+            move_dragged(pt);
         }
         else if (g_desktop_view.marquee_active)
         {
@@ -3117,7 +3632,21 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
 
+    case WM_INITMENUPOPUP:
+    case WM_DRAWITEM:
+    case WM_MEASUREITEM:
+    case WM_MENUCHAR:
+    {
+        LRESULT result = 0;
+
+        /* the shell's own submenus, such as Open With */
+        if (item_menu && SUCCEEDED(IContextMenu3_HandleMenuMsg2(item_menu, msg, wparam, lparam, &result))) return result;
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+
     case WM_DESTROY:
+        end_rename(FALSE);
+        RevokeDragDrop(hwnd);
         reap_desktop_actions(TRUE);
         KillTimer(hwnd, IDT_DESKTOP_WALLPAPER);
         drop_wallpaper_request();
@@ -3164,26 +3693,17 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DESKTOP_ITEM *clicked = NULL;
 
             clicked_idx = g_desktop_view.dragged_index;
-            g_desktop_view.drag_active = FALSE;
-            if (clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count)
+            if (g_desktop_view.drag_moved) finish_drag(TRUE);
+            else
             {
-                DESKTOP_ITEM *item = g_desktop_view.items[clicked_idx];
+                g_desktop_view.drag_active = FALSE;
+                if (clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count && !(wparam & (MK_CONTROL | MK_SHIFT)))
+                {
+                    int i;
 
-                if (g_desktop_view.drag_moved)
-                {
-                    item->displaced = FALSE;
-                    if (g_desktop_view.auto_arrange) insert_dropped_item(clicked_idx);
-                    else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
-                    save_positions();
-                }
-                else
-                {
-                    /* a click, not a drag: the icon stays where it was */
-                    item->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
-                    item->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
-                    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                    for (i = 0; i < g_desktop_view.item_count; i++) g_desktop_view.items[i]->selected = i == clicked_idx;
                     InvalidateRect(hwnd, NULL, FALSE);
-                    if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT))) clicked = item;
+                    if (g_desktop_view.single_click) clicked = g_desktop_view.items[clicked_idx];
                 }
             }
             if (clicked)
@@ -3236,8 +3756,14 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         }
         else if (hit_idx != -1)
         {
+            /* the menu is for all that is selected when it is opened on one of them */
+            BOOL keep = g_desktop_view.items[hit_idx]->selected;
+
             for (i = 0; i < g_desktop_view.item_count; i++)
-                g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit_idx);
+            {
+                g_desktop_view.items[i]->focused = i == hit_idx;
+                if (!keep) g_desktop_view.items[i]->selected = i == hit_idx;
+            }
             InvalidateRect(hwnd, NULL, FALSE);
             show_item_context_menu(hwnd, g_desktop_view.items[hit_idx], pt);
         }
@@ -3396,6 +3922,21 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             }
             break;
 
+        case 'C':
+        case 'X':
+            if (ctrl_down())
+            {
+                invoke_item_verb(hwnd, wparam == 'C' ? "copy" : "cut");
+                return 0;
+            }
+            break;
+
+        case VK_F2:
+            for (i = 0; i < g_desktop_view.item_count; i++)
+                if (g_desktop_view.items[i]->selected) break;
+            if (i < g_desktop_view.item_count) begin_rename(hwnd, g_desktop_view.items[i]);
+            return 0;
+
         case 'V':
             if (ctrl_down())
             {
@@ -3511,6 +4052,11 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     {
         LPITEMIDLIST bitbucket, desktop;
         HANDLE watcher;
+        HRESULT hr;
+
+        view_drop.IDropTarget_iface.lpVtbl = &view_drop_vtbl;
+        if (FAILED(hr = OleInitialize(NULL)) || FAILED(hr = RegisterDragDrop(g_desktop_view.hwnd, &view_drop.IDropTarget_iface)))
+            WARN("No drag and drop on the desktop, hr %#lx\n", hr);
 
         if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_BITBUCKET, &bitbucket)))
         {
