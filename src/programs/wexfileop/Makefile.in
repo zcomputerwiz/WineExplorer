@@ -1,0 +1,10 @@
+MODULE    = wexfileop.exe
+IMPORTS   = shell32 user32
+
+EXTRADLLFLAGS = -mwindows -municode
+
+# the name in the consent prompt
+VER_FILEDESCRIPTION_STR = "File Operation"
+
+SOURCES = \
+	main.c
