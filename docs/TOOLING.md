@@ -1036,3 +1036,10 @@ hand from a shipped batch's picture (the first: batch 1243's, which matched 1242
 it by itself, and without it the step fails. It changes only with `WEX_X11FX_BLESS=1`, after a deliberate change to
 what the composer draws, and is only as good as the run it came from. The static tests run from a copy of `scripts`
 with git's modes, as the suites do.
+
+## Measurements on a real computer
+
+`scripts/test-pc/build.sh OUT` (in a distribution with the MinGW compilers) makes the folder for a USB stick: `measure.exe`, `frame-cost.exe` and `README.txt` with the words for the
+user and a list of what to try by hand. A double click on `measure.exe` measures for about four minutes and writes a report beside itself: the computer and its drives, who wakes up
+while nothing happens, copying to the stick, the start of programs, large folders, moving and resizing, frames, and Linux's messages about graphics and disks. `/quiet` asks nothing;
+`/only:LETTERS` runs some parts (the letters are in the head of `measure.cpp`). It runs on versions back to batch 1277, so a report from before an update can be compared with one from after it.
