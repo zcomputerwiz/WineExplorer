@@ -28,6 +28,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 static HWND g_hwnd_drivetray;
 static struct wex_tray_icon g_tray;
+static BOOL g_balloon;   /* which needs the icon */
 
 static BOOL is_plugged_in(WCHAR letter)
 {
@@ -125,12 +126,13 @@ static LRESULT CALLBACK DriveTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 
     case WM_DEVICECHANGE:
         /* the sender waits: look when it has gone on */
-        if (wparam == DBT_DEVICEARRIVAL || wparam == DBT_DEVICEREMOVECOMPLETE) SetTimer(hwnd, IDT_DRIVETRAY_LOOK, 200, NULL);
+        if (wparam == DBT_DEVICEARRIVAL || (wparam == DBT_DEVICEREMOVECOMPLETE && !g_balloon)) SetTimer(hwnd, IDT_DRIVETRAY_LOOK, 200, NULL);
         return TRUE;
 
     case WM_TIMER:
         if (wparam != IDT_DRIVETRAY_LOOK) break;
         KillTimer(hwnd, IDT_DRIVETRAY_LOOK);
+        g_balloon = FALSE;
         update_icon();
         return 0;
 
@@ -145,6 +147,7 @@ static LRESULT CALLBACK DriveTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             KillTimer(hwnd, IDT_DRIVETRAY_LOOK);
             wex_tray_balloon(&g_tray, L"Safe To Remove Hardware",
                              L"The 'USB Mass Storage Device' device can now be safely removed from the system.", NIIF_INFO);
+            g_balloon = TRUE;
             SetTimer(hwnd, IDT_DRIVETRAY_LOOK, 10000, NULL);
         }
         else MessageBoxW(NULL, L"The device 'Generic volume' cannot be stopped right now. Try stopping the device again later.",

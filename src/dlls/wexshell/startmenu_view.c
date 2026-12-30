@@ -952,7 +952,8 @@ static void append_linux_programs(HMENU programs)
         if (!InsertMenuItemW(menu, position, TRUE, &item)) continue;
         g_linux_count++;
         lstrcpyW(existing, LINUX_ICON);
-        if (g_program_count < MAX_PROGRAM_ENTRIES && MultiByteToWideChar(CP_UTF8, 0, fields[4], -1, existing + 6, MAX_PATH - 6))
+        if (!MultiByteToWideChar(CP_UTF8, 0, fields[4], -1, existing + 6, MAX_PATH - 6)) existing[6] = 0;   /* the picture for none */
+        if (g_program_count < MAX_PROGRAM_ENTRIES)
         {
             g_program_menus[g_program_count] = menu;
             g_program_commands[g_program_count] = item.wID;

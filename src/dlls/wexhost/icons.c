@@ -87,7 +87,7 @@ static void init_bases(void)
 
     if (base_count) return;
     add_base( home, "/.icons" );
-    if (data && *data) add_base( data, "/icons" );
+    if (data && data[0] == '/') add_base( data, "/icons" );
     else add_base( home, "/.local/share/icons" );
     if (!(copy = strdup( dirs && *dirs ? dirs : "/usr/local/share:/usr/share" ))) return;
     for (dir = strtok_r( copy, ":", &save ); dir; dir = strtok_r( NULL, ":", &save )) add_base( dir, "/icons" );
@@ -110,6 +110,7 @@ static struct theme_dir *add_theme_dir( struct theme *theme, const char *name )
     struct theme_dir *dirs = theme->dirs;
     unsigned int i;
 
+    if (!*name || strstr( name, ".." )) return NULL;
     for (i = 0; i < theme->count; i++) if (!strcmp( dirs[i].name, name )) return dirs + i;
     if (!(theme->count % 64))
     {
@@ -122,13 +123,20 @@ static struct theme_dir *add_theme_dir( struct theme *theme, const char *name )
     return dirs + theme->count++;
 }
 
+/* a size that calculations can stand */
+static int get_size( const char *value )
+{
+    int size = atoi( value );
+    return max( 0, min( size, 4096 ));
+}
+
 static void read_theme( struct theme *theme, FILE *file )
 {
     struct theme_dir *dir = NULL;
     int threshold = 2, min = 0, max = 0, type = 't';
     size_t size = 0;
     char *buffer = NULL, *line, *value, *name, *save;
-    BOOL more;
+    BOOL more, header = FALSE;
 
     do
     {
@@ -143,7 +151,8 @@ static void read_theme( struct theme *theme, FILE *file )
             }
             if (!more) break;
             line[strcspn( line, "]" )] = 0;
-            dir = strcmp( line + 1, "Icon Theme" ) && !strstr( line, ".." ) ? add_theme_dir( theme, line + 1 ) : NULL;
+            header = !strcmp( line + 1, "Icon Theme" );
+            dir = header ? NULL : add_theme_dir( theme, line + 1 );
             threshold = 2; min = max = 0; type = 't';
             continue;
         }
@@ -151,21 +160,22 @@ static void read_theme( struct theme *theme, FILE *file )
         *value++ = 0;
         line = trim( line );
         value = trim( value );
-        if (!dir)
+        if (header)
         {
             if (!strcmp( line, "Inherits" )) snprintf( theme->inherits, sizeof(theme->inherits), "%s", value );
             else if (!strcmp( line, "Directories" ) || !strcmp( line, "ScaledDirectories" ))
                 for (name = strtok_r( value, ",", &save ); name; name = strtok_r( NULL, ",", &save ))
                 {
-                    struct theme_dir *listed;
-                    if (!strstr( name, ".." ) && (listed = add_theme_dir( theme, trim( name ) ))) listed->listed = TRUE;
+                    struct theme_dir *listed = add_theme_dir( theme, trim( name ) );
+                    if (listed) listed->listed = TRUE;
                 }
         }
-        else if (!strcmp( line, "Size" )) dir->size = atoi( value );
-        else if (!strcmp( line, "Scale" )) dir->scale = max( 1, atoi( value ) );
-        else if (!strcmp( line, "MinSize" )) min = atoi( value );
-        else if (!strcmp( line, "MaxSize" )) max = atoi( value );
-        else if (!strcmp( line, "Threshold" )) threshold = atoi( value );
+        else if (!dir) continue;
+        else if (!strcmp( line, "Size" )) dir->size = get_size( value );
+        else if (!strcmp( line, "Scale" )) dir->scale = max( 1, min( get_size( value ), 16 ));
+        else if (!strcmp( line, "MinSize" )) min = get_size( value );
+        else if (!strcmp( line, "MaxSize" )) max = get_size( value );
+        else if (!strcmp( line, "Threshold" )) threshold = get_size( value );
         else if (!strcmp( line, "Type" )) type = !strcmp( value, "Fixed" ) ? 'f' : !strcmp( value, "Scalable" ) ? 's' : 't';
     } while (TRUE);
     free( buffer );
@@ -262,7 +272,7 @@ static void get_theme_name( char name[64] )
     for (i = 0; i < 2; i++)
     {
         if (i) strcpy( path, "/etc/gtk-3.0/settings.ini" );
-        else if (config && *config) snprintf( path, sizeof(path), "%s/gtk-3.0/settings.ini", config );
+        else if (config && config[0] == '/') snprintf( path, sizeof(path), "%s/gtk-3.0/settings.ini", config );
         else snprintf( path, sizeof(path), "%s/.config/gtk-3.0/settings.ini", home ? home : "" );
         if (!(file = fopen( path, "re" ))) continue;
         while (fgets( line, sizeof(line), file ))
@@ -278,28 +288,32 @@ static void get_theme_name( char name[64] )
     }
 }
 
+/* a theme, then each that it inherits from with all of its own */
+static void add_to_chain( const char *name, const struct theme **chain, unsigned int *count )
+{
+    const struct theme *theme = get_theme( name );
+    char list[256], *part, *save;
+    unsigned int i;
+
+    for (i = 0; i < *count; i++) if (chain[i] == theme) return;
+    if (!theme || *count == MAX_THEMES) return;
+    chain[(*count)++] = theme;
+    strcpy( list, theme->inherits );
+    for (part = strtok_r( list, ",", &save ); part; part = strtok_r( NULL, ",", &save )) add_to_chain( trim( part ), chain, count );
+}
+
 static BOOL find_in_themes( const char *name, int icon_size, char *path, size_t size )
 {
     const struct theme *chain[MAX_THEMES];
-    char chosen[64], list[256], *part, *save;
-    unsigned int count = 0, i, j;
+    unsigned int count = 0, i;
     struct dirent *entry;
     BOOL found = FALSE;
+    char chosen[64];
     DIR *dir;
 
     get_theme_name( chosen );
-    if ((chain[0] = get_theme( chosen ))) count++;
-    for (i = 0; i < count; i++)
-    {
-        if (find_in_theme( chain[i], name, icon_size, path, size )) return TRUE;
-        strcpy( list, chain[i]->inherits );
-        for (part = strtok_r( list, ",", &save ); part && count < MAX_THEMES; part = strtok_r( NULL, ",", &save ))
-        {
-            const struct theme *parent = get_theme( trim( part ) );
-            for (j = 0; j < count && chain[j] != parent; j++) ;
-            if (parent && j == count) chain[count++] = parent;
-        }
-    }
+    add_to_chain( chosen, chain, &count );
+    for (i = 0; i < count; i++) if (find_in_theme( chain[i], name, icon_size, path, size )) return TRUE;
     if ((chain[0] = get_theme( "hicolor" )) && find_in_theme( chain[0], name, icon_size, path, size )) return TRUE;
 
     /* of a desktop whose theme is installed, but not chosen: better than no icon at all */
@@ -317,14 +331,15 @@ static BOOL find_in_themes( const char *name, int icon_size, char *path, size_t 
 BOOL wex_find_icon( const char *icon, int icon_size, char *path, size_t size )
 {
     char name[256], *ext;
+    struct stat st;
     unsigned int i;
     BOOL found;
 
     if (!icon || !*icon || snprintf( name, sizeof(name), "%s", icon ) >= sizeof(name)) return FALSE;
     if (name[0] == '/')
     {
-        snprintf( path, size, "%s", name );
-        return !access( path, R_OK );
+        /* a file, not a device or a pipe that never ends */
+        return snprintf( path, size, "%s", name ) < size && !stat( path, &st ) && S_ISREG( st.st_mode ) && !access( path, R_OK );
     }
     if (strchr( name, '/' )) return FALSE;
     if ((ext = strrchr( name, '.' )) && (!strcmp( ext, ".png" ) || !strcmp( ext, ".svg" ) || !strcmp( ext, ".xpm" ))) *ext = 0;
@@ -452,7 +467,7 @@ BOOL wex_find_png_icon( const char *icon, int icon_size, char *path, size_t size
 {
     char list[512], *name, *save;
 
-    if (!icon) return FALSE;
+    if (!icon || icon_size <= 0 || icon_size > 512) return FALSE;
     if (strncmp( icon, ". GThemedIcon ", 14 )) return wex_find_icon( icon, icon_size, path, size ) && get_png( path, size, icon_size );
     snprintf( list, sizeof(list), "%s", icon + 14 );
     for (name = strtok_r( list, " ", &save ); name; name = strtok_r( NULL, " ", &save ))
@@ -465,7 +480,7 @@ NTSTATUS icon_file( void *args )
     struct icon_file_params *params = args;
 
     params->icon[sizeof(params->icon) - 1] = 0;
-    params->err = params->size && params->size <= 512 && wex_find_png_icon( params->icon, params->size, params->file, sizeof(params->file) )
+    params->err = wex_find_png_icon( params->icon, params->size, params->file, sizeof(params->file) )
                   ? ERROR_SUCCESS : ERROR_NOT_FOUND;
     return STATUS_SUCCESS;
 }

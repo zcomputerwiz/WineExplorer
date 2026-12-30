@@ -1051,7 +1051,7 @@ static void drive_changed(explorer_info *info, UINT code, const DEV_BROADCAST_HD
     LPITEMIDLIST drives;
     int i;
 
-    if (header->dbch_devicetype != DBT_DEVTYP_VOLUME) return;
+    if (header->dbch_size < sizeof(*volume) || header->dbch_devicetype != DBT_DEVTYP_VOLUME) return;
     if (code == DBT_DEVICEQUERYREMOVE || code == DBT_DEVICEREMOVECOMPLETE)
     {
         if (info->pidl && SHGetPathFromIDListW(info->pidl, path) && (i = PathGetDriveNumberW(path)) != -1 && (volume->dbcv_unitmask & (1 << i)) &&
