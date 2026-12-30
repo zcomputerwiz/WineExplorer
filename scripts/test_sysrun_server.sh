@@ -184,6 +184,7 @@ c4_std           c4_build           n   c4
 c4_noleases      c4_build           n   c4
 c5_build         c4_build           nl  c5
 c5_click         c5_build           nl  c5
+c5_signed        c5_build           nl  c5
 c5_appx          c5_build           n   c5
 c5_concurrent    c5_build           n   c5
 c5_killed        c5_build           n   c5
@@ -5809,6 +5810,44 @@ grep -qF "Program location: $(winpath /home/$ADM/wexel/cs.exe)" "$shown" && grep
 touch "${shown%.shown}.approve"
 wait "$CSP" || { cat "$ROOT/cs.log" >&2; fail "spoofcmd"; }
 ok c5_window_shows_the_frozen_image_not_the_command_line
+true; ); section_leave $?; fi
+
+if section c5_signed; then set +e; ( section_enter
+# The publisher line of WineExplorer's own programs (docs/PROGRAM_SIGNING.md): the prompt knows the project's root, and nothing else
+# may pass for it. tests/signing/make-fixtures.sh says what the programs are.
+signed_case()   # name file expected-publisher
+{
+    local name="$1" img shown
+    el_clean
+    run_as "$ADM" sh -c "cat > '/home/$ADM/wexel/$1.exe'" < "$2"
+    run_as "$ADM" chmod 0755 "/home/$ADM/wexel/$1.exe"
+    img="$(winpath "/home/$ADM/wexel/$1.exe")"
+    bprobe "$ADM" 64 run "$img" 1223 "$(winpath $EL/out.c5)" - > "$ROOT/cs.log" 2>&1 & CSP=$!
+    shown="$(wait_shown)" || { cat "$ROOT/cs.log" >&2; fail "$name: no consent window"; }
+    grep -qx "publisher=$3" "$shown" || { cat "$shown" >&2; fail "$name: the publisher line is not $3"; }
+    touch "${shown%.shown}.cancel"
+    wait "$CSP" || { cat "$ROOT/cs.log" >&2; fail "$name: the cancelled request"; }
+    ok "c5_signed_$name"
+}
+SGF="$SRC/tests/signing"
+signed_case own "$SGF/own.exe" 'WineExplorer (test)'
+for f in forged expired usage; do signed_case $f "$SGF/$f.exe" 'Unknown publisher'; done
+# one byte changed in the program, and the signature cut off
+python3 -I - "$SGF/own.exe" "$ROOT" <<'EOF' || fail "cannot change the signed program"
+import struct, sys
+b = bytearray(open(sys.argv[1], 'rb').read())
+pe = struct.unpack_from('<I', b, 0x3c)[0]
+cert = pe + 24 + 112 + 4 * 8          # the security directory of a 64-bit program
+offset, size = struct.unpack_from('<II', b, cert)
+assert size and offset + size == len(b)
+changed = bytearray(b); changed[0x50] ^= 1
+open(sys.argv[2] + '/signed-changed.exe', 'wb').write(changed)
+cut = b[:offset]; struct.pack_into('<II', cut, cert, 0, 0)
+open(sys.argv[2] + '/signed-cut.exe', 'wb').write(cut)
+EOF
+for f in changed cut; do signed_case $f "$ROOT/signed-$f.exe" 'Unknown publisher'; done
+# the root is in no certificate store: for everybody else the program is one of an unknown publisher
+! grep -qi 'e1970c5e68f90263' "$M/system.reg" || fail "the signing root is in the machine's registry"
 true; ); section_leave $?; fi
 
 if section c5_appx; then set +e; ( section_enter

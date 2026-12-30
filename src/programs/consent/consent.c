@@ -32,6 +32,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(consent);
 #endif
 #include "../wexelevate/cred_record.h"
 #include "wexpreg.h"
+#include "wexsign.h"
 #ifdef WEXELEVATE_E1S18
 #include "e1r8_codec.h"
 #include "e1s6_protocol.h"
@@ -586,6 +587,31 @@ static void signer_name(HANDLE state, WCHAR *name, DWORD len)
     if (!CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, name, len)) name[0] = 0;
 }
 
+/* A signature of WineExplorer's own programs: everything about it is right but the root, which is unknown to the certificate stores, and
+ * that root is one of ours. For a file that WinVerifyTrust has refused with CERT_E_UNTRUSTEDROOT: file and signature are good then. */
+static BOOL is_own_signature(HANDLE state)
+{
+    const CERT_SIMPLE_CHAIN *chain;
+    CRYPT_PROVIDER_DATA *prov;
+    CRYPT_PROVIDER_SGNR *signer;
+    const CERT_CONTEXT *root;
+    BYTE hash[32];
+    DWORD size = sizeof(hash);
+    unsigned int i;
+
+    if (!(prov = WTHelperProvDataFromStateData(state))) return FALSE;
+    if (!(signer = WTHelperGetProvSignerFromChain(prov, 0, FALSE, 0)) || !signer->pChainContext) return FALSE;
+    /* nothing else, such as a certificate that has expired or is not for programs */
+    if (signer->pChainContext->TrustStatus.dwErrorStatus != CERT_TRUST_IS_UNTRUSTED_ROOT || signer->pChainContext->cChain != 1) return FALSE;
+    chain = signer->pChainContext->rgpChain[0];
+    if (chain->cElement < 2) return FALSE;
+    root = chain->rgpElement[chain->cElement - 1]->pCertContext;
+    if (!CryptHashCertificate(0, CALG_SHA_256, 0, root->pbCertEncoded, root->cbCertEncoded, hash, &size) || size != sizeof(hash)) return FALSE;
+    for (i = 0; i < ARRAY_SIZE(wex_signing_roots); i++)
+        if (!memcmp(hash, wex_signing_roots[i], sizeof(hash))) return TRUE;
+    return FALSE;
+}
+
 /* The product name of an installer package (its summary information), empty when it cannot be read. */
 static void package_name(const WCHAR *package, WCHAR *name, DWORD len)
 {
@@ -811,6 +837,7 @@ static void describe_program(struct consent_data *data)
         trust_data.dwStateAction = WTD_STATEACTION_VERIFY;
 
         status = WinVerifyTrust(NULL, &action, &trust_data);
+        if (status == CERT_E_UNTRUSTEDROOT && is_own_signature(trust_data.hWVTStateData)) status = ERROR_SUCCESS;
         if (status == ERROR_SUCCESS) signer_name(trust_data.hWVTStateData, signer, ARRAY_SIZE(signer));
         trust_data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(NULL, &action, &trust_data);

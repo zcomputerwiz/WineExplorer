@@ -185,6 +185,18 @@ for server in $SERVERS; do
         fi
     done
 done
+# Our programs are signed, so that the administrator's prompt can name WineExplorer (docs/PROGRAM_SIGNING.md). The key is on the machine
+# that makes the images. Without it the packages are made all the same, and the prompt says "Unknown publisher".
+SIGNING_DIR="${WEX_SIGNING_DIR:-/root/wineexplorer-signing}"
+if [ -f "$SIGNING_DIR/sign.key" ]; then
+    bash "$SCRIPT_DIR/signing/sign-programs.sh" "$SIGNING_DIR" "$STAGE_WINE/usr/local/lib/wine/x86_64-windows" "$STAGE_WINE/usr/local/lib/wine/i386-windows"
+elif [ "${WEX_SIGN_REQUIRED:-0}" = 1 ]; then
+    echo "ERROR: WEX_SIGN_REQUIRED=1 and no key in $SIGNING_DIR." >&2
+    exit 1
+else
+    echo "NOTE: no key in $SIGNING_DIR: the programs are not signed."
+fi
+
 mkdir -p "$STAGE_WINE/usr/local/share/wineexplorer/themes"
 install -m644 "$ROOT_DIR/src/resources/themes/"*.theme "$STAGE_WINE/usr/local/share/wineexplorer/themes/"
 
