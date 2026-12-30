@@ -16,7 +16,7 @@ The desktop displays both special system namespace folders and file system deskt
 - **My Computer**: Direct access to virtual storage drives (`C:`, `Z:`), Control Panel applets, and system properties.
 - **My Documents**: Quick access to your personal documents folder (`C:\users\<username>\My Documents`).
 - **My Network Places**: Network connection manager, network setup wizards, and shared locations.
-- **Recycle Bin**: Deleted files repository with restore capabilities.
+- **Recycle Bin**: Deleted files repository with restore capabilities. Each disk keeps its own deleted files, and Linux file managers show the same ones. What you delete on a USB stick or in the network is gone at once, as on Windows.
 - **Desktop Folders**: Items stored in your personal desktop (`C:\users\<username>\Desktop`) and the shared public desktop (`C:\users\Public\Desktop`).
 
 ### 1.2 Icon Arrangement & Management
@@ -272,7 +272,11 @@ WineExplorer integrates Windows paths with the Linux filesystem using an intuiti
 - **`Z:\` (Linux Root Drive)**:
   - `Z:\` maps directly to the root (`/`) of your Linux host filesystem.
   - Your personal Linux home directory is accessible at `Z:\home\<username>\`.
-  - External USB drives, optical media, and removable disks appear under `Z:\media\` or `Z:\run\media\`.
+- **`D:\` and the letters after it (USB sticks, memory cards, USB disks, discs)**:
+  - What you plug in is there after a moment, in My Computer under "Devices with Removable Storage", and in Linux under `/media/<username>/`.
+  - Right-click the drive for **Eject**, **Format...** and **Properties** (used and free space; **Tools** has **Check Now...**). The icon **Safely Remove Hardware** beside the clock ejects it too. Wait for "Safe To Remove Hardware" before you pull it out.
+  - If a program still uses a file of the drive, it stays, and a message says so.
+  - A second disk inside the computer has no letter yet; an administrator can mount it in Linux, and it is under `Z:\` then.
 
 ### 9.2 Linux File System Locations
 

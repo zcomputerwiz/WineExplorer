@@ -14618,3 +14618,19 @@ popups of `claude/one-composition` again, with no new failure; `graphicscapture:
 
 Checks: `scripts/copy_progress_probe.c` (20,000 files between two file systems, cancelled: each file is complete in one place; a full disk), 99 copies of awkward sizes on ext4, tmpfs and btrfs compared byte by byte, `kernel32:file` 64 and 32 bit (six known gaps closed), `ntdll:file`, `shell32:shlfileop`, `shlfolder`,
 `recyclebin`, `wininet:urlcache`, `browseui:progressdlg`, `scripts/lab/desktop-files-cases.sh` in both sessions.
+
+## mountmgr.sys, shell32: removable drives, thumbnails and the Recycle Bin by the standards of Linux (OS-219, OS-220, OS-222, Wine branch `claude/usb-drives` on `claude/copy-progress`, 2026-12-30)
+
+- `dlls/mountmgr.sys/dbus.c`: a disk that UDisks2 would mount by itself (`HintAuto`) is mounted when it is plugged in and has a file system; not in the logon screen's session, and not with `NoAutoMount`. Only what has a file system gets a letter, not the disk and its partition both.
+  `drive_operation`: eject (unmount all of the disk, then `PowerOff` or `Eject`), format (FAT32, exFAT, NTFS), check and repair, on a connection of its own. Never for a disk that UDisks2 calls the system's, nor for a drive of the configuration (`dosdevices`). A disk that shows up again at once after an eject (a card reader) is not mounted again.
+- `dlls/mountmgr.sys/device.c`: `IOCTL_MOUNTMGR_DRIVE_OPERATION`, `IOCTL_STORAGE_EJECT_MEDIA`. The caller must not be in an AppContainer and has at least medium integrity. Windows are asked and told (`WM_DEVICECHANGE`). A drive whose disk is not mounted answers "not ready". A device that goes while a request for it waits is freed after the request.
+- `dlls/shell32/drive.c` (dialogs and the pie from ReactOS): Eject, `SHFormatDrive`, Check Disk, the pages General and Tools. `shlview_cmenu.c`, `shlview.c`: the commands for disks that somebody has plugged in, and My Computer follows.
+- `dlls/shell32/thumbnail.c`, taken out of `shlview.c`: the pictures of the Thumbnails and Filmstrip views are made by up to four threads, and kept as the freedesktop Thumbnail Managing Standard says (`~/.cache/thumbnails/normal`). GLib accepts the files.
+  40 photographs of 12 megapixels: the window did not answer for 5.3 s, now 0.04 s at most; opened again, the pictures are there at once.
+- `dlls/shell32/recyclebin.c`: a bin for each file system by the freedesktop Trash specification (`.Trash-UID`), made for the user alone and used only if it is theirs. Paths in it are relative; one that leads out of the disk is not followed. `SHQueryRecycleBin` and `SHEmptyRecycleBin` obey the drive. BGFX-50.
+- `dlls/shell32/shlfileop.c`: FO_DELETE deletes read-only files too, as on Windows.
+
+WineExplorer: `stobject/drivetray.c` (Safely Remove Hardware), `wexbrowse/explorer.c` (a window leaves a drive that goes), `wexhost/icons.c` (icons of Linux programs), the packages `udisks2`, `exfatprogs` and `ntfs-3g`.
+
+Checks: the real udisks2 2.10 with a disk of the kernel's `scsi_debug`: mount, all three file systems, a file held open, pulled out with and without asking, the other session, a caller of low integrity (refused); bins on ext4, FAT32 and a disk where the user may not write, with `trash-cli` and GLib on the other side, 64 and 32 bit, a
+prepared disk, a full one; `shell32:shlfileop`, `shlfolder`, `shlview`, `recyclebin` 64 and 32 bit as before; the icon lookup against GTK's for 734 names (732 the same file, the other two are doubles); `scripts/lab/desktop-files-cases.sh` in both sessions. A second review of all of it by another model.
