@@ -9,6 +9,7 @@ S=$(cd "$(dirname "$0")/.." && pwd)
 [ "$(id -u)" = 0 ] || { echo "SKIP: not root"; exit 0; }
 for t in mkfs.ntfs ntfs-3g mkfs.vfat mkfs.ext4 losetup; do command -v $t >/dev/null || { echo "SKIP: no $t"; exit 0; }; done
 [ -n "${WEX_IN:-}" ] || exec env WEX_IN=1 unshare -m --propagation private bash "$S/scripts/test_mount_disk.sh"
+[ -z "$(blkid -t TYPE=swsuspend)" ] || { echo "SKIP: a system is hibernated on a disk of this computer"; exit 0; }
 T=$(mktemp -d); fail=0 loops=; mount -t tmpfs none /media 2>/dev/null || { mkdir -p /media; mount -t tmpfs none /media; }
 mkdir -p /run/wineexplorer; mount -t tmpfs none /run/wineexplorer
 trap 'umount /media/* 2>/dev/null; for l in $loops; do losetup -d $l; done; umount /media; rm -rf "$T"' EXIT
