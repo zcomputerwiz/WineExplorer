@@ -14517,3 +14517,23 @@ Checks: `scripts/wexbuild-root/island-backdrop.sh` (now with islands that are cl
 Checks: `dxgi:dxgi` on Wayland, 32 bit, with the protocol recorded; `scripts/scaled-flush-probe.c` (new) on Wayland and X11, old and new build; `dcomp`, `dxgi`, `dwmapi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`,
 `user32:class` (also 32 bit), `user32:monitor`, `d3d9:device` as on the old build; `wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`, `island-backdrop.sh`, `dcomp-popup.sh`.
 `user32:monitor` ("Invalid clip rect") and `user32:win` on Wayland fail some rows at random on both builds.
+
+
+## winewayland, wined3d, dxgi, win32u: one composition for a frame, and the order of the locks (OS-187, BGFX-38, Wine branch `claude/one-composition` on `claude/wayland-configure-order`, 2026-12-29)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `window.c`, `wayland_layer.c`: `wayland_stack_changed` counts what can change the order or the set of the subsurfaces; `wayland_surface_restack_subsurfaces` lists the windows only after a change.
+- `dlls/wined3d/swapchain.c`, `cs.c`: `wined3d_swapchain_activate_target_scene` gives S_FALSE when the target shows the scene already (`dcomp_scene_shown`), and dxgi presents nothing then. A Present leaves the composition to a Commit that waits on the
+  command stream already (`dcomp_superseded`), never twice in a row.
+- `include/wine/gdi_driver.h`, `dlls/win32u/dibdrv/dc.c`, `dce.c`: `window_surface.composer`, the window whose composition is all that is dirty (its device contexts have `DCX_WINE_COMPOSITION`). The flush asks for the repaint of the targets in that window then, not
+  of all in the top-level window. `WINE_DCOMP_REPAINTING_PROP` and dxgi's settle timer (`DCOMP_SETTLE_TIMER`, BNPAD-31, BINT-16, B197) are gone.
+- `dlls/win32u/window.c`: `WINE_DCOMP_GDI_PRESENT_PROP` changes the visible part of the window's surface when it is set or removed, not at the next repaint; `apply_surface_region` looks at it again after it has applied a region. A window that gets another
+  surface asks for its targets (`window_surface_replaced`).
+- `dlls/win32u/dce.c`, `register_window_surface`: a surface counts how often it was registered and replaced (`window_surface.registered`); the order of two threads does not matter. It takes the place of B283's look at the list.
+- `dlls/win32u/lock_order.c` (new): `lock_order_acquire`, `lock_order_release`, called where the user lock, the locks of the surfaces and the drivers' window and layers' locks are taken. Channel `lockorder`.
+
+`WINE_GDI_DRIVER_VERSION` is 113: win32u and the drivers have to be built together, and wined3d with dxgi.
+
+Checks: `frame-cost-probe.cpp`, old and new; `dcomp` with the popups' tests in a loop, eight at once (128 rounds, 0 failures; 66 before the visible part changed with the presentation); `island-backdrop.sh` and 72 cases of islands, `dcomp-popup.sh` in four
+settings, restored windows (64 restores), a swap chain that moves between glass windows; `dcomp`, `dwmapi`, `dxgi`, `opengl32:opengl`, `vulkan-1:vulkan`, `win32u`, `user32:win`, `user32:class`, `user32:monitor`, `d3d9:device` against the old build, parts of them 32 bit;
+`wayland-dwm-frame.sh`, `wayland-own-frame.sh`, `x11-dwm-frame.sh`, `x11-own-frame.sh`, `x11-menu-glass.sh`. `test_layered_window_threads` in a loop on one processor each: 49 runs of 28 to 56 windows without a hang, against one in eight before.
+`dcomp.c:3253` (an OpenGL window with DwmAlpha on X11 is blended with what is behind it) fails on the old build as well.

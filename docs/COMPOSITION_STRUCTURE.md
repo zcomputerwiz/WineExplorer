@@ -3,7 +3,7 @@
 # The structure of composition: what makes it fragile and slow, and what to change (2026-12-29)
 
 The owner asked which structural changes would make composition and rendering less fragile and faster. This note measures one frame on each way to
-the screen, sorts the faults so far by their cause, compares with Windows and others, and proposes an order of work. Nothing here is built yet.
+the screen, sorts the faults so far by their cause, compares with Windows and others, and proposes an order of work. Steps 1 to 3 are built ("What steps 1 to 3 gave").
 It does not reopen what `GRAPHICS_PRIOR_ART_AUDIT.md` has settled: the shared window manager core, the effect requests, the frame clock, and that X11 keeps
 its own renderer for maintenance only.
 
@@ -44,6 +44,37 @@ The traces say why:
 A real graphics card moves the drawing off the processor, but not the second composition, the round trips or the glass window's way through memory. The layers behind
 `WINE_EXPERIMENTAL=dcomplayers` changed nothing here: the test compositor draws in software and cannot take the program's buffers.
 
+## What steps 1 to 3 gave
+
+Wine `claude/one-composition` (438033af), the same probe and machine. A new case, `move`: a translucent child that moves at each Commit.
+
+| Case | X11, no effects | X11, effects | Wayland, effects |
+| --- | --- | --- | --- |
+| GDI painting | 0.6 ms | 0.6 ms, 2 trips | 0.8 ms, 6 trips |
+| Opaque child, Present | 7.0 ms | 4.7 ms, 6 trips | 5.4 ms, **6 trips** (46) |
+| The same with a Commit that changes nothing | **7.0 ms** (14.9) | **5.3 ms** (9 to 15), 12 trips | **5.8 ms** (16.7), **12 trips** (95) |
+| Translucent child, Present and Commit | **8.9 ms** (29.6) | **13.0 ms** (24 to 28), 13 trips | **13.6 ms** (32.1), 13 trips (98) |
+| The same, moved at each Commit | 10.7 ms | **10.1 ms** (18.5) | 13.3 ms |
+| Glass top-level window, Present and Commit | **7.5 ms** (22.3) | **30 ms, 16 trips, 34 frames a second** (60 ms, 58, 17) | **30 ms, 23 trips, 34 frames a second** (62 ms, 89, 17) |
+
+In brackets: before. Each case is composed once for a frame now; the moved one 1.2 times, because the Commit does not always reach the command stream before the Present has begun to draw.
+
+The needless second drawing had hidden faults: a window whose composition goes through GDI was cut out of its own surface until the first repaint, and a composition that was drawn into a surface that had just been replaced was
+lost. Popups stayed black or white in one of ten openings when nothing drew them twice any more. Both have an owner now (`STOCK_CHANGES.md`). So: when a repaint is taken away, look for what it repaired.
+
+**The order of the locks,** as the check of step 3 saw it in `dcomp`, `user32:win` and the shell on X11 and Wayland, with no pair in both orders. A lock may be taken with one above it held, never the other way round:
+
+1. the client surfaces' lock (`win32u/window.c`), the window surfaces' list lock (`win32u/dce.c`)
+2. a window surface's lock
+3. the driver's window lock (`win_data_mutex`)
+4. the user lock; the driver's layers' lock
+
+`WINEDEBUG=trace+lockorder` switches the check on. On its first day it found why `user32:win` stood still in one run of eight on one processor (BGFX-38).
+
+**A real computer** (1277, before these steps; four processors, integrated graphics, 1366x768): GDI, Present and Commit reach 60 frames a second. A translucent child has **10**, a glass window **7**, on both sessions, 92 and 140 ms of the
+processor for a frame, because 1277 composes both on the processor, twice. With layers (Wayland, `WINE_EXPERIMENTAL=dcomplayers`) the translucent child has **59** and costs 8 ms; the opaque one costs half. The glass window gains nothing: it is not a
+layer yet. So step 4 comes next, and step 6 is worth its work.
+
 ## The faults so far, by cause
 
 Rows of `KNOWN_BUGS.md` that touch composition:
@@ -69,12 +100,12 @@ Rows of `KNOWN_BUGS.md` that touch composition:
 
 In this order; each step stands alone, has its own numbers and can be taken back.
 
-1. **Order the subsurfaces when the order changes, not for each frame** (Wayland; size S). Remember it, and forget it when a window of the group is made, goes, is restacked or changes its owner. Expected: 46 trips for a
+1. **Built.** **Order the subsurfaces when the order changes, not for each frame** (Wayland; size S). Remember it, and forget it when a window of the group is made, goes, is restacked or changes its owner. Expected: 46 trips for a
    present become about 6. Risk: a missed event leaves a wrong order; BINT-20's and BINT-22's tests cover it.
-2. **One composition for a frame** (size M; the most useful step). Present, Commit, a repaint request and a flush of the window under a scene only mark the target as changed. One place composes it once, on the command
+2. **Built.** **One composition for a frame** (size M; the most useful step). Present, Commit, a repaint request and a flush of the window under a scene only mark the target as changed. One place composes it once, on the command
    stream, when it gets there; a Commit without changes marks nothing. BGFX-34's receiver and `dcomp_repaint_queued` are the start of it. Expected: 15 to 17 ms become 8 to 9, and 28 to 32 become about 15. The settle timer and most marks
    against loops can go, because a mark that is set twice is still one frame. Risk: programs that wait for their Present; frame statistics have to count shown frames.
-3. **A check of the lock order in test builds** (size S). Each lock of the graphics path gets a rank; taking one of a lower rank with a higher one held is reported at once, with both places, also when no deadlock
+3. **Built,** as a debug channel, so in every build. **A check of the lock order in test builds** (size S). Each lock of the graphics path gets a rank; taking one of a lower rank with a higher one held is reported at once, with both places, also when no deadlock
    happens in this run. A fault inside a locked part is reported as well: Wine swallows it today, and the lock stays taken (BGFX-36). The table of held surface locks (BNPAD-44's diagnostic) is there to build on.
 4. **Glass top-level windows through the GPU** (size M). Their client surface gets an alpha channel as the children of glass windows have it since BGFX-33, and the way through the processor and GDI is for what the GPU cannot do.
    Expected: from 60 ms towards the 15 of the translucent child after step 2. WinUI's menus and flyouts are such windows. OS-54 and OS-126 meet here.
@@ -87,5 +118,6 @@ Not proposed: one renderer for X11 and Wayland (settled, A3), and a compositor p
 
 ## How to repeat the numbers
 
-Build line in the probe's head. `frame-cost-probe.exe MODE FRAMES LOG`, MODE one of `gdi`, `flip`, `commit`, `blend`, `glass`, in a session with the shell. For the round trips run the
+Build line in the probe's head. `frame-cost-probe.exe MODE FRAMES LOG`, MODE one of `gdi`, `flip`, `commit`, `blend`, `move`, `glass`, in a session with the shell. Without arguments (a double click) it runs all of them, as shipped and
+with layers, and writes `composition-x11.txt` or `composition-wayland.txt` to the desktop. For the round trips run the
 wineserver with `-d -f` and count the requests between the lines with the event names `frame-start` and `frame-end`.
