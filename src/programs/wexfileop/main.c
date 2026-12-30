@@ -28,7 +28,9 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
 #include <windows.h>
 #include <shellapi.h>
 
@@ -66,18 +68,60 @@ static int operation(UINT func, WCHAR **from, int count, WCHAR **to, FILEOP_FLAG
     return ret;
 }
 
+static BOOL join(WCHAR *path, const WCHAR *dir, const WCHAR *name)
+{
+    return swprintf(path, MAX_PATH, L"%ls\\%ls", dir, name) > 0;
+}
+
+/* The rest of a move: removes what has been copied, and nothing else. A file that was changed or has come since, or was left out of the
+ * copy, stays where it is. */
+static int remove_copied(WCHAR *from, const WCHAR *to)
+{
+    WCHAR path[MAX_PATH], copy[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA src, dst;
+    WIN32_FIND_DATAW data;
+    HANDLE find;
+    int ret = 0;
+
+    if (!GetFileAttributesExW(from, GetFileExInfoStandard, &src) || !GetFileAttributesExW(to, GetFileExInfoStandard, &dst) ||
+        ((src.dwFileAttributes ^ dst.dwFileAttributes) & FILE_ATTRIBUTE_DIRECTORY)) return ERROR_CANCELLED;
+
+    if (!(src.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        if (src.nFileSizeLow != dst.nFileSizeLow || src.nFileSizeHigh != dst.nFileSizeHigh ||
+            CompareFileTime(&src.ftLastWriteTime, &dst.ftLastWriteTime)) return ERROR_CANCELLED;
+        return operation(FO_DELETE, &from, 1, NULL, FOF_NOCONFIRMATION);
+    }
+
+    /* of a link to a folder the shell removes only the link */
+    if (src.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return operation(FO_DELETE, &from, 1, NULL, FOF_NOCONFIRMATION);
+    if (join(path, from, L"*") && (find = FindFirstFileW(path, &data)) != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
+            ret = join(path, from, data.cFileName) && join(copy, to, data.cFileName) ? remove_copied(path, copy) : ERROR_CANCELLED;
+        } while (!ret && FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    if (ret || RemoveDirectoryW(from)) return ret;
+    if (GetLastError() == ERROR_DIR_NOT_EMPTY) return ERROR_CANCELLED;
+    return operation(FO_DELETE, &from, 1, NULL, FOF_NOCONFIRMATION);   /* says what is wrong */
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *cmdline, int show)
 {
     static const FILEOP_FLAGS allowed = FOF_FILESONLY | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NORECURSION | FOF_RENAMEONCOLLISION;
+    WCHAR **argv, *name, copy[MAX_PATH];
     FILEOP_FLAGS flags;
-    WCHAR **argv;
-    int argc, ret;
+    int argc, ret, i;
+    DWORD attributes;
+    BOOL into;
 
     if (!(argv = CommandLineToArgvW(GetCommandLineW(), &argc)) || argc < 4) return ERROR_INVALID_PARAMETER;
     flags = wcstoul(argv[2], NULL, 16) & allowed;
 
-    /* the question whether to delete has been answered */
-    if (!wcscmp(argv[1], L"delete")) return operation(FO_DELETE, argv + 3, argc - 3, NULL, flags | FOF_NOCONFIRMATION);
+    if (!wcscmp(argv[1], L"delete")) return operation(FO_DELETE, argv + 3, argc - 3, NULL, flags);
     if (argc < 5) return ERROR_INVALID_PARAMETER;
     if (!wcscmp(argv[1], L"copy")) return operation(FO_COPY, argv + 4, argc - 4, argv + 3, flags);
     if (!wcscmp(argv[1], L"rename")) return operation(FO_RENAME, argv + 4, argc - 4, argv + 3, flags);
@@ -85,6 +129,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *cmdline, int 
 
     /* A file that is moved keeps its owner. What goes into the machine's folders must not stay the user's, whose programs could go on
      * changing it: it is copied, and the original removed when all of it is there. */
-    if ((ret = operation(FO_COPY, argv + 4, argc - 4, argv + 3, flags))) return ret;
-    return operation(FO_DELETE, argv + 4, argc - 4, NULL, FOF_NOCONFIRMATION);
+    attributes = GetFileAttributesW(argv[3]);
+    into = argc > 5 || (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY));
+    ret = operation(FO_COPY, argv + 4, argc - 4, argv + 3, flags);
+    for (i = 4; !ret && i < argc; i++)
+    {
+        name = wcsrchr(argv[i], '\\');
+        if (into && !join(copy, argv[3], name ? name + 1 : argv[i])) return ERROR_CANCELLED;
+        ret = remove_copied(argv[i], into ? copy : argv[3]);
+    }
+    return ret;
 }

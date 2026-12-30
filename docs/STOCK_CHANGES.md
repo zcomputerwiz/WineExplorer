@@ -14547,3 +14547,20 @@ settings, restored windows (64 restores), a swap chain that moves between glass 
 - `dlls/comctl32/listview.c`: the mouse is captured from the press on an item until the button goes up or `LVN_BEGINDRAG` is sent, where Windows waits in `DragDetect`.
 
 Checks: `shell32:shlfileop` (1715 tests) and `comctl32:listview` (6761) without a failure, as on the old build, `shell32:shlfolder` 32 bit; `scripts/lab/desktop-files-cases.sh`.
+
+
+## shell32, server: a file operation goes on as administrator, and a delete that Linux refuses is refused (OS-188, BXSRV-30, Wine branch `claude/file-operation-admin` on `claude/file-operation-errors`, 2026-12-29)
+
+- `dlls/shell32/shlfileop.c`: `continue_as_administrator`. When SHFileOperation is denied access to a folder of the machine (the system drive outside the users' profiles) and the caller is an administrator without elevation, the shell asks and
+  starts `wexfileop.exe` with the verb `runas`. What is left of the operation is on its command line and nowhere else: the consent prompt shows it, and no other program can change it afterwards. The user's own files are named by their Unix place
+  (`Z:\...`), because `C:\users\NAME` is another folder for an elevated program. Not offered with `FOF_MULTIDESTFILES`, with patterns, for a list longer than a command line, or with `FOF_NOERRORUI`.
+- `src/programs/wexfileop` (ours): runs `SHFileOperationW`. A move is a copy and a delete, so that what goes into a folder of the machine belongs to the machine and not to the user, whose programs could go on changing it.
+- `server/fd.c`: `can_remove_file`. A delete (the disposition, and `FILE_DELETE_ON_CLOSE` on an existing file) fails with STATUS_ACCESS_DENIED when the user may not remove the entry from its folder, the sticky bit included. Before, it was reported as done and
+  the file stayed. For an elevated program `sysrun_can_remove` (`server/sysrun.c`) says first whether the group or the user's own folder allows it; session 0 has its own way and is not asked.
+- `dlls/shell32/shlfileop.c`: `remove_folder_link` (BGFX-44). A delete or move does not go through a link to a folder any more: the link is removed, by its handle and with `FILE_DISPOSITION_POSIX_SEMANTICS`. A folder moves by rename when that is possible.
+  `SHNotifyMoveFileW` returns the error of the move, not that of a later look at the target.
+- `server/fd.c`: `removes_link`. A removal with POSIX semantics is of the name: of a link to a directory the link goes, and the directory may have files in it. Without them nothing changes (`RemoveDirectoryW`).
+- `src/programs/wexfileop`: after the copy of a move only what was copied is removed (`remove_copied`: a copy of the same size and time is there); a file that has come or changed meanwhile, or that `FOF_FILESONLY` left out, stays.
+- `dlls/wininet/urlcache.c`, `dlls/shell32/dde.c`: `FOF_NOERRORUI`; they work in the background, where a message would wait for nobody.
+
+Checks: section `c7_fileop` of `scripts/test_sysrun_server.sh` (enforced elevation, `scripts/fileop_probe.c`, 64 and 32 bit); `shell32:shlfileop`, `kernel32:file`, `kernel32:directory`, `ntdll:file`, `ntdll:directory` as on the old build, without a failure.

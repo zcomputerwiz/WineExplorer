@@ -63,6 +63,7 @@ static DWORD WINAPI watch( void *arg )
         Sleep( 300 );
         EnumWindows( find_window, 0 );
     }
+    return 0;
 }
 
 int wmain( int argc, WCHAR **argv )

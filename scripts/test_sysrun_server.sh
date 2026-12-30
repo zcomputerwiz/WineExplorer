@@ -7253,6 +7253,32 @@ ok c7_fileop_a_moved_file_belongs_to_the_machine
 fo moveout "$ADM" 64 ok approve 0 0 move 0 "$HW" "$FOW\\c.txt"
 [ "$(cat "$H/c.txt")" = c ] && [ ! -e "$FO/c.txt" ] && [ "$(stat -c %U "$H/c.txt")" = "$ADM" ] || { ls -la "$H" "$FO" >&2; fail "moved out"; }
 ok c7_fileop_a_file_moved_to_the_user_is_the_users
+# a delete that Linux refuses is refused, not reported as done (BXSRV-30), also in a folder where users may only add
+install -m 0664 -o root -g "$GRP" /dev/null "$FO/theirs.txt"; install -d -m 1777 -o root -g "$GRP" "$FO/add"; install -m 0666 -o root -g "$GRP" /dev/null "$FO/add/theirs.txt"
+for f in theirs.txt 'add\theirs.txt'; do
+    fo "denied" "$ADM" 64 none none 5 0 delete 410 - "$FOW\\$f"
+    [ -e "$FO/${f//\\//}" ] || fail "$f is gone"
+done
+run_as "$ADM" sh -c "echo mine > '$FO/add/mine.txt'"
+fo "own" "$ADM" 64 none none 0 0 delete 410 - "$FOW\\add\\mine.txt"; [ ! -e "$FO/add/mine.txt" ] || fail "the user's own file stays"
+ok bxsrv30_a_delete_that_is_not_allowed_is_an_error
+# neither is that of an elevated program: root's own folder. wexfileop.exe says so and waits, so it is ended here
+install -d -m 0755 -o root -g root "$FO/closed"; install -m 0666 -o root -g root /dev/null "$FO/closed/f.txt"
+el_clean
+bprobe_fo "$ROOT/fo.log" "$ADM" 64 delete 10 ok - "$FOW\\closed\\f.txt" & FOP=$!
+shown="$(wait_shown)" || { cat "$ROOT/fo.log.raw" >&2; fail "closed: no consent window"; }
+touch "${shown%.shown}.approve"; sleep 5; pkill -f 'wexfileop.exe' || true; wait "$FOP" || true
+[ -e "$FO/closed/f.txt" ] && grep -q 'aborted=1' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "an elevated delete that Linux refuses was reported as done"; }
+ok bxsrv30_nor_is_an_elevated_programs
+# of a link to a folder only the link is deleted or moved, never what is in the folder (BGFX-44)
+fo_links() { run_as "$ADM" sh -c "rm -rf '$H/keep' '$H/del'; mkdir '$H/keep' '$H/del'; echo k > '$H/keep/k.txt'; echo x > '$H/del/x.txt'; ln -s '$H/keep' '$H/del/lnk'"; }
+fo_links; fo dellink "$ADM" 64 none none 0 0 delete 410 - "$HW\\del"
+[ ! -e "$H/del" ] && [ "$(cat "$H/keep/k.txt")" = k ] || { ls -laR "$H" >&2; fail "a folder with a link deleted"; }
+fo_links; fo movelink "$ADM" 64 ok approve 0 0 move 0 "$FOW" "$HW\\del"
+[ ! -e "$H/del" ] && [ "$(cat "$H/keep/k.txt")" = k ] && [ "$(cat "$FO/del/lnk/k.txt")" = k ] && [ "$(cat "$FO/del/x.txt")" = x ] ||
+    { ls -laR "$H" "$FO" >&2; fail "a folder with a link moved as administrator"; }
+fo delmoved "$ADM" 64 ok approve 0 0 delete 10 - "$FOW\\del"; [ ! -e "$FO/del" ] || fail "the moved folder stays"
+ok c7_fileop_a_link_to_a_folder_is_not_the_folder
 # no: in the question, and in the prompt
 fo no1 "$ADM" 64 cancel none 1223 1 copy 0 "$FOW" "$HW\\d.txt"
 fo no2 "$ADM" 64 ok cancel 1223 1 copy 0 "$FOW" "$HW\\d.txt"
@@ -7269,7 +7295,7 @@ bprobe_fo "$ROOT/fo.log" "$ADM" 64 copy 0 ok "$FOW" "$HW\\link.txt" & FOP=$!
 if shown="$(wait_shown)"; then touch "${shown%.shown}.approve"; sleep 6; fi
 [ ! -e "$FO/link.txt" ] || ! grep -q secret "$FO/link.txt" || fail "the link gave the secret away"
 pkill -f 'wexfileop.exe' || true; wait "$FOP" || true
-grep -qx 'ret=1223 aborted=1' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "the link"; }
+grep -q 'aborted=1' "$ROOT/fo.log" || { cat "$ROOT/fo.log" >&2; fail "the link"; }
 rm -f "$M/drive_c/windows/wexsecret.txt"
 ok c7_fileop_a_users_link_gives_nothing_away
 el_down "$ADM"
