@@ -1008,7 +1008,7 @@ expect_safeboot() {   # expect_safeboot 0|1|2|cmd: what Windows programs see, fr
 expect_prompt() {   # expect_prompt yes|no: an administrator's program asks for elevation ("runas"). In a normal start the consent window comes, and
                     # Escape refuses it (1223); in Safe Mode there is none and the program runs elevated (docs/SHARED_CHECKS.md, W9).
                     # Needs tierprobe64.exe in WEX_TEST_PROBES, an image that enforces elevation, and a test user who is an administrator
-    local want=$1 i raw asked=no answer=none file=/var/lib/wineexplorer/machine/drive_c/windows/wex-runas.txt
+    local want=$1 i raw late=0 asked=no answer=none file=/var/lib/wineexplorer/machine/drive_c/windows/wex-runas.txt
     [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/tierprobe64.exe" ] || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: no tierprobe64.exe"; echo "  prompt: not checked (no tierprobe64.exe)"; return 0; }
     raw=$(gsh "test -f /usr/local/share/wineexplorer/elevation.enable && /usr/local/libexec/wineexplorer/wex-is-admin '$USER_NAME' && echo prompt=applies" 30 2>/dev/null)
     grep -q '^prompt=applies' <<< "$raw" || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: elevation is not enforced, or the user is no administrator"
@@ -1025,7 +1025,8 @@ expect_prompt() {   # expect_prompt yes|no: an administrator's program asks for 
             "${V[@]}" key "$TEST" esc >/dev/null
         fi
         answer=$(sed -n 's/.* answer=\([^ ]*\) .*/\1/p' <<< "$raw")
-        [ -z "$answer" ] || break
+        # started is not finished: the file comes a moment later
+        [ -z "$answer" ] || { [ "$want" = no ] && [ "$answer" = 0 ] && [[ $raw == *"file=no"* ]] && [ "$((++late))" -lt 10 ]; } || break
         sleep 2
     done
     echo "  prompt: asked=$asked answer=${answer:-none} ${raw##* }"
