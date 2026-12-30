@@ -57,7 +57,6 @@ typedef struct _DESKTOP_ITEM
     BOOL  selected;
     BOOL  focused;
     BOOL  dragged;              /* one of those that follow the mouse, from drag_from */
-    POINT drag_from;
     BOOL  drop_here;            /* files are dragged over it, and it would take them */
     int   grid_x;               /* the cell on its monitor */
     int   grid_y;
@@ -102,7 +101,6 @@ typedef struct _DESKTOP_VIEW
     int   dragged_index;
     BOOL  drag_right;       /* with the right button */
     BOOL  drag_moved;       /* farther than a click: it stays a drag when it comes back */
-    BOOL  deselect;         /* at the next button up */
     BOOL  deselect;       /* at the next button up */
     BOOL  menu_open;        /* pointing at an icon selects none meanwhile */
 
