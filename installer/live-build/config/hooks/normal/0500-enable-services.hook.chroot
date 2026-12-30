@@ -49,3 +49,8 @@ chmod 440 /etc/sudoers.d/* 2>/dev/null || true
 # wex-plymouth-quit.service (installer/systemd) is the hand-off that ends the splash before tty1 is used, so a headless
 # or non-graphical boot is not held up.
 systemctl mask plymouth-quit-wait.service 2>/dev/null || true
+
+# systemd sets a clock that is behind this file's date to it when it starts, in Setup and in the installed system. A computer whose
+# clock holds the local time, or has lost it with its battery, is before the day this image was made: the start-up files that Setup
+# makes would be older than what they are made from, and Setup would stop there.
+touch /usr/lib/clock-epoch
