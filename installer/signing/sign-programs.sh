@@ -19,7 +19,7 @@ sign_one()
     osslsigncode sign -certs "$KEYS/sign.crt" -key "$KEYS/sign.key" -ac "$KEYS/root.crt" -h sha256 -n WineExplorer -time "$TIME" \
         -in "$1" -out "$new" >"$new.log" 2>&1 || { cat "$new.log" >&2; echo "sign-programs.sh: $1 was not signed" >&2; rm -f "$new" "$new.log"; return 1; }
     rm -f "$new.log"
-    chmod --reference="$1" "$new"; touch -r "$1" "$new"; mv -f "$new" "$1"
+    chmod --reference="$1" "$new" && touch -r "$1" "$new" && mv -f "$new" "$1"
 }
 export -f sign_one
 

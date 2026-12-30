@@ -10,7 +10,7 @@
 set -euo pipefail
 DIR="${1:?usage: make-signing-key.sh DIR [NAME]}" NAME="${2:-WineExplorer (test)}"
 umask 077
-mkdir -p "$DIR"
+mkdir -p "$DIR"; chmod 0700 "$DIR"
 [ -z "$(ls -A "$DIR")" ] || { echo "$DIR is not empty: a key is never replaced here" >&2; exit 1; }
 cd "$DIR"
 openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 7300 -keyout root.key -out root.crt -subj "/O=WineExplorer/CN=$NAME root" \

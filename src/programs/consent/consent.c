@@ -599,12 +599,15 @@ static BOOL is_own_signature(HANDLE state)
     DWORD size = sizeof(hash);
     unsigned int i;
 
-    if (!(prov = WTHelperProvDataFromStateData(state))) return FALSE;
+    if (!(prov = WTHelperProvDataFromStateData(state)) || prov->csSigners != 1) return FALSE;
     if (!(signer = WTHelperGetProvSignerFromChain(prov, 0, FALSE, 0)) || !signer->pChainContext) return FALSE;
     /* nothing else, such as a certificate that has expired or is not for programs */
     if (signer->pChainContext->TrustStatus.dwErrorStatus != CERT_TRUST_IS_UNTRUSTED_ROOT || signer->pChainContext->cChain != 1) return FALSE;
     chain = signer->pChainContext->rgpChain[0];
     if (chain->cElement < 2) return FALSE;
+    /* valid today: wintrust goes by a time stamp or the file's date, and our signatures have no time stamp */
+    for (i = 0; i < chain->cElement; i++)
+        if (CertVerifyTimeValidity(NULL, chain->rgpElement[i]->pCertContext->pCertInfo)) return FALSE;
     root = chain->rgpElement[chain->cElement - 1]->pCertContext;
     if (!CryptHashCertificate(0, CALG_SHA_256, 0, root->pbCertEncoded, root->cbCertEncoded, hash, &size) || size != sizeof(hash)) return FALSE;
     for (i = 0; i < ARRAY_SIZE(wex_signing_roots); i++)

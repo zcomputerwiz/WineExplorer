@@ -5832,22 +5832,15 @@ signed_case()   # name file expected-publisher
 SGF="$SRC/tests/signing"
 signed_case own "$SGF/own.exe" 'WineExplorer (test)'
 for f in forged expired usage; do signed_case $f "$SGF/$f.exe" 'Unknown publisher'; done
-# one byte changed in the program, and the signature cut off
-python3 -I - "$SGF/own.exe" "$ROOT" <<'EOF' || fail "cannot change the signed program"
-import struct, sys
-b = bytearray(open(sys.argv[1], 'rb').read())
-pe = struct.unpack_from('<I', b, 0x3c)[0]
-cert = pe + 24 + 112 + 4 * 8          # the security directory of a 64-bit program
-offset, size = struct.unpack_from('<II', b, cert)
-assert size and offset + size == len(b)
-changed = bytearray(b); changed[0x50] ^= 1
-open(sys.argv[2] + '/signed-changed.exe', 'wb').write(changed)
-cut = b[:offset]; struct.pack_into('<II', cut, cert, 0, 0)
-open(sys.argv[2] + '/signed-cut.exe', 'wb').write(cut)
-EOF
-for f in changed cut; do signed_case $f "$ROOT/signed-$f.exe" 'Unknown publisher'; done
-# the root is in no certificate store: for everybody else the program is one of an unknown publisher
-! grep -qi 'e1970c5e68f90263' "$M/system.reg" || fail "the signing root is in the machine's registry"
+# one byte changed in the program, the signature cut off, and the signature on another program
+mkdir -p "$ROOT/signed"; python3 -I "$SGF/change.py" "$SGF/own.exe" "$ROOT/signed" || fail "cannot change the signed program"
+for f in changed cut moved; do signed_case $f "$ROOT/signed/$f.exe" 'Unknown publisher'; done
+# for everybody else our root is unknown: it is in no certificate store (WinVerifyTrust, for an elevated program too)
+x86_64-w64-mingw32-gcc -O2 -municode -o "$ROOT/probes/sigtest.exe" "$SRC/tests/uwp/signature/sigtest.c" -lwintrust -lcrypt32 || fail "cannot build sigtest"
+cp "$SGF/own.exe" "$ROOT/probes/own.exe"; chmod 0755 "$ROOT/probes/sigtest.exe" "$ROOT/probes/own.exe"
+OUT="$(wine_as "$ADM" "$ROOT/probes/sigtest.exe" "$(winpath "$ROOT/probes/own.exe")" 2>/dev/null | tr -d '\r')"
+grep -qi '800b0109' <<<"$OUT" || { echo "$OUT" >&2; fail "WinVerifyTrust does not call our root unknown"; }
+ok c5_signed_the_root_is_known_to_the_prompt_alone
 true; ); section_leave $?; fi
 
 if section c5_appx; then set +e; ( section_enter
