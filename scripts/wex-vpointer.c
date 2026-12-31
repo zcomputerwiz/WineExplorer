@@ -20,6 +20,8 @@
 /* wex-vpointer WIDTH HEIGHT COMMAND...: on WAYLAND_DISPLAY, with the output's size in logical pixels, runs
  *   move X Y     absolute motion to X,Y
  *   down / up    left button press / release
+ *   finger AXIS WAY N    a touchpad: N frames of WAY pixels on AXIS (0 vertical, 1 horizontal), then the fingers are lifted
+ *   wheel AXIS STEPS     a wheel
  *   sleep MS     wait
  * and prints each command with a realtime timestamp (seconds.milliseconds) when it has been flushed. Build:
  *   wayland-scanner client-header wlr-virtual-pointer-unstable-v1.xml vp.h
@@ -102,6 +104,31 @@ int main( int argc, char **argv )
             zwlr_virtual_pointer_v1_frame( pointer );
             wl_display_flush( display );
             stamp( argv[i], 0, 0 );
+        }
+        else if (!strcmp( argv[i], "finger" ) && i + 3 < argc)
+        {
+            int axis = atoi( argv[i + 1] ), way = atoi( argv[i + 2] ), n = atoi( argv[i + 3] ), k;
+            for (k = 0; k <= n; k++)
+            {
+                zwlr_virtual_pointer_v1_axis_source( pointer, WL_POINTER_AXIS_SOURCE_FINGER );
+                if (k < n) zwlr_virtual_pointer_v1_axis( pointer, now_ms(), axis, wl_fixed_from_int( way ) );
+                else zwlr_virtual_pointer_v1_axis_stop( pointer, now_ms(), axis );
+                zwlr_virtual_pointer_v1_frame( pointer );
+                wl_display_flush( display );
+                usleep( 10000 );
+            }
+            stamp( "finger", way, n );
+            i += 3;
+        }
+        else if (!strcmp( argv[i], "wheel" ) && i + 2 < argc)
+        {
+            int axis = atoi( argv[i + 1] ), steps = atoi( argv[i + 2] );
+            zwlr_virtual_pointer_v1_axis_source( pointer, WL_POINTER_AXIS_SOURCE_WHEEL );
+            zwlr_virtual_pointer_v1_axis_discrete( pointer, now_ms(), axis, wl_fixed_from_int( 15 * steps ), steps );
+            zwlr_virtual_pointer_v1_frame( pointer );
+            wl_display_flush( display );
+            stamp( "wheel", axis, steps );
+            i += 2;
         }
         else if (!strcmp( argv[i], "sleep" ) && i + 1 < argc)
         {

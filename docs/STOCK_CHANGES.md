@@ -14668,3 +14668,20 @@ process on a real computer.
 `unixlib.c`: `get_user_prefix()`. In a user's session of an installed system `winedevice.exe` runs with the machine's prefix, whose `dosdevices` belongs to root. All links but those of C: and Z: are
 looked for and made in `~/.wine/dosdevices` then, where the user's programs look for them. `add_drive()` (stock Wine) searched again for ever when `symlink()` failed; now only
 when the name was taken meanwhile. Left (OS-228): programs with administrator rights use the machine's links, so they see no letter for a stick or a second disk, and session 0 has none.
+
+## winewayland.drv: scrolling with a touchpad (BGFX-55, 2026-12-30)
+
+`wayland_pointer.c`: a touchpad sends `wl_pointer.axis` alone, which was ignored. In each frame without steps of a wheel (`axis_value120`, `axis_discrete`) the way is added up, and 15 pixels are a
+step of 120, the same as in an X11 session (libinput's driver). Whole steps only: many programs lose the parts of one. `axis_stop` (the fingers are lifted) and a change of direction drop the rest.
+Test: `wex-vpointer ... finger AXIS WAY N`.
+
+## shell32, mountmgr.sys: a stick is written out when a copy ends (2026-12-30)
+
+UDisks mounts FAT with `flush`: the kernel then waits 100 ms whenever a written file is closed for the last time. In Wine that is in the wineserver, which stands still for all programs. 300 files of
+4 KB took 33 seconds, 0.4 now. The packages bring `/etc/udisks2/mount_options.conf` without `flush`, and:
+
+- `mountmgr.sys`: `IRP_MJ_FLUSH_BUFFERS` for a disk writes out its file system (`syncfs`) on a thread of the pool, so `FlushFileBuffers()` for `\\.\E:` does what it does on Windows.
+- `shell32/shlfileop.c`: a copy or a move to a removable drive, or from one, does that at its end and every 16 MB; the progress shows what is on the stick.
+- `vm.dirty_expire_centisecs` is 500: what other programs write goes to the disk after five to ten seconds (Linux: up to 35).
+
+Checked on an installed test machine: 300 files and one of 50 MB copied, the power cut at once: all there and the same; a file written by `echo` eleven seconds before: there. Left: OS-229 (NTFS sticks).

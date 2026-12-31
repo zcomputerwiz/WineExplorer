@@ -590,6 +590,8 @@ echo /etc/ssh/sshd_config.d/wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffile
 # a login session may raise priorities: Windows' thread priorities, and the wineserver before the programs it serves (BGFX-31)
 install -D -m644 "$SCRIPT_DIR/session/90-wineexplorer-limits.conf" "$STAGE_SESSION/etc/security/limits.d/90-wineexplorer.conf"
 echo /etc/security/limits.d/90-wineexplorer.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
+install -D -m644 "$SCRIPT_DIR/udisks/mount_options.conf" "$STAGE_SESSION/etc/udisks2/mount_options.conf"
+echo /etc/udisks2/mount_options.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -m644 "$SCRIPT_DIR/systemd/99-wineexplorer-memory.conf" "$STAGE_SESSION/usr/lib/sysctl.d/99-wineexplorer-memory.conf"
 # Startup and Recovery's "Automatically restart", on by default as on XP: a kernel panic and a crash of systemd itself
 # restart after 10 seconds. wex-boot1 writes the /etc files of the same names when the box is changed.
