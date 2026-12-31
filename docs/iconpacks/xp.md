@@ -145,24 +145,6 @@ Licence of the pack as a whole: GPL-2.0-or-later and MIT; the Font Awesome globe
 |---|---|---|
 | 100 | Date and Time applet | `reactos:dll/cpl/timedate/resources/applet.ico` |
 
-## Module: xpres_wexres.dll
-
-| Id | Meaning | Layers |
-|---|---|---|
-| 1001 | Battery full tray icon | `reactos:dll/cpl/powercfg/resources/batteryfull.ico` |
-| 1002 | Battery charging tray icon | `reactos:dll/cpl/powercfg/resources/batterycharging.ico` |
-| 1003 | Battery critical tray icon | `reactos:dll/cpl/powercfg/resources/batterycritical.ico` |
-| 1004 | Battery half tray icon | `reactos:dll/cpl/powercfg/resources/batteryhalf.ico` |
-| 1005 | AC online tray icon | `reactos:dll/cpl/powercfg/resources/ac.ico` |
-| 1006 | Network idle tray icon | `reactos:dll/shellext/netshell/res/netidle.ico` |
-| 1007 | Network connected tray icon | `reactos:dll/shellext/netshell/res/netshell.ico` |
-| 1008 | Network error tray icon | `reactos:dll/shellext/netshell/res/neterror.ico` |
-| 1009 | Network disconnected tray icon | `reactos:dll/shellext/netshell/res/netoff.ico` |
-| 1010 | Network activity tray icon | `reactos:dll/shellext/netshell/res/nettrrec.ico` |
-| 1011 | Volume normal tray icon | `reactos:base/applications/sndvol32/resources/sndvol32.ico` |
-| 1012 | Volume mute tray icon | `reactos:base/applications/sndvol32/resources/speaker_left.ico` |
-| 1013 | Volume high tray icon | `reactos:base/applications/sndvol32/resources/sndvol32.ico` |
-
 ## Application Icons (Icons/Apps/*.ico)
 
 | Application | Meaning | Layers |

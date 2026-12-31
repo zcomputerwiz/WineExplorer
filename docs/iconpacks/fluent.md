@@ -157,11 +157,11 @@ Licence of the pack as a whole: GPL-3.0, because it contains Tela icon theme art
 | 1006 | Network Activity | `fluent:assets/Desktop/SVG/ic_fluent_desktop_20_filled.svg` with edits: `viewBox="0 0 20 20"` → `viewBox="0 0 48 48"`; `fill="#212121"` → `fill="none"`; appended `<defs><linearGradient id="mscr_16" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3CE4F8"/><stop offset="55%" stop-color="#189CE6"/><stop offset="100%" stop-color="#0A72CE"/></linearGradient><linearGradient id="mneck_16" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#868E96"/><stop offset="100%" stop-color="#A8B0B8"/></linearGradient></defs><rect x="19.5" y="35.5" width="9.0" height="5.2" fill="url(#mneck_16)"/><rect x="12.3" y="40.2" width="23.4" height="2.8" rx="0.8" fill="#464E56"/><rect x="1.5" y="5.5" width="45.0" height="30.5" rx="2.2" fill="#48525E"/><path d="M 3.5,5.5 L 44.5,5.5 C 45.7,5.5 46.5,6.3 46.5,7.5 L 1.5,7.5 C 1.5,6.3 2.3,5.5 3.5,5.5 Z" fill="#B8C0CA"/><rect x="3.5" y="7.5" width="41.0" height="26.5" rx="0.8" fill="url(#mscr_16)"/>`; `arrow_sync` filled #2E9E4A, 0.5x at (0.46, 0.46) |
 | 1007 | Wireless Signal 0 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
 | 1008 | Wireless Signal 1 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
-| 1009 | Wireless Signal 2 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
-| 1010 | Wireless Signal 3 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
-| 1011 | Wireless Signal 4 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
-| 1012 | Wireless Signal 5 | `wifi_4` filled #4A4A4A; `wifi_4` regular #242424 |
-| 1013 | Wireless Network | `wifi_4` filled #1E79D6; `wifi_4` regular #145AA0 |
+| 1009 | Wireless Signal 2 | `wifi_3` filled #4A4A4A; `wifi_3` regular #242424 |
+| 1010 | Wireless Signal 3 | `wifi_2` filled #4A4A4A; `wifi_2` regular #242424 |
+| 1011 | Wireless Signal 4 | `wifi_1` filled #4A4A4A; `wifi_1` regular #242424 |
+| 1012 | Wireless Signal 5 | `wifi_1` filled #4A4A4A; `wifi_1` regular #242424 |
+| 1013 | Wireless Network | `wifi_1` filled #1E79D6; `wifi_1` regular #145AA0 |
 | 1015 | Volume | `speaker_2` filled #4A4A4A; `speaker_2` regular #242424 |
 | 1016 | Volume Mute | `speaker_0` filled #D9362B; `speaker_0` regular #A80000 |
 | 1017 | Battery Plugged | `battery_10` filled #2E9E4A; `battery_10` regular #107C41; `plug_connected` filled #F5C33B, 0.5x at (0.46, 0.46) |
