@@ -1146,7 +1146,7 @@ probe() { local u="$1" arch="$2" mode="$3"; shift 3; wine_as "$u" "$ROOT/probes/
 as_wine()   # user args: a Wine program of a user's own (limited) session, output to stdout
 {
     local u="$1"; shift
-    wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
+    wine_as "$u" "$@" 2>/dev/null | stdbuf -oL tr -d '\r'   # each line at once: a caller may wait for one
 }
 S0PID() { pgrep -o -u "$S0U" -x wineserver; }   # session 0's server
 user_server_gone() { local i; for i in $(seq 1 200); do [ -z "$(server_pid "$1")" ] && return 0; sleep 0.1; done; return 1; }   # (a zombie counts as gone)
