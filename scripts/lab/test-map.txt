@@ -52,8 +52,8 @@
 @popups                 60  batch  dcomp-popup.sh SESSION=x11
 @islands                50  batch  island-backdrop.sh
 # PipeWire is what Debian 13 has; PulseAudio answers the same calls. The parts power and sleep need the screen of a VM
-@sound                 179  files  ../audio-power-check.sh PARTS="devices card sound" SOUND_SERVER=pipewire
-@sound-pulse           165  full   ../audio-power-check.sh PARTS="devices card sound"
+@sound                 179  files  ../audio-power-check.sh PARTS="devices card sound keys" SOUND_SERVER=pipewire
+@sound-pulse           165  full   ../audio-power-check.sh PARTS="devices card sound keys"
 
 docs/*                                  none
 *.md                                    none

@@ -30,6 +30,7 @@
 #include "config.h"
 #include <string.h>
 #include <X11/keysym.h>
+#include <X11/XF86keysym.h>
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windef.h>
@@ -41,8 +42,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
 
 /* The combinations, as XP's shell takes them: the Windows key with anything, Ctrl+Esc, Alt+Tab and Alt+Shift+Tab,
- * Alt+F4, Ctrl+Alt+Delete and Ctrl+Shift+Esc (Task Manager or Windows Security, wexshell's systray.c). keysym values are
- * X11's, which xkb shares. */
+ * Alt+F4, Ctrl+Alt+Delete and Ctrl+Shift+Esc (Task Manager or Windows Security, wexshell's systray.c), and the volume keys
+ * (stobject's volumetray.c). keysym values are X11's, which xkb shares. */
 const struct shell_key_grab shell_key_grabs[] =
 {
     { XK_Super_L, SHELL_MOD_ANY },
@@ -53,6 +54,9 @@ const struct shell_key_grab shell_key_grabs[] =
     { XK_F4, SHELL_MOD_ALT },
     { XK_Delete, SHELL_MOD_CTRL | SHELL_MOD_ALT },
     { XK_Escape, SHELL_MOD_CTRL | SHELL_MOD_SHIFT },
+    { XF86XK_AudioMute, SHELL_MOD_ANY },
+    { XF86XK_AudioLowerVolume, SHELL_MOD_ANY },
+    { XF86XK_AudioRaiseVolume, SHELL_MOD_ANY },
 };
 const unsigned int shell_key_grab_count = ARRAY_SIZE(shell_key_grabs);
 
@@ -84,6 +88,9 @@ WORD shell_key_vk( unsigned int sym )
     case XK_End: return VK_END;
     case XK_Pause: case XK_Break: return VK_PAUSE;
     case XK_Delete: return VK_DELETE;
+    case XF86XK_AudioMute: return VK_VOLUME_MUTE;
+    case XF86XK_AudioLowerVolume: return VK_VOLUME_DOWN;
+    case XF86XK_AudioRaiseVolume: return VK_VOLUME_UP;
     }
     return 0;
 }

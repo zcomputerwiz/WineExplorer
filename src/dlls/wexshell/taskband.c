@@ -1176,6 +1176,11 @@ LRESULT taskband_handle_shell_hook(WPARAM wparam, LPARAM lparam)
     case HSHELL_FLASH:
         taskband_flash_window(hwnd);
         break;
+
+    case HSHELL_APPCOMMAND:
+        /* a command that no program took, as from the keyboard's volume keys: lparam is WM_APPCOMMAND's */
+        PostMessageW(FindWindowW(L"Volume Tray Window", NULL), WM_APPCOMMAND, 0, lparam);
+        break;
     }
 
     return 0;
