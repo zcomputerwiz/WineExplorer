@@ -14742,3 +14742,12 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 
 - `dlls/mountmgr.sys/unixlib.c`, `check_device_access()`: on Linux `CDROM_DRIVE_STATUS`, `STATUS_NO_MEDIA_IN_DEVICE` when there is no disc; other devices do not know the request and go on as before.
 - `dlls/mountmgr.sys/device.c`, `get_volume_device_info()`: then the volume has no file system, as for `ERROR_NOT_READY` from the table of contents.
+
+## winex11.drv, wined3d: nobody keeps the graphics card's primary node open (BGFX-69, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/winex11.drv/xrandr.c`: the Vulkan instance for `vkGetRandROutputDisplayEXT()` is made for each question and destroyed after it (`vulkan_create_instance()`), not kept for the life of the process. With `VK_KHR_display` Mesa's drivers keep `/dev/dri/card*` open, and a program that opens it while the X server is on another console becomes the card's master.
+- `dlls/wined3d/va.c`, `open_va_display()`: the render node first (with its own minor number, not the primary one's), the primary node only without one.
+
+## server: the frame of a Linux window is hit in its middle too (BGFX-70, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `server/window.c`, `is_point_in_window()`: a point in the client area of a window with the property `__wine_wayland_native_host` is in the window, although its region has a hole there (`is_native_window_frame()`, asked only when the region says no).

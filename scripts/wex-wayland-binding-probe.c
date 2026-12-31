@@ -867,7 +867,7 @@ int main(int argc,char **argv)
     GlobalGetAtomNameA((ATOM)(ULONG_PTR)GetPropW(proxy,WEX_WAYLAND_CONTROLLER_PROP),controller_name,sizeof(controller_name));
     check("controller differs across observers",strcmp(controller_name,argv[2])!=0);
     GetClientRect(proxy,&client); point.x=client.right-20; point.y=client.bottom-20; ClientToScreen(proxy,&point);
-    check("client excluded from Win32 hit testing",WindowFromPoint(point)!=proxy);
+    check("the frame is hit in its client area too",WindowFromPoint(point)==proxy);
     second=create_proxy(owner);
     check("one frame per native view",WexWmBindHost(id,second,NULL,NULL)==ERROR_BUSY);
     DestroyWindow(second);
@@ -921,7 +921,7 @@ int main(int argc,char **argv)
     check("size mismatch safely detaches",wait_prop(proxy,WEX_WAYLAND_GROUP_PROP,WEX_WAYLAND_GROUP_NOT_READY));
     SetWindowPos(proxy,NULL,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
     check("matching size reattaches",wait_binding(id,proxy));
-    check("client hole survives focus and geometry changes",WindowFromPoint(point)!=proxy);
+    check("and after focus and geometry changes",WindowFromPoint(point)==proxy);
     printf("HOSTING_PIXEL %ld %ld\n",point.x,point.y);
     puts("READY_CONTROLLER_END");
     /* The harness captures native rendering before this probe releases it. */
