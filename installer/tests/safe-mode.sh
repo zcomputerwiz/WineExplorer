@@ -490,6 +490,7 @@ screen_sum() { "${V[@]}" shot "$TEST" >/dev/null 2>&1; md5sum < "$STATE/screen.p
 wait_text() { "${V[@]}" wait "$TEST" "$1" --timeout "$2" >/dev/null; }
 # The Run dialog in a Wayland session, which the window probe cannot see: by any of its texts, since the OCR now and then misses the
 # first line of an open dialog (b1275g)
+open_dialog_shows() { wait_text "Files of type" 15 || wait_text "File name" 5 || wait_text "Look in" 5; }
 run_dialog_shows() { wait_text "Type the name" 15 || wait_text "and Wine will open" 5 || wait_text "Browse" 5; }
 
 open_menu() {
@@ -1008,12 +1009,29 @@ expect_safeboot() {   # expect_safeboot 0|1|2|cmd: what Windows programs see, fr
 expect_prompt() {   # expect_prompt yes|no: an administrator's program asks for elevation ("runas"). In a normal start the consent window comes, and
                     # Escape refuses it (1223); in Safe Mode there is none and the program runs elevated (docs/SHARED_CHECKS.md, W9).
                     # Needs tierprobe64.exe in WEX_TEST_PROBES, an image that enforces elevation, and a test user who is an administrator
-    local want=$1 i raw late=0 asked=no answer=none file=/var/lib/wineexplorer/machine/drive_c/windows/wex-runas.txt
+    local want=$1 i raw asked=no answer=none file=/var/lib/wineexplorer/machine/drive_c/windows/wex-runas.txt
     [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/tierprobe64.exe" ] || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: no tierprobe64.exe"; echo "  prompt: not checked (no tierprobe64.exe)"; return 0; }
     raw=$(gsh "test -f /usr/local/share/wineexplorer/elevation.enable && /usr/local/libexec/wineexplorer/wex-is-admin '$USER_NAME' && echo prompt=applies" 30 2>/dev/null)
     grep -q '^prompt=applies' <<< "$raw" || { [ "$PROMPT" = optional ] || fail "the prompt cannot be checked: elevation is not enforced, or the user is no administrator"
              echo "  prompt: not checked (elevation is not enforced, or the user is no administrator)"; return 0; }
     # C:\windows of the machine root: only an elevated program can write there
+    if [ "$want" = no ]; then
+        # from the desktop, by Run: there is no broker in Safe Mode, the program is a child of the one that asks, and may write to the machine's
+        # Windows folder only if that one may. The desktop may (expect_safeboot looks at its group); what $HELPER starts beside it may not
+        "${V[@]}" key "$TEST" meta_l-r >/dev/null
+        run_dialog_shows || { shot no-run; fail "Win+R did not open Run"; }
+        "${V[@]}" type "$TEST" "Z:\\usr\\local\\libexec\\wex-tests\\tierprobe64.exe runas cmd.exe \"/c echo elevated> C:\\windows\\wex-runas.txt\""
+        "${V[@]}" key "$TEST" ret >/dev/null
+        for ((i = 0; i < 20; i++)); do
+            raw=$(gsh "echo state asked=\$(pgrep -f '[c]onsent.exe' >/dev/null && echo yes || echo no) file=\$(test -e $file && echo yes || echo no)" 30 2>/dev/null | grep '^state ' | tail -n 1)
+            [ "$raw" = "state asked=no file=no" ] || break
+            sleep 2
+        done
+        echo "  prompt: ${raw#state }"
+        [ "$raw" = "state asked=no file=yes" ] || { shot no-elevated; fail "Safe Mode: a program that asks for elevation did not start elevated without a prompt ($raw)"; }
+        as_root "rm -f $file" 30 >/dev/null 2>&1 || true
+        return 0
+    fi
     gsh "rm -f /tmp/wex-runas.log; python3 $HELPER --user $USER_NAME --log-file /tmp/wex-runas.log $PROBES/tierprobe64.exe runas cmd.exe '/c echo elevated> C:\\windows\\wex-runas.txt' >/dev/null" >/dev/null \
         || fail "could not start the program that asks for elevation"
     for ((i = 0; i < 40; i++)); do
@@ -1021,21 +1039,15 @@ expect_prompt() {   # expect_prompt yes|no: an administrator's program asks for 
             | grep '^state ' | tail -n 1)
         if [ "$asked" = no ] && [[ $raw == *"asked=yes"* ]]; then
             asked=yes; sleep 3; shot consent
-            [ "$want" = no ] || [[ $raw == *"file=no"* ]] || fail "the program ran before the consent window was answered"
+            [[ $raw == *"file=no"* ]] || fail "the program ran before the consent window was answered"
             "${V[@]}" key "$TEST" esc >/dev/null
         fi
         answer=$(sed -n 's/.* answer=\([^ ]*\) .*/\1/p' <<< "$raw")
-        # started is not finished: the file comes a moment later
-        [ -z "$answer" ] || { [ "$want" = no ] && [ "$answer" = 0 ] && [[ $raw == *"file=no"* ]] && [ "$((++late))" -lt 10 ]; } || break
+        [ -z "$answer" ] || break
         sleep 2
     done
     echo "  prompt: asked=$asked answer=${answer:-none} ${raw##* }"
-    if [ "$want" = yes ]; then
-        [ "$asked" = yes ] && [ "$answer" = error1223 ] && [[ $raw == *"file=no"* ]] || fail "a normal start: a program that asks for elevation did not get the consent window, or ran without it ($raw)"
-    else
-        [ "$asked" = no ] && [ "$answer" = 0 ] && [[ $raw == *"file=yes"* ]] || fail "Safe Mode: a program that asks for elevation did not start elevated without a prompt ($raw)"
-        as_root "rm -f $file" 30 >/dev/null 2>&1 || true
-    fi
+    [ "$asked" = yes ] && [ "$answer" = error1223 ] && [[ $raw == *"file=no"* ]] || fail "a normal start: a program that asks for elevation did not get the consent window, or ran without it ($raw)"
 }
 
 shutdown_vm() { "${V[@]}" shutdown "$TEST" --timeout 180 >/dev/null || fail "no clean shutdown"; }
@@ -1656,7 +1668,7 @@ phase_waylandshellrestart() {   # see the header: Notepad survives the shell's r
         fail "Notepad ended with the shell"
     wait_text "Untitled - Notepad" 20 || { shot notepad-gone; fail "Notepad's window is gone after the shell's restart"; }
     "${V[@]}" key "$TEST" ctrl-o >/dev/null
-    if ! wait_text "Open" 15; then
+    if ! open_dialog_shows; then
         # which it is: the keys do not reach the survivor (focus: the compositor's keyboard focus is not Notepad's after
         # the restart), or it cannot make a window. A click into its text area gives it the focus; a menu command then
         # shows whether it can create the dialog.
@@ -1665,7 +1677,7 @@ phase_waylandshellrestart() {   # see the header: Notepad survives the shell's r
         "${V[@]}" click "$TEST" 300 250 >/dev/null
         sleep 1
         "${V[@]}" key "$TEST" ctrl-o >/dev/null
-        if wait_text "Open" 20; then
+        if open_dialog_shows; then
             echo "  NOTE: the dialog opened after a click: the keyboard focus was not Notepad's after the shell's restart"
             shot notepad-dialog-after-click
         else
