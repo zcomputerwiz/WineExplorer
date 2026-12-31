@@ -31,7 +31,7 @@ lastgood=${WEX_LASTGOOD_HELPER:-/usr/local/sbin/wex-lastgood}
 menu_start=${WEX_MENU_START:-/var/lib/wineexplorer/menu-start}
 advanced=${WEX_ADVANCED_OPTIONS:-/usr/local/sbin/wex-advanced-options}
 limit=${WEX_STARTUP_TIMEOUT:-900}
-interval=${WEX_STARTUP_INTERVAL:-2}
+interval=${WEX_STARTUP_INTERVAL:-1}   # (nobody turns the computer off from a logon screen within this time)
 steady=${WEX_STARTUP_STEADY:-10}   # how long the same logon screen has to be there
 vintner=${WEX_VINTNER:-/usr/sbin/vintner}
 # (longer than the greeter's own waits, in which nothing runs: up to a minute for a Wine server to end, twice)
@@ -182,7 +182,8 @@ up_at=
 # counts as failed, and so does one whose logon screen has already ended once.
 shut_down() {
     trap '' TERM
-    [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] || exit 143
+    # (is-system-running says "starting" until this unit has ended, whatever else goes on)
+    case "$(systemctl show -p Job --value shutdown.target 2>/dev/null)" in ""|0) exit 143 ;; esac
     [ -n "$seen" ] || logon_screen || :
     if [ -z "$seen" ] || [ "$screens" -ne 1 ]; then
         echo "the computer is shut down before the logon screen was up: this start counts as failed"

@@ -685,11 +685,11 @@ class TestStartupCheck(TempDirTest):
         log = self.tmp / "vintner.log"
         (bin_dir / "vintner").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n', encoding="ascii")
         (bin_dir / "vintner").chmod(0o755)
-        (bin_dir / "systemctl").write_text('#!/bin/sh\n[ "$1" = is-system-running ] && echo "$FAKE_STATE"\nexit 1\n', encoding="ascii")
+        (bin_dir / "systemctl").write_text('#!/bin/sh\n[ "$*" = "show -p Job --value shutdown.target" ] && echo "$FAKE_STATE"\nexit 0\n', encoding="ascii")
         # the second screen's process is another one: the number changes with every look
         (bin_dir / "pgrep").write_text(f'#!/bin/sh\n[ -n "$FAKE_PROCS" ] || exit 1\n[ "$FAKE_PROCS" != again ] || {{ echo x >> "{self.tmp}/n"; '
                                        f'wc -l < "{self.tmp}/n"; exit 0; }}\necho 700\n', encoding="ascii")
-        for screen, state, good in (("one", "stopping", True), ("", "stopping", False), ("again", "stopping", False), ("one", "running", False)):
+        for screen, state, good in (("one", "812", True), ("", "812", False), ("again", "812", False), ("one", "", False), ("one", "0", False)):
             with self.subTest(screen=screen, state=state):
                 log.unlink(missing_ok=True)
                 self.menu_start.write_text("normal -\n", encoding="ascii")
