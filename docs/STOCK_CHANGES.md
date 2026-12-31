@@ -14733,3 +14733,7 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 - `dlls/kernel32/volume.c`, `SetVolumeLabelW()`: such a disk is renamed in its file system; FAT names in capitals, no more than 11 letters (NTFS 32). Other drives as before.
 - `dlls/shell32`: a drive can be renamed in My Computer (`ISF_MyComputer_fnSetNameOf()`) and on the General page of its properties. The operation runs in a thread, since the mount manager asks all windows first to let go of the disk.
 - `dlls/winspool.drv/info.c`: no drivers is an empty list (B364).
+
+## win32u: application commands that nobody took (BGFX-59, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/win32u/defwnd.c`, `WM_APPCOMMAND` of a window without a parent: when no `WH_SHELL` hook takes it, the registered hook window gets "SHELLHOOK" with `HSHELL_APPCOMMAND` and the message's lparam, as `RegisterShellHookWindow()` documents.
