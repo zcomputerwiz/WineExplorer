@@ -46,8 +46,9 @@ themes=$SELF_DIR/../../src/resources/themes
 # as a program gets them; one that starts now, so nothing is left from before
 colors() { timeout 30 ./wine "$OUT/colors.exe" 2>/dev/null | tr -d '\r' | sort; }
 for s in Luna Aero; do
-    mkdir -p "$dir/$s"
-    python3 "$SELF_DIR/../build_msstyles.py" "$themes/${s,,}-open" "$dir/$s/$s.msstyles" >"$OUT/build-$s.log" 2>&1 || { echo "FAIL the $s style does not build"; exit 1; }
+    d=$s; [ $s = Luna ] || d=AeroOpen   # (not "aero", Wine's own style)
+    mkdir -p "$dir/$d"
+    python3 "$SELF_DIR/../build_msstyles.py" "$themes/${s,,}-open" "$dir/$d/$s.msstyles" >"$OUT/build-$s.log" 2>&1 || { echo "FAIL the $s style does not build"; exit 1; }
 done
 for t in $(printf '%s\n' $THEMES HighContrastBlack $LOGON | sed 's/^on$/HighContrastBlack/;s/^off$/Luna/' | sort -u); do
     cp "$themes/$t.theme" "$dir/" || exit 2
