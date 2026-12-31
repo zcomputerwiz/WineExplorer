@@ -171,6 +171,25 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         return 0;
     }
 
+    case WM_APPCOMMAND:   /* from the taskbar: the volume keys, in steps of Windows 10 */
+        switch (GET_APPCOMMAND_LPARAM(lparam))
+        {
+        case APPCOMMAND_VOLUME_MUTE:
+            audio_backend_get_status(&g_audio_status);
+            if (g_audio_status.available) audio_backend_set_mute(!g_audio_status.is_muted);
+            return TRUE;
+
+        case APPCOMMAND_VOLUME_UP:
+            audio_backend_step_volume(2);
+            audio_backend_set_mute(FALSE);
+            return TRUE;
+
+        case APPCOMMAND_VOLUME_DOWN:
+            audio_backend_step_volume(-2);
+            return TRUE;
+        }
+        break;
+
     case WM_SETTINGCHANGE:
         /* Follow mmsys.cpl "Place volume icon in the taskbar" changes immediately */
         if (!lparam || !wcsicmp((const WCHAR *)lparam, L"Applets\\SysTray"))

@@ -6,13 +6,14 @@
 #   the same protocol). The sliders and boxes of sndvol32 are moved, pactl says what the server has; then pactl changes
 #   something and the window has to follow. The devices, Wave with two programs, Recording with Select, Properties, /r, gray menu items.
 #   Devices: Sounds and Audio Devices chooses the default ones, 64- and 32-bit; devices come and go while it is open; none.
+#   Keys: the keyboard's volume keys, with a Windows program and with a Linux program in front.
 #   Card: a card with speakers, headphones, HDMI, microphone and line input (fake-sound-card.c), of which one output and one input are in use.
 #   Power: the shell runs on Xorg with the dummy driver (it has DPMS, Xvfb does not) and a system bus of the test's own with
 #   power-fake-bus.py. The schemes of powercfg.cpl are changed, saved under a new name and deleted; xset says what the X
 #   server does; a standby after a minute without input, with the lock before it.
 # Debian 13's dummy driver (0.4.0) has no DPMS any more: there the parts power and sleep need the real display of a VM.
 # Not covered: a real sleep, the greeter, PipeWire itself, Wayland (the settings are gray there).
-# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "devices card sound power sleep" (sleep takes
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "devices card sound keys power sleep" (sleep takes
 # four minutes). SOUND_SERVER=pipewire: PipeWire with WirePlumber instead of PulseAudio, for the parts devices, card and sound. Needs libpulse-dev and gcc, pulseaudio, pulseaudio-utils, dbus, python3-dbus, python3-gi, xserver-xorg-core,
 # xserver-xorg-video-dummy, x11-xserver-utils, xdotool. Last line: PASS or FAIL audio-power-check.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -24,7 +25,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # own_x11_dir starts this script again
 own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc Xorg xset xdotool import pulseaudio pactl pacat dbus-daemon dbus-send python3
 python3 -c 'import dbus; from gi.repository import GLib' 2>/dev/null || { echo "refusing to run: python3-dbus or python3-gi is missing"; exit 2; }
-PARTS=${PARTS:-devices card sound power sleep}
+PARTS=${PARTS:-devices card sound keys power sleep}
 mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT/run" "$OUT/config" "$OUT/state" "$OUT"/*.log "$OUT"/*.png; mkdir -m 700 "$OUT/run"
 x86_64-w64-mingw32-gcc -municode -o "$OUT/audio-power-check.exe" "$SELF_DIR/audio-power-check.c" -luser32 -lwinmm >"$OUT/build.log" 2>&1 ||
     tool_failed audio-power-check "$OUT/build.log"
@@ -335,6 +336,29 @@ if [[ " $PARTS " = *" sound "* ]]; then
     (./wine sndvol32.exe /r >/dev/null 2>&1 &)
     till 80 '[ "$(hand window "Recording Control")" = 1 ]' && pass "/r starts with the recording devices" || bad "/r: no Recording Control"
     hand command 'class:Volume Control' 103; sleep 1
+fi
+
+# ---- the volume keys
+if [[ " $PARTS " = *" keys "* ]]; then
+    volume_is() { WANT=$2; till 24 '[ "$(sink speakers)" = "$WANT $WANT" ]'; same "$1" "$(sink speakers)" "$2 $2"; }
+    mute_is() { WANT=$2; till 24 '[ "$(sink_mute speakers)" = "$WANT" ]'; same "$1" "$(sink_mute speakers)" "$2"; }
+    keys_with() {   # WHO: the program in front
+        pactl set-sink-volume speakers 50%; pactl set-sink-mute speakers no; sleep 1
+        xdotool key XF86AudioRaiseVolume; volume_is "$1: louder" 52
+        xdotool key XF86AudioLowerVolume; volume_is "$1: softer" 50
+        xdotool key XF86AudioMute; mute_is "$1: no sound" yes
+        xdotool key XF86AudioMute; mute_is "$1: sound again" no
+        xdotool key XF86AudioMute; mute_is "$1: no sound once more" yes
+        xdotool key XF86AudioRaiseVolume; mute_is "$1: louder ends no sound" no; volume_is "$1: and is louder" 52
+    }
+    (./wine notepad.exe >/dev/null 2>&1 &)
+    till 80 '[ "$(hand window class:Notepad)" = 1 ]' || quit "no Notepad"
+    sleep 1; keys_with "a Windows program"
+    if command -v xterm >/dev/null; then
+        xterm -T KeysOfLinux >/dev/null 2>&1 & PIDS="$PIDS $!"
+        till 80 '[ "$(hand window KeysOfLinux)" = 1 ]' || quit "no xterm"
+        sleep 1; keys_with "a Linux program"
+    fi
 fi
 
 # ---- power schemes. The ids: 1001 list, 1002 Save As, 1003 Delete, 1004/1005 monitor, 1006 disk, 1008/1009 standby, 1010 hibernate,
