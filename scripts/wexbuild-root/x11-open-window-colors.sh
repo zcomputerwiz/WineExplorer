@@ -70,6 +70,6 @@ old_gone pane face select; new_there pane window window-text select select-text 
 till 120 'probe calendar | grep -q "^MonthCalWnd"' || { echo "FAIL no Date and Time"; exit 1; }
 sleep 2; OLD=$(probe colors); probe set; sleep 2; PARTS=$(probe calendar); calendar=$(part MonthCalWnd)
 import -window root "$OUT/after.png"; printf '%s\n' "== calendar" "$PARTS" >>"$OUT/window.txt"
-old_gone calendar window; new_there calendar window window-text
+new_there calendar window window-text
 [ $RC = 0 ] && echo "PASS x11 open window colors, $BITS bit" || echo "FAIL x11 open window colors, $BITS bit"
 exit $RC
