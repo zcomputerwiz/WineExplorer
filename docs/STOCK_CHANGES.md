@@ -14725,3 +14725,11 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 
 - `dlls/shell32/recyclebin.c`: `get_bin_name_len()`: a name that has no room for `.trashinfo` is shortened in the bin.
 - `dlls/winewayland.drv/wayland_keyboard.c`: `wayland_keyboard_press_entered_modifiers()` sets the state of the keys (`set_key_state`) and sends no key messages, as `X11DRV_KeymapNotify`.
+
+## win32u, shell32, kernel32, mountmgr.sys, winspool.drv: fixes from the list of bugs (2026-12-30, Wine branch `claude/backlog-fixes`)
+
+- `dlls/win32u/sysparams.c`, `move_windows_with_monitors()`: windows are back at their place when the monitor is as before (BINT-87).
+- `include/ddk/mountmgr.h`, `dlls/mountmgr.sys/dbus.c`: `MOUNTMGR_DRIVE_LABEL`: UDisks2's `Filesystem.SetLabel`, with the volume unmounted meanwhile, which FAT, exFAT and NTFS need. Only for disks that were plugged in.
+- `dlls/kernel32/volume.c`, `SetVolumeLabelW()`: such a disk is renamed in its file system; FAT names in capitals, no more than 11 letters (NTFS 32). Other drives as before.
+- `dlls/shell32`: a drive can be renamed in My Computer (`ISF_MyComputer_fnSetNameOf()`) and on the General page of its properties. The operation runs in a thread, since the mount manager asks all windows first to let go of the disk.
+- `dlls/winspool.drv/info.c`: no drivers is an empty list (B364).
