@@ -990,6 +990,8 @@ rootfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 # Pass 1, nothing changed: count the names inside of every file with more than one, refuse what cannot be removed.
 multiple = []
 for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
+    if dirpath == '.' and 'shared' in dirnames:
+        dirnames.remove('shared')       # what is in it is the users' own
     for name in filenames:
         st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
         if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
@@ -1015,7 +1017,7 @@ for name in sorted(os.listdir(rootfd)):
         st = os.stat(name, dir_fd=rootfd, follow_symlinks=False)
     except FileNotFoundError:   # session 0 runs and renames its temporary files
         continue
-    if stat.S_ISLNK(st.st_mode):
+    if stat.S_ISLNK(st.st_mode) or name == 'shared':    # (that one: shared_drive_c)
         continue
     if name in HIVES:
         fix(rootfd, name, name, 'hive')
@@ -1046,6 +1048,8 @@ for name in sorted(os.listdir(rootfd)):
 for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
     rel = os.path.normpath(dirpath)
     here = os.fstat(dirfd)
+    if rel == '.' and 'shared' in dirnames:
+        dirnames.remove('shared')
     for entry in list(dirnames) + filenames:
         path = os.path.normpath(os.path.join(rel, entry))
         try:
@@ -1062,6 +1066,28 @@ for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
         allowed = (0, S0UID, ADMINS) if tree == 'drive_c' else (0,) if tree in TREES else (0, S0UID)
         if st.st_uid not in allowed or st.st_gid != GID:
             die('migration incomplete: %s belongs to %d:%d, not to root:%s' % (show(path), st.st_uid, st.st_gid, group))
+
+
+def shared_drive_c():
+    """shared/dosdevices/c:, the folders that users make in the root of drive C (Wine's ntdll, sysrun_init_other_prefix). On Windows they
+    inherit "Authenticated Users: modify": every user makes some, the maker or an elevated program removes one, and what is in them is
+    open to every user, by the default ACL. Only the folders on the way are set here."""
+    global rootfd
+    fd = rootfd
+    for name, owner, mode in (('shared', 0, 0o755), ('dosdevices', 0, 0o755), ('c:', ADMINS, 0o1777)):
+        try:
+            os.mkdir(name, 0o755, dir_fd=fd)
+        except FileExistsError:
+            pass
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        path = '/proc/self/fd/%d' % fd
+        strip(path, True)
+        os.chown(path, owner, GID)
+        os.chmod(path, mode)
+    set_acl(path, acl([(1, 7, UNDEFINED), (4, 7, UNDEFINED), (8, 7, GID), (16, 7, UNDEFINED), (32, 7, UNDEFINED)]), DEFAULT)
+
+
+shared_drive_c()
 FIXPERMS
 
 # 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, with the file capability
