@@ -234,6 +234,35 @@ class ComponentsTests(unittest.TestCase):
                                                      '--install', 'corefonts', 'accepted-sha'])
             self.assertEqual(run.call_count, 1)
 
+    def test_window_says_what_goes_on_and_one_failure_does_not_stop_the_others(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            log = folder / 'log'
+            zenity = folder / 'zenity'
+            # the list answers with three components; the window of an installation notes its text and what it is told
+            zenity.write_text('#!/bin/sh\ncase "$1" in --list) [ "$2" = --checklist ] && echo "vcrun2022|webview2|copilot"; exit 0;; esac\n'
+                              f'line=$(echo "$*" | tr "\\n" " "); echo "$line" >>{log}\n[ "$1" != --progress ] || sed "s/^/told /" >>{log}\n')
+            backend = folder / 'backend'
+            backend.write_text(f'#!/bin/sh\necho "run $2" >>{log}\nsleep 0.5\necho "Downloading for review: 40%"\n'
+                               '[ "$2" != webview2 ] || { echo "no network"; exit 1; }\n')
+            for program in (zenity, backend):
+                program.chmod(0o755)
+            with patch.object(components, 'is_admin', return_value=True), \
+                    patch.object(components.os, 'getuid', return_value=0), \
+                    patch.object(components, 'BACKEND', str(backend)), \
+                    patch.object(components, 'get_installed_receipts', return_value=set()), \
+                    patch.object(components, 'consent', return_value='sha'), \
+                    patch.dict(os.environ, {'PATH': f'{folder}:{os.environ["PATH"]}'}):
+                components.frontend([], True)
+            lines = log.read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith('run ')], ['run vcrun2022', 'run webview2'])
+        self.assertTrue(any('--progress' in line and '(1 of 3)' in line for line in lines), lines)
+        last = lines[-1]
+        self.assertIn('--warning', last)
+        self.assertIn(components.COMPONENTS['vcrun2022'] + ': installed', last)
+        self.assertIn(components.COMPONENTS['webview2'] + ': not installed: no network', last)
+        self.assertIn(components.COMPONENTS['copilot'] + ': not installed: it needs a component', last)
+
     def test_backend_rejects_unsupported_or_changed_terms(self):
         with with_enabled_component('corefonts'), \
                 patch.object(components, 'validate_winetricks_integrity'), \

@@ -17,6 +17,7 @@ import fcntl
 import grp
 import hashlib
 import io
+import html
 import json
 import os
 from pathlib import Path
@@ -5089,15 +5090,49 @@ def acquire_review_terms(verb, gui):
     # The worker enforces REVIEW_DEADLINE_SECONDS itself; the margin keeps a wedged
     # subprocess from blocking this UI thread indefinitely.
     try:
-        result = subprocess.run(command, timeout=REVIEW_DEADLINE_SECONDS + 60)
+        status, _ = run_backend(command, f'Downloading {COMPONENTS[verb]} for its license terms.', gui,
+                                timeout=REVIEW_DEADLINE_SECONDS + 60)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f'The review download for {verb} exceeded its time limit') from error
-    if result.returncode != 0:
+    if status != 0:
         raise ValueError(f'Failed to download {verb} for review')
     try:
         return license_text(verb)
     except (ReviewRequired, StaleTermsError) as error:
         raise ValueError(f'The review download for {verb} completed without valid terms') from error
+
+
+def run_backend(command, text, gui, timeout=None):
+    """Run COMMAND; with GUI a window says TEXT until it ends, with the percentage when the command writes one. Returns (exit
+    status, the last line it wrote for the user)."""
+    if not gui:
+        return subprocess.run(command, timeout=timeout).returncode, ''
+    # Cancel would close only this window: the backend is root's, and an installer is not to be cut off
+    window = subprocess.Popen(['zenity', '--progress', '--title=Windows Components', '--width=520', '--no-cancel',
+                               '--auto-close', '--pulsate', '--text=' + html.escape(text)], stdin=subprocess.PIPE, text=True)
+    last = ''
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    timer = threading.Timer(timeout, process.kill) if timeout else None
+    if timer:
+        timer.start()
+    try:
+        for line in process.stdout:
+            print(line, end='', file=sys.stderr, flush=True)
+            if line.strip():
+                last = line.strip()
+            percent = re.fullmatch(r'.*: (\d{1,3})%', line.strip())
+            if percent:
+                try:
+                    # 100 would close the window, and the program works on
+                    print(min(int(percent[1]), 99), file=window.stdin, flush=True)
+                except OSError:   # somebody has closed it
+                    pass
+        return process.wait(), last
+    finally:
+        if timer:
+            timer.cancel()
+        window.terminate()
+        window.wait()
 
 
 def review_only(verb, gui):
@@ -5135,8 +5170,8 @@ def consent(verb, gui):
             command = [BACKEND, '--prepare-terms', verb]
             if os.getuid() != 0:
                 command.insert(0, '/usr/bin/pkexec')
-            res = subprocess.run(command)
-            if res.returncode != 0:
+            status, _ = run_backend(command, f'Getting the license terms of {COMPONENTS[verb]}.', gui)
+            if status != 0:
                 raise ValueError(f'Failed to prepare authentic vendor terms for {verb}')
             text, sha = license_text(verb)
     if gui:
@@ -5176,9 +5211,9 @@ def frontend(verbs, gui):
                    '--print-column=2', '--separator=|', '--width=720', '--height=360']
         installed = get_installed_receipts()
         for verb, name in COMPONENTS.items():
-            checked = 'TRUE' if verb in installed else 'FALSE'
+            checked = 'FALSE'
             meta = COMPONENTS_METADATA[verb]
-            description = name
+            description = name + (' (installed)' if verb in installed else '')
             if meta.get('disabled'):
                 if review_available(verb):
                     # A review-only component gets no Install checkbox: checking it could
@@ -5186,7 +5221,6 @@ def frontend(verbs, gui):
                     # separate review dialog below instead.
                     continue
                 description += ' [Unavailable: ' + meta.get('disabled_reason', 'verification pending') + ']'
-                checked = 'FALSE'
             command.extend([checked, verb, description])
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode:
@@ -5196,9 +5230,9 @@ def frontend(verbs, gui):
         # no checkboxes, so selecting terms can never accept an installation.
         review_rows = []
         for verb, name in COMPONENTS.items():
-            if review_available(verb):
-                note = ' - installation unavailable' if COMPONENTS_METADATA[verb].get('disabled') else ''
-                review_rows.append([verb, f'{name}{note}'])
+            # (the terms of the others are shown before their installation)
+            if review_available(verb) and COMPONENTS_METADATA[verb].get('disabled'):
+                review_rows.append([verb, f'{name} - installation unavailable'])
         if review_rows:
             review_command = ['zenity', '--list', '--title=Review license terms (nothing installs)',
                               '--column=Component', '--column=Description',
@@ -5214,24 +5248,48 @@ def frontend(verbs, gui):
         meta = COMPONENTS_METADATA.get(verb, {})
         if meta.get('disabled'):
             raise ValueError(f'{verb} is disabled: {meta.get("disabled_reason")}')
-        sha = consent(verb, gui)
+    # All questions first, then all installations: nobody has to wait for the next question. What is declined, or fails, is left
+    # out with what needs it; the others go on.
+    accepted, outcome = {}, {}
+    for verb in verbs:
+        if any(outcome.get(need) for need in COMPONENTS_METADATA[verb].get('requires', ())):
+            outcome[verb] = 'not installed: it needs a component that was left out'
+            continue
+        try:
+            sha = consent(verb, gui)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if not gui:
+                raise
+            outcome[verb] = f'not installed: {error}'
+            continue
         if sha is None:
-            return
+            outcome[verb] = 'not installed: the license terms were not accepted'
+        else:
+            accepted[verb] = sha
+    for number, (verb, sha) in enumerate(accepted.items(), 1):
+        if any(outcome.get(need) for need in COMPONENTS_METADATA[verb].get('requires', ())):
+            outcome[verb] = 'not installed: it needs a component that was left out'
+            continue
         # pkexec authenticates an administrator and sanitizes the environment.
         # No broad passwordless policy is installed.
         command = [BACKEND, '--install', verb, sha]
         if os.getuid() != 0:
             command.insert(0, '/usr/bin/pkexec')
-        result = subprocess.run(command)
-        if result.returncode:
-            raise ValueError(f'{verb} was not installed successfully (exit {result.returncode})')
+        status, last = run_backend(command, f'Installing {COMPONENTS[verb]} ({number} of {len(accepted)}).\n\n'
+                                            'This can take several minutes, with a download first.', gui)
+        if status:
+            if not gui:
+                raise ValueError(f'{verb} was not installed successfully (exit {status})')
+            # pkexec: 126 the question was closed, 127 not allowed
+            outcome[verb] = 'not installed: ' + ('no administrator allowed it' if status in (126, 127) else last or f'exit {status}')
     for verb in review_verbs:
         validate_verb(verb)
         if not review_available(verb):
             raise ValueError(f'{verb} has no license terms to review')
         review_only(verb, gui=gui)
     if gui and verbs:
-        subprocess.run(['zenity', '--info', '--text=Selected components installed successfully.'])
+        subprocess.run(['zenity', '--warning' if outcome else '--info', '--title=Windows Components', '--width=520', '--no-markup',
+                        '--text=' + '\n\n'.join(f'{COMPONENTS[verb]}: {outcome.get(verb, "installed")}' for verb in verbs)])
 
 
 def checked_operation_directory():
