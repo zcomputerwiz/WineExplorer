@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# build.sh OUT: the folder for a USB stick with the measurements for a real computer (measure.cpp, ../frame-cost-probe.cpp, README.txt)
+set -e
+S=$(cd "$(dirname "$0")" && pwd); O=${1:?usage: build.sh OUT}; mkdir -p "$O"
+# dwmapi first: the import library of dcomp has a DwmFlush too, which Wine's dcomp has not
+L="-ldwmapi -ld3d11 -ldxgi -ldcomp -lshlwapi -lole32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32"
+x86_64-w64-mingw32-g++ -O2 -Wall -municode -mwindows -static -s -o "$O/measure.exe" "$S/measure.cpp" $L
+x86_64-w64-mingw32-g++ -O2 -municode -mwindows -static -s -o "$O/frame-cost.exe" "${PROBE:-$S/../frame-cost-probe.cpp}" $L
+sed 's/\r*$/\r/' "$S/README.txt" > "$O/README.txt"
