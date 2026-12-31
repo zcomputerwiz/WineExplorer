@@ -52,6 +52,12 @@ Drive C and administrator rights
 
 Laptop
  [ ] Two fingers on the touchpad scroll, in both sessions:
+ [ ] Close the lid, wait two minutes, open it: the picture, the sound and the
+     network come back, in both sessions:
+
+Wayland session
+ [ ] Log off: the Welcome screen is back within a few seconds (how many?):
+ [ ] Copy text and a picture between a Windows and a Linux program:
 
 Programs, in both sessions
  [ ] Edge: resize it, open its menus, minimize it and bring it back:
