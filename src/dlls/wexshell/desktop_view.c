@@ -1405,6 +1405,29 @@ void desktop_view_refresh(void)
     refresh_desktop(50);
 }
 
+/* The folders whose changes the desktop shows: the user's, the one for all users, and the files of the Recycle Bin in the home
+ * folder (as shell32's recyclebin.c finds it). The bins of other disks are asked only at a refresh. */
+static BOOL watched_folder(DWORD index, WCHAR path[MAX_PATH])
+{
+    const WCHAR *data = _wgetenv(L"WINE_HOST_XDG_DATA_HOME"), *home = _wgetenv(L"WINEHOMEDIR");
+    WCHAR *p;
+
+    if (index < 2)
+        return SHGetFolderPathW(NULL, (index ? CSIDL_COMMON_DESKTOPDIRECTORY : CSIDL_DESKTOPDIRECTORY) | CSIDL_FLAG_DONT_VERIFY,
+                                NULL, SHGFP_TYPE_CURRENT, path) == S_OK;
+    if (data && data[0] == '/')
+    {
+        if (swprintf(path, MAX_PATH, L"\\\\?\\unix%s/Trash/files", data) < 0) return FALSE;
+    }
+    else
+    {
+        if (!home || swprintf(path, MAX_PATH, L"%s/.local/share/Trash/files", home) < 0) return FALSE;
+        path[1] = '\\';   /* from \??\ to \\?\ */
+    }
+    for (p = path; *p; p++) if (*p == '/') *p = '\\';
+    return TRUE;
+}
+
 /* What the desktop shows can be changed by any program: the files by all of them, the special icons by Display
  * Properties, whose SHChangeNotify does not leave its own process in Wine. The thread ends with the window. To open
  * a folder for its notifications can take for ever on a drive that does not answer, so that is done here as well.
@@ -1416,9 +1439,8 @@ static DWORD CALLBACK watch_desktop(void *arg)
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons",
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID",
     };
-    static const int csidls[] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY };
-    struct { HANDLE handle; WCHAR path[MAX_PATH]; } folders[ARRAY_SIZE(csidls)] = {{0}};
-    HANDLE handles[ARRAY_SIZE(paths) + 1 + ARRAY_SIZE(csidls)];
+    struct { HANDLE handle; WCHAR path[MAX_PATH]; } folders[3] = {{0}};
+    HANDLE handles[ARRAY_SIZE(paths) + 1 + ARRAY_SIZE(folders)];
     HKEY keys[ARRAY_SIZE(paths)];
     HWND hwnd = arg;
     DWORD i, count, key_count = 0;
@@ -1443,7 +1465,7 @@ static DWORD CALLBACK watch_desktop(void *arg)
         for (i = 0; i < ARRAY_SIZE(folders); i++)
         {
             if (folders[i].handle) continue;
-            if (SHGetFolderPathW(NULL, csidls[i] | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, folders[i].path) != S_OK) continue;
+            if (!watched_folder(i, folders[i].path)) continue;
             folders[i].handle = FindFirstChangeNotificationW(folders[i].path, FALSE,
                                                              FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
             if (folders[i].handle != INVALID_HANDLE_VALUE) changed = TRUE;
