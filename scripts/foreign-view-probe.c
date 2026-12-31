@@ -5,6 +5,10 @@
  * the other process goes on drawing into both. Prints "both" and "hidden" once a picture may be taken: the middle of the window
  * is red on Windows (either colour here, BGFX-75), then green, and there is a pointer over it. Ends by itself.
  *
+ * With the argument "threads": one window into which two threads draw with a context each, as a program that makes a new swap
+ * chain while the old one is there still (BGFX-76). The first one draws red once and keeps its context, the second one green;
+ * then the window is moved and moved back. Prints "moved": the window is green, the first picture must not come back.
+ *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -83,6 +87,55 @@ static int draw( HWND window, HWND *hosts )
     return 0;
 }
 
+static HWND thread_window;
+static HANDLE drawn, leave;
+
+static DWORD WINAPI draw_thread( void *green )
+{
+    PIXELFORMATDESCRIPTOR pfd = { sizeof(pfd), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 24 };
+    HDC dc = GetDC( thread_window );
+    HGLRC context;
+
+    SetPixelFormat( dc, ChoosePixelFormat( dc, &pfd ), &pfd );
+    context = wglCreateContext( dc );
+    wglMakeCurrent( dc, context );
+    glClearColor( !green, !!green, 0, 1 );
+    glClear( GL_COLOR_BUFFER_BIT );
+    SwapBuffers( dc );
+    SetEvent( drawn );
+    WaitForSingleObject( leave, 20000 );
+    wglMakeCurrent( 0, 0 );
+    wglDeleteContext( context );
+    return 0;
+}
+
+static int two_threads(void)
+{
+    HANDLE threads[2];
+    int i;
+
+    drawn = CreateEventW( NULL, FALSE, FALSE, NULL );
+    leave = CreateEventW( NULL, TRUE, FALSE, NULL );
+    thread_window = create( L"foreign window", DefWindowProcW, LoadCursorW( 0, (WCHAR *)IDC_ARROW ), WS_POPUP, 200, 0 );
+    pump( 300 );
+    for (i = 0; i < 2; i++)
+    {
+        threads[i] = CreateThread( NULL, 0, draw_thread, (void *)(INT_PTR)i, 0, NULL );
+        while (MsgWaitForMultipleObjects( 1, &drawn, FALSE, 5000, QS_ALLINPUT ) == WAIT_OBJECT_0 + 1) pump( 10 );
+        pump( 300 );
+    }
+    SetWindowPos( thread_window, 0, 230, 230, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    pump( 300 );
+    SetWindowPos( thread_window, 0, 200, 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    pump( 500 );
+    say( "moved" );
+    pump( 4000 );
+    SetEvent( leave );
+    WaitForMultipleObjects( 2, threads, TRUE, 5000 );
+    say( "end" );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     PROCESS_INFORMATION pi;
@@ -91,6 +144,7 @@ int main( int argc, char **argv )
     HWND window, hosts[2];
     DWORD code = 1;
 
+    if (argc == 2) return two_threads();
     if (argc == 4)
     {
         hosts[0] = (HWND)(ULONG_PTR)strtoul( argv[2], NULL, 16 );

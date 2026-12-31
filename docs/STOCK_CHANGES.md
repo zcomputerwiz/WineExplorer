@@ -15047,6 +15047,7 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 ## wined3d: a present of a part of the window stays on the graphics card (BGFX-76, 2026-12-31, Wine branch `claude/first-install-findings`)
 
 - `dlls/wined3d/swapchain.c`, `swapchain_gl_blit_partial()`, and `wined3d_private.h`, `front_kept`: for the swap effect COPY with a rectangle. The front buffer's texture keeps what the window shows, from the first such present on; it gets the rectangle, and the window gets all of it. Before, the rectangle was read back and painted with GDI, which does not show on Wayland once a full picture was presented. GDI is still used when the window's client area has another size than the back buffer, for multisampled back buffers and with the Vulkan renderer.
+- `dlls/winewayland.drv/wayland_surface.c`, `wayland_client_surface_update()`: a surface that another one of the same window has taken the place of (`set_client_surface()`) is not shown again; `wayland_client_surface_present()` says which one is the current one also when the top-level window belongs to another process.
 
 ## control, wine.inf: the addresses of Windows' Settings (BGFX-77, 2026-12-31, Wine branch `claude/first-install-findings`)
 
