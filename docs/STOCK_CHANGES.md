@@ -14758,3 +14758,10 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 - `programs/taskmgr/applpage.c`: Minimize, Maximize and Bring To Front likewise.
 - `dlls/win32u/message.c`, `process_mouse_message()`: a click also activates a window that is its thread's active one already when it is not the foreground window.
 - `dlls/win32u/input.c`, `set_active_window()`: such a window gets `WM_NCACTIVATE` when it comes to the front, since its title bar was drawn as an inactive one's.
+
+## win32u, winewayland.drv, winex11.drv: a window that has drawn nothing shows what lies behind it (BGFX-73, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `include/wine/gdi_driver.h`: `struct window_surface` has `drawn`. `dlls/win32u/dibdrv/dc.c`, `lock_surface()` and `unlock_surface()`, set it when a drawing operation has changed something, not for an exposure; `UpdateLayeredWindow()` sets it, and a new surface takes it from the one it replaces.
+- `dlls/winewayland.drv/window_surface.c`: until then the compositor gets a transparent picture, so that the surface is there for the mouse and for its child surfaces.
+- `dlls/winex11.drv/bitblt.c`: until then nothing is put into the X window, which has no background.
+- As on Windows 11, but for one thing: once a window without a title bar has drawn a part, its other parts are white here; Windows goes on showing what lies behind them.
