@@ -3,7 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # wayland-foreign-views.sh: a window whose views another process draws, as programs with a WebView2 have them (BGFX-75), in the
 # Wayland session without a VM: headless wexcomp, explorer /shell, foreign-view-probe.c, pictures with grim. A view whose parent
-# is hidden goes from the screen while its process goes on drawing, and there is a mouse pointer over such a view. Which of the
+# is hidden goes from the screen while its process goes on drawing, and there is a mouse pointer over such a view. Then two threads that draw
+# into one window: the picture of the first one does not come back when the window is moved (BGFX-76). Which of the
 # two is on top while both are shown is not checked: the driver does not keep that order yet (BGFX-75, open half).
 # COMP and W: the compositor and the wow64 build under test. PROBE_CC: i686-w64-mingw32-gcc for a 32-bit program. OUT: a
 # folder that does not exist yet; the pictures and the prefix go there, and nothing is removed. The last line is PASS or
@@ -58,5 +59,13 @@ sys.exit(got not in want or drawn <= 40)
 PY
 done
 till 60 'tr -d "\r" <"$OUT/probe.txt" | grep -qx end' && echo "PASS the program ended by itself" || { RC=1; echo "FAIL the program did not end by itself"; }
+(timeout 60 ./wine "$OUT/probe.exe" threads >"$OUT/threads.txt" 2>"$OUT/threads.err" &)
+till 120 'tr -d "\r" <"$OUT/threads.txt" | grep -qx moved' && sleep 0.5 && grim "$OUT/moved.png" && python3 - "$OUT/moved.png" <<'PY' || RC=1
+import sys
+from PIL import Image
+got = Image.open(sys.argv[1]).convert("RGB").getpixel((350, 350))
+print("PASS" if got == (0, 255, 0) else "FAIL", f"two threads, one window: the last picture stays: {got}")
+sys.exit(got != (0, 255, 0))
+PY
 [ $RC = 0 ] && echo "PASS wayland foreign-views" || echo "FAIL wayland foreign-views"
 exit $RC
