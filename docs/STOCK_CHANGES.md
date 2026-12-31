@@ -14771,3 +14771,12 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 - `dlls/win32u/window.c`, `update_foreign_children()`: when a child window is shown or hidden, its children that belong to other processes are told (`update_window_state()`), so that their drivers show or hide what they draw there.
 - `dlls/winewayland.drv/wayland_surface.c`, `wayland_client_surface_present()`: a frame of a hidden window does not put its surface back into another process's window.
 - `dlls/winewayland.drv/wayland_pointer.c`, `window.c`, `waylanddrv.h`: a cursor that belongs to another process's child window: the window under the pointer is asked for its standard shape (`WM_WAYLAND_TELL_CURSOR`), and the outer window's process sets it when the answer comes (`WM_WAYLAND_FOREIGN_CURSOR`). Without a standard shape it is an arrow.
+
+## wined3d: a present of a part of the window stays on the graphics card (BGFX-76, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/wined3d/swapchain.c`, `swapchain_gl_blit_partial()`, and `wined3d_private.h`, `front_kept`: for the swap effect COPY with a rectangle. The front buffer's texture keeps what the window shows, from the first such present on; it gets the rectangle, and the window gets all of it. Before, the rectangle was read back and painted with GDI, which does not show on Wayland once a full picture was presented. GDI is still used when the window's client area has another size than the back buffer, for multisampled back buffers and with the Vulkan renderer.
+
+## control, wine.inf: the addresses of Windows' Settings (BGFX-77, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `loader/wine.inf.in`: the protocol `ms-settings`, opened with `control.exe`.
+- `programs/control/control.c`, `settings_command()`: a table of the pages and what has them here. Only what is in the table is started, since an address may come from a web page; another page gives the Control Panel, as Windows shows the first page of Settings.
