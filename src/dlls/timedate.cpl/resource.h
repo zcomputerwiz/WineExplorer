@@ -43,6 +43,9 @@
 
 /* Date and Time Page */
 #define IDC_MONTHCAL        2001
+#define IDC_MONTH           2020
+#define IDC_YEAR            2021
+#define IDC_YEAR_UPDOWN     2022
 #define IDC_CLOCK_CTRL      2002
 #define IDC_TIME_EDIT       2003
 #define IDC_TIME_SPIN       2004

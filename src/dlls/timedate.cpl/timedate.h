@@ -40,4 +40,31 @@ INT_PTR CALLBACK internettime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 #define CLM_STARTCLOCK (WM_USER + 2)
 #define CLM_SETTIME    (WM_USER + 3)
 
+/* monthcal.c */
+#define MCCM_SETDATE    (WM_USER + 1)
+#define MCCM_GETDATE    (WM_USER + 2)
+#define MCCM_RESET      (WM_USER + 3)
+#define MCCM_CHANGED    (WM_USER + 4)
+
+#define MCCN_SELCHANGE   (1)
+typedef struct _NMMCCSELCHANGE
+{
+    NMHDR hdr;
+    WORD OldDay;
+    WORD OldMonth;
+    WORD OldYear;
+    WORD NewDay;
+    WORD NewMonth;
+    WORD NewYear;
+} NMMCCSELCHANGE, *PNMMCCSELCHANGE;
+#define MCCN_AUTOUPDATE (2)
+typedef struct _NMMCCAUTOUPDATE
+{
+    NMHDR hdr;
+    SYSTEMTIME SystemTime;
+} NMMCCAUTOUPDATE, *PNMMCCAUTOUPDATE;
+
+BOOL RegisterMonthCalControl(HINSTANCE instance);
+void UnregisterMonthCalControl(HINSTANCE instance);
+
 #endif /* __WINE_TIMEDATE_H */

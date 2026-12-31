@@ -158,8 +158,8 @@ steps back up open "$C" show
 expect "$C" "$(shown "$C" "$C;$T;Change the date and time;Change the format of numbers, dates, and times;Add other languages;$I;Date and Time;Regional and Language Options" 'See Also;Scheduled Tasks -')"
 steps open 'Change the date and time' opened open 'Change the format of numbers, dates, and times' opened open 'Add other languages' opened \
     open 'Date and Time' opened open 'Regional and Language Options' opened
-expect "$C: what opens" "$(opened 'Date and Time > Date & Time' 'Regional Options > Regional Options' \
-    'Regional Options > Languages' 'Date and Time > Date & Time' 'Regional Options > Regional Options')"
+expect "$C: what opens" "$(opened 'Date and Time > Date && Time' 'Regional Options > Regional Options' \
+    'Regional Options > Languages' 'Date and Time > Date && Time' 'Regional Options > Regional Options')"
 
 C='Accessibility Options'
 steps up up-key show

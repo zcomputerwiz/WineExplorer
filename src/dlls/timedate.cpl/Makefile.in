@@ -7,6 +7,7 @@ SOURCES = \
 	clock.c \
 	dateandtime.c \
 	internettime.c \
+	monthcal.c \
 	timedate.c \
 	timedate.rc \
 	timezone.c
