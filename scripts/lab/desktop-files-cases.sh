@@ -6,7 +6,7 @@
 #
 # Environment: DISPLAY, or WAYLAND_DISPLAY and VP and VK (wex-vpointer and
 # vkey-client, built), WINEPREFIX, WINE (the wine program), RUN (how to run it as the prefix's user, "" when it is that already),
-# OUT (a folder that user can write to). Needs xdotool (X11) and mingw-w64. The Recycle Bin asks a second time when the home folder is on
+# OUT (a folder that user can write to). Needs xdotool and xterm (X11) or foot (Wayland), and mingw-w64. The Recycle Bin asks a second time when the home folder is on
 # another file system; both questions are answered.
 #
 # Copyright 2026 WineExplorer Desktop Environment Project
@@ -60,6 +60,13 @@ fi
 drag $(at a) $(at fold); is "$D/fold/a.txt" "an icon dropped on a folder's icon is in the folder"; isnt "$D/a.txt" "and no longer on the desktop"
 (u timeout 300 env WINEDEBUG=${DDBG:--all} $WINE explorer.exe 'C:\dst' >"$O/dst.log" 2>&1 &); sleep 3; h place dst 700 100 600 500; sleep 1
 drag $(at b) 1150 480; is "$C/dst/b.txt" "an icon dropped on a folder window is in its folder"; isnt "$D/b.txt" "and no longer on the desktop"
+# a Linux program in front of the folder window: nothing is dropped, least of all behind it
+if [ -n "$WAYLAND_DISPLAY" ]; then LX="foot --title=lxfront"; else LX="xterm -T lxfront -e"; fi
+if command -v ${LX%% *} >/dev/null; then
+    (u $LX sleep 120 >/dev/null 2>&1 &); sleep 4; h place lxfront 1000 330 280 240; sleep 1; drag $(at c) 1150 480
+    isnt "$C/dst/c.txt" "an icon dropped on a Linux window does not fall through to the folder behind"; is "$D/c.txt" "and stays on the desktop"
+    pkill -f "sleep 120"; sleep 1.5
+else echo "     no ${LX%% *}: the drop on a Linux window is not tested"; fi
 drag $(at c) 1150 480 ctrl; is "$C/dst/c.txt" "with Ctrl it is copied"; is "$D/c.txt" "and stays on the desktop"
 click $(at c); sleep 0.9; ctrl_click $(at c); sleep 0.6; keys ctrl+c; sleep 0.6; h clip | grep -qi c.txt && bad "Ctrl and a click take an icon out of the selection" || ok "Ctrl and a click take an icon out of the selection"
 click $(at e); sleep 0.4; keys ctrl+c; sleep 0.6; h clip | grep -qi 'e.txt' && ok "Ctrl+C on an icon" || bad "Ctrl+C on an icon: $(h clip)"

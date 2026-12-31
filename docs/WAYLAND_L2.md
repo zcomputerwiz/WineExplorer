@@ -456,9 +456,11 @@ usable; matching geometry can reattach. Removing the opt-in detaches without
 discarding the reservation. No reconfiguration retry loop runs after failure:
 the bridge can notify a retry using SetWindowPos with SWP_FRAMECHANGED.
 
-The caller must exclude native client content from Win32 hit testing before
-enabling the property. The synthetic PE probe supplies a ring window region and
-checks WindowFromPoint cannot select the proxy through its client hole. This
+The caller must exclude native client content from the window's region before
+enabling the property. The synthetic PE probe supplies a ring window region.
+(Since 2026-12-31, BGFX-70, the server's hit test counts the client area of a
+window with the property as that window's all the same: WindowFromPoint gives the
+proxy, not what lies behind it. The compositor routes the native client's input.) This
 contract is not yet implemented by wexhost BindHost or Explorer. AUTO adoption
 remains disabled, and no native hosting capability is advertised by wexhost.
 

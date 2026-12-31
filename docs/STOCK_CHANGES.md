@@ -14918,3 +14918,108 @@ prepared disk, a full one; `shell32:shlfileop`, `shlfolder`, `shlview`, `recycle
 
 Checks: `scripts/test_mount_disk.sh`; five file systems, a copied disk and another Windows on a disk of the kernel's `scsi_debug`, with sessions before, without and after one of them; an installed system started in a virtual machine: the disks are there after half a second, before the logon, the start takes as long as before, and they are unmounted after the session.
 A second review by another model.
+
+## winebus.sys, winebth.sys, mountmgr.sys: no wake-ups while nothing happens (2026-12-30)
+
+`winedevice.exe` woke 20 times a second on every computer: ten times to ask SDL for a new game controller, ten times because the Bluetooth driver waited in libdbus for 100 ms at a
+time. Both wait for an event now.
+
+- `bus_sdl.c`: SDL looks for devices only when it is asked, so inotify watches `/dev` and `/dev/input`. A new or changed `event*`, `js*` or `hidraw*` file makes the loop ask SDL every
+  100 ms, from half a second after the last change (without udev SDL opens a new file once, and it may not be open to the user yet) for five seconds. While a controller is
+  served nothing has changed (SDL's own loop of 1 ms). Where inotify is missing it asks every 100 ms as before.
+- `winebth.sys/dbus.c`: the loop waits in `poll()` for the connection's file descriptor and a pipe that libdbus' wakeup and dispatch status functions write to. Waiting in libdbus without a
+  limit would be wrong: that thread holds the connection, and another thread's request stays unsent (with the 100 ms it was sent up to 100 ms late).
+- Both D-Bus users set `dbus_connection_set_exit_on_disconnect()` to FALSE (BGFX-53).
+
+Checked in the lab, old and new: 20.0 and 0.0 wake-ups a second; a stand-in for BlueZ (radio, a device that comes and goes, the service started again, the bus gone: both processes stay); a virtual
+Xbox controller by uinput (found, served, gone again), also with access to its file three seconds late and without `/dev/input` before it. `measure.exe` (`scripts/test-pc`) shows the wake-ups of each
+process on a real computer.
+
+## mountmgr.sys: drive letters on an installed system (BGFX-54, 2026-12-30)
+
+`unixlib.c`: `get_user_prefix()`. In a user's session of an installed system `winedevice.exe` runs with the machine's prefix, whose `dosdevices` belongs to root. All links but those of C: and Z: are
+looked for and made in `~/.wine/dosdevices` then, where the user's programs look for them. `add_drive()` (stock Wine) searched again for ever when `symlink()` failed; now only
+when the name was taken meanwhile. Left (OS-228): programs with administrator rights use the machine's links, so they see no letter for a stick or a second disk, and session 0 has none.
+
+## winewayland.drv: scrolling with a touchpad (BGFX-55, 2026-12-30)
+
+`wayland_pointer.c`: a touchpad sends `wl_pointer.axis` alone, which was ignored. In each frame without steps of a wheel (`axis_value120`, `axis_discrete`) the way is added up, and 15 pixels are a
+step of 120, the same as in an X11 session (libinput's driver). Whole steps only: many programs lose the parts of one. `axis_stop` (the fingers are lifted) and a change of direction drop the rest.
+Test: `wex-vpointer ... finger AXIS WAY N`.
+
+## shell32, mountmgr.sys: a stick is written out when a copy ends (2026-12-30)
+
+UDisks mounts FAT with `flush`: the kernel then waits 100 ms whenever a written file is closed for the last time. In Wine that is in the wineserver, which stands still for all programs. 300 files of
+4 KB took 33 seconds, 0.4 now. The packages bring `/etc/udisks2/mount_options.conf` without `flush`, and:
+
+- `mountmgr.sys`: `IRP_MJ_FLUSH_BUFFERS` for a disk writes out its file system (`syncfs`) on a thread of the pool, so `FlushFileBuffers()` for `\\.\E:` does what it does on Windows.
+- `shell32/shlfileop.c`: a copy or a move to a removable drive, or from one, does that at its end and every 16 MB; the progress shows what is on the stick.
+- `vm.dirty_expire_centisecs` is 500: what other programs write goes to the disk after five to ten seconds (Linux: up to 35).
+
+Checked on an installed test machine: 300 files and one of 50 MB copied, the power cut at once: all there and the same; a file written by `echo` eleven seconds before: there. Left: OS-229 (NTFS sticks).
+
+## ntdll: one drive C for a user's programs and the elevated ones (OS-210, OS-228, 2026-12-30)
+
+On an installed system a user's programs have `~/.wine` as their prefix, whose drive C has links to the shared folders, and elevated programs have the machine root. Until now a program in
+`Downloads` could not be started as an administrator ("path not found"), an installer's shortcut on the Desktop went to a folder that nobody sees, and what was installed into a
+folder in `C:\` was not there for the user.
+
+- `sysrun.c`, `sysrun_init_other_prefix()`: at its start a process learns the other prefix: the machine root for the user's programs, `~/.wine` for those with the system role in the user's session.
+  None for session 0 (its own group is the system group), for a prefix that is not one of the two, and without `sysrun.conf`: there nothing changes.
+- `file.c`, `get_drive_prefix()`: decides in which prefix a name is looked for. `C:\users\NAME` is the user's own for elevated programs as well; a folder in the root of C: that this prefix does not have is
+  taken from the other one; drives other than C: and Z: that the machine does not have are the session's. Folders only: a file `C:\Program.exe` of a user's must not be found by an elevated
+  program that is started with an unquoted path. No links, no reparse points. Names relative to an open `C:\` become full names (`make_drive_c_name()`).
+- `append_other_drive_c()`: a listing of `C:\` has the folders of both.
+- **Rights are as they were.** The server opens names in the user's prefix with the user's rights, whoever asks, and uses the system group in the machine root only, never through a link of a user's.
+  A user can make folders in `C:\` that an elevated program finds, as on Windows.
+- `wexelevate`: `TEMP` of an elevated program is accepted in the Windows directory only. It sees the profile's folder now, and must not unpack and start programs there.
+
+Checked on an installed test machine with the consent window: programs in `Downloads` and on a stick, 64 and 32 bit; files in both directions; a planted link to a system file (the file is unchanged), a planted
+link to a folder, a planted drive letter that the machine has as well; Notepad++ into `C:\NppTest` and 7-Zip into `C:\Tools7`, used by the user, uninstalled. Time of `GetFileAttributes()`: `C:\windows\win.ini` 6 us, a user's
+folder in `C:\` 6 us (21 for an elevated program), a name that is nowhere 50 us.
+
+Left: a user's folder in `C:\` is not there for a second user; a user has no right to write into a folder that an installer made in `C:\` (Windows gives it); the notification of changes in `C:\` is that of the own prefix.
+
+## server, ntdll: folders in the root of drive C as on Windows (OS-228, 2026-12-30)
+
+On Windows whatever is made in the root of C: inherits "Authenticated Users: modify": a program that was installed into `C:\Tool` can save beside itself, and other accounts see and use a folder that somebody has made there.
+
+- `server/file.c`, `create_file()`: a folder that an elevated program makes in the root of the machine's drive C without a descriptor of its own gets mode 2777, and `set_inherited_users()` (the second half of
+  `sd_set_inherited_users()`) gives its default ACL all rights for others, so that everything made in it later has them. `C:\Windows`, `C:\Program Files` and `C:\ProgramData` are made by the setup and stay as they are.
+- `server/sysrun.c`: `sysrun_is_drive_c()`; `walk_path()` no longer counts a link as the system's when it is in a folder that users may write and that is not sticky: a user could have moved it there.
+- `dlls/ntdll/unix/sysrun.c`, `file.c`: a third place for folders, `shared/dosdevices/c:` in the machine root (`sysrun_shared_prefix`), after the own prefix and the other one. A user's new folder in `C:\` is made there
+  (`use_shared_drive_c()`), and one that is renamed stays there. The place is sticky: the maker or an elevated program removes a folder. Only folders count, no links and no files. `scripts/setup-machine-root.sh` makes the place, and its permission pass leaves the contents alone.
+- `server/change.c`: who watches the user's `C:\` is told of folders in the other two places as well (`watch_other_drive_c()`, an inotify of its own).
+- `src/programs/wexelevate`, `scripts/wex-register-profiles.sh`: the temporary folder of an elevated program stays the closed one of B304; since `C:\users\NAME` is the user's own for it (OS-210), it is given by its second name, `C:\windows\temp\NAME`.
+- Tests: `scripts/test_b3_machine_root.sh`, `scripts/test_register_profiles_temp.sh`, `c7_msi` in `scripts/test_sysrun_server.sh`.
+
+## shell32, winewayland: long names in the Recycle Bin, held keys (BINT-186, BINT-191, 2026-12-30)
+
+- `dlls/shell32/recyclebin.c`: `get_bin_name_len()`: a name that has no room for `.trashinfo` is shortened in the bin.
+- `dlls/winewayland.drv/wayland_keyboard.c`: `wayland_keyboard_press_entered_modifiers()` sets the state of the keys (`set_key_state`) and sends no key messages, as `X11DRV_KeymapNotify`.
+
+## win32u, shell32, kernel32, mountmgr.sys, winspool.drv: fixes from the list of bugs (2026-12-30, Wine branch `claude/backlog-fixes`)
+
+- `dlls/win32u/sysparams.c`, `move_windows_with_monitors()`: windows are back at their place when the monitor is as before (BINT-87).
+- `include/ddk/mountmgr.h`, `dlls/mountmgr.sys/dbus.c`: `MOUNTMGR_DRIVE_LABEL`: UDisks2's `Filesystem.SetLabel`, with the volume unmounted meanwhile, which FAT, exFAT and NTFS need. Only for disks that were plugged in.
+- `dlls/kernel32/volume.c`, `SetVolumeLabelW()`: such a disk is renamed in its file system; FAT names in capitals, no more than 11 letters (NTFS 32). Other drives as before.
+- `dlls/shell32`: a drive can be renamed in My Computer (`ISF_MyComputer_fnSetNameOf()`) and on the General page of its properties. The operation runs in a thread, since the mount manager asks all windows first to let go of the disk.
+- `dlls/winspool.drv/info.c`: no drivers is an empty list (B364).
+
+## win32u: application commands that nobody took (BGFX-59, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/win32u/defwnd.c`, `WM_APPCOMMAND` of a window without a parent: when no `WH_SHELL` hook takes it, the registered hook window gets "SHELLHOOK" with `HSHELL_APPCOMMAND` and the message's lparam, as `RegisterShellHookWindow()` documents.
+
+## mountmgr.sys: a CD drive without a disc is not read (BGFX-66, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/mountmgr.sys/unixlib.c`, `check_device_access()`: on Linux `CDROM_DRIVE_STATUS`, `STATUS_NO_MEDIA_IN_DEVICE` when there is no disc; other devices do not know the request and go on as before.
+- `dlls/mountmgr.sys/device.c`, `get_volume_device_info()`: then the volume has no file system, as for `ERROR_NOT_READY` from the table of contents.
+
+## winex11.drv, wined3d: nobody keeps the graphics card's primary node open (BGFX-69, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/winex11.drv/xrandr.c`: the Vulkan instance for `vkGetRandROutputDisplayEXT()` is made for each question and destroyed after it (`vulkan_create_instance()`), not kept for the life of the process. With `VK_KHR_display` Mesa's drivers keep `/dev/dri/card*` open, and a program that opens it while the X server is on another console becomes the card's master.
+- `dlls/wined3d/va.c`, `open_va_display()`: the render node first (with its own minor number, not the primary one's), the primary node only without one.
+
+## server: the frame of a Linux window is hit in its middle too (BGFX-70, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `server/window.c`, `is_point_in_window()`: a point in the client area of a window with the property `__wine_wayland_native_host` is in the window, although its region has a hole there (`is_native_window_frame()`, asked only when the region says no).
