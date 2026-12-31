@@ -40,6 +40,18 @@ Desktop
  [ ] Delete to the Recycle Bin, restore, empty:
  [ ] Copy into a folder that needs administrator rights: Windows Explorer
      asks, and "No" ends it without another message:
+ [ ] A file with a long name without blanks in the first column: the name
+     ends with "..." and nothing is off the screen:
+ [ ] The same after another scale (Display Properties, Settings, Advanced):
+
+Drive C and administrator rights
+ [ ] Install a program into a folder in C:\ (not Program Files): it starts and
+     can save its settings there:
+ [ ] Run something as administrator: it sees your Downloads and the stick:
+ [ ] A new folder in C:\: a second account sees it and can write in it:
+
+Laptop
+ [ ] Two fingers on the touchpad scroll, in both sessions:
 
 Programs, in both sessions
  [ ] Edge: resize it, open its menus, minimize it and bring it back:
