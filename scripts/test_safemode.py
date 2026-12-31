@@ -677,6 +677,34 @@ class TestStartupCheck(TempDirTest):
         cmdline = "root=UUID=x ro quiet vintner.bootstorage=PARTUUID=y"
         self.assertEqual(self.check(cmdline=cmdline, processes=[self.WELCOME])[:2], (0, True))
 
+    def test_a_shutdown_from_the_logon_screen_counts(self):
+        """B445: an orderly shutdown within the ten seconds that the logon screen has to be there. Without one, with one that came again, or
+        when only the unit is stopped, the start still counts as failed."""
+        self.check()                                                          # makes the fakes
+        bin_dir = self.tmp / "bin"
+        log = self.tmp / "vintner.log"
+        (bin_dir / "vintner").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n', encoding="ascii")
+        (bin_dir / "vintner").chmod(0o755)
+        (bin_dir / "systemctl").write_text('#!/bin/sh\n[ "$1" = is-system-running ] && echo "$FAKE_STATE"\nexit 1\n', encoding="ascii")
+        # the second screen's process is another one: the number changes with every look
+        (bin_dir / "pgrep").write_text(f'#!/bin/sh\n[ -n "$FAKE_PROCS" ] || exit 1\n[ "$FAKE_PROCS" != again ] || {{ echo x >> "{self.tmp}/n"; '
+                                       f'wc -l < "{self.tmp}/n"; exit 0; }}\necho 700\n', encoding="ascii")
+        for screen, state, good in (("one", "stopping", True), ("", "stopping", False), ("again", "stopping", False), ("one", "running", False)):
+            with self.subTest(screen=screen, state=state):
+                log.unlink(missing_ok=True)
+                self.menu_start.write_text("normal -\n", encoding="ascii")
+                env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "WEX_BOOTMODE_CMDLINE": str(self.tmp / "cmdline"), "WEX_BOOTMODE_HELPER": self.fake_helper("normal"),
+                       "WEX_BOOTMODE_SETUP_STAGE": str(self.tmp / "stage"), "WEX_STARTUP_INTERVAL": "0.2", "WEX_STARTUP_STEADY": "60",
+                       "FAKE_PROCS": screen, "FAKE_STATE": state, "WEX_MENU_START": str(self.menu_start), "WEX_VINTNER": str(bin_dir / "vintner")}
+                process = subprocess.Popen(["sh", str(STARTUP_CHECK)], env=env, stdout=subprocess.PIPE, text=True)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    process.wait(1.5)
+                process.terminate()
+                out = process.communicate(timeout=10)[0]
+                self.assertEqual((process.returncode == 0, "counts as successful" in out, log.exists(), self.menu_start.exists()), (good, good, good, not good), out)
+                if good:
+                    self.assertEqual(log.read_text(encoding="ascii"), "bless\n")
+
     def test_the_failure_flag_is_gone(self):
         """GRUB's wexfailed=1 and wex_boot_pending (removed 2026-11-11) mean nothing to the check: the same verdict
         with them on the command line, and GRUB's environment is never written (a recording grub-editenv on PATH).
