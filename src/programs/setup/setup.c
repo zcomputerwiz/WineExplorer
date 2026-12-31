@@ -1157,22 +1157,39 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     return FALSE;
 }
 
+/* the rules of the time zone that is chosen in the list; the system gets it only at the end */
+static bool ChosenTimeZone(HWND hwnd, USHORT year, TIME_ZONE_INFORMATION *tzi)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION dtzi = {0};
+    int sel = (int)SendDlgItemMessageW(hwnd, IDC_TZ_COMBO, CB_GETCURSEL, 0, 0);
+    int i = (int)SendDlgItemMessageW(hwnd, IDC_TZ_COMBO, CB_GETITEMDATA, sel, 0);
+
+    if (sel < 0 || i < 0 || i >= ARRAY_SIZE(g_xp_timezones)) return false;
+    lstrcpynW(dtzi.TimeZoneKeyName, g_xp_timezones[i].key, ARRAY_SIZE(dtzi.TimeZoneKeyName));
+    return GetTimeZoneInformationForYear(year, &dtzi, tzi);
+}
+
+/* the time now, as it is in the chosen time zone */
+static void ShowDateTime(HWND hwnd)
+{
+    TIME_ZONE_INFORMATION tzi;
+    SYSTEMTIME utc, st;
+
+    GetSystemTime(&utc);
+    if (!ChosenTimeZone(hwnd, utc.wYear, &tzi) || !SystemTimeToTzSpecificLocalTime(&tzi, &utc, &st)) GetLocalTime(&st);
+    SendDlgItemMessageW(hwnd, IDC_DATEPICKER, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
+    SendDlgItemMessageW(hwnd, IDC_TIMEPICKER, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
+    g_ctx.datetime_modified = false;
+}
+
 static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
         case WM_INITDIALOG: {
             int i;
             HWND hCombo = GetDlgItem(hwnd, IDC_TZ_COMBO);
-            HWND hDate = GetDlgItem(hwnd, IDC_DATEPICKER);
-            HWND hTime = GetDlgItem(hwnd, IDC_TIMEPICKER);
-            SYSTEMTIME st;
             int sel = -1;
             const WCHAR *matched_key = NULL;
-
-            GetLocalTime(&st);
-            if (hDate) SendMessageW(hDate, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
-            if (hTime) SendMessageW(hTime, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
-            g_ctx.datetime_modified = false;
 
             SendMessageW(hCombo, CB_RESETCONTENT, 0, 0);
             for (i = 0; i < ARRAY_SIZE(g_xp_timezones); ++i) {
@@ -1215,6 +1232,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             CheckDlgButton(hwnd, IDC_AUTODAYLIGHT,
                            g_xp_timezones[sel].has_dst ? BST_CHECKED : BST_UNCHECKED);
             EnableWindow(GetDlgItem(hwnd, IDC_AUTODAYLIGHT), FALSE);
+            ShowDateTime(hwnd);
             return TRUE;
         }
         case WM_COMMAND:
@@ -1227,6 +1245,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                                        g_xp_timezones[tz_idx].has_dst ? BST_CHECKED : BST_UNCHECKED);
                     }
                 }
+                if (!g_ctx.datetime_modified) ShowDateTime(hwnd);   /* what the user has typed stays */
                 return TRUE;
             }
             break;
@@ -1253,7 +1272,8 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 if (g_ctx.datetime_modified) {
                     HWND hDate = GetDlgItem(hwnd, IDC_DATEPICKER);
                     HWND hTime = GetDlgItem(hwnd, IDC_TIMEPICKER);
-                    SYSTEMTIME stDate, stTime, stCombined, stNow;
+                    SYSTEMTIME stDate, stTime, stCombined, stNow, stNew;
+                    TIME_ZONE_INFORMATION tzi;
                     FILETIME ftNow, ftNew;
                     ULARGE_INTEGER a, b;
                     DWORD err;
@@ -1266,10 +1286,12 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                         stCombined.wMinute = stTime.wMinute;
                         stCombined.wSecond = stTime.wSecond;
                         stCombined.wMilliseconds = 0;
-                        /* Relative delta matches timedate.cpl so Wine/host zone differences cancel out. */
-                        GetLocalTime(&stNow);
-                        if (SystemTimeToFileTime(&stNow, &ftNow) &&
-                            SystemTimeToFileTime(&stCombined, &ftNew)) {
+                        /* what was typed is the time in the chosen zone, which the system does not have yet */
+                        GetSystemTime(&stNow);
+                        if (ChosenTimeZone(hwnd, stCombined.wYear, &tzi) &&
+                            TzSpecificLocalTimeToSystemTime(&tzi, &stCombined, &stNew) &&
+                            SystemTimeToFileTime(&stNow, &ftNow) &&
+                            SystemTimeToFileTime(&stNew, &ftNew)) {
                             a.LowPart = ftNow.dwLowDateTime;
                             a.HighPart = ftNow.dwHighDateTime;
                             b.LowPart = ftNew.dwLowDateTime;
@@ -1277,6 +1299,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                             err = WexTimedateSetTime(GetParent(hwnd), ((INT64)b.QuadPart - (INT64)a.QuadPart) / 10, TRUE);
                             snprintf(logmsg, sizeof(logmsg), "WexTimedateSetTime result: %lu", err);
                             LogSetup(logmsg);
+                            if (!err) g_ctx.datetime_modified = false;   /* not once more after Back and Next */
                             if (err != ERROR_SUCCESS && err != ERROR_CANCELLED) {
                                 MessageBoxA(hwnd,
                                             err == ERROR_NOT_SUPPORTED
