@@ -211,6 +211,8 @@ static DWORD map_error( DBusError *err )
         p_dbus_error_has_name( err, "org.freedesktop.NetworkManager.Settings.PermissionDenied" ) ||
         p_dbus_error_has_name( err, "org.freedesktop.NetworkManager.Settings.Connection.PermissionDenied" ))
         return ERROR_ACCESS_DENIED;
+    /* SetTime while network time is on, or a change of that is still under way */
+    if (p_dbus_error_has_name( err, "org.freedesktop.timedate1.AutomaticTimeSyncEnabled" )) return ERROR_BUSY;
     /* our root services (scripts/wexrootsvc.py): org.wineexplorer.NAME.Error.KIND, the same kinds for all */
     if (err->name && !strncmp( err->name, WEX_SERVICE_PREFIX, strlen( WEX_SERVICE_PREFIX ) ))
     {
@@ -484,18 +486,44 @@ static NTSTATUS timedate_get( void *args )
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS timedate_set_time( void *args )
+static DWORD send_set_time( const struct timedate_set_time_params *params )
 {
-    struct timedate_set_time_params *params = args;
     DBusMessage *msg;
+    DWORD err;
     dbus_int64_t usec = params->unix_usec;
     dbus_bool_t relative = params->relative, interactive = TRUE;
 
     msg = load_dbus() ? p_dbus_message_new_method_call( TD_DEST, TD_PATH, TD_IFACE, "SetTime" ) : NULL;
     if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &usec, DBUS_TYPE_BOOLEAN, &relative,
                                          DBUS_TYPE_BOOLEAN, &interactive, DBUS_TYPE_INVALID );
-    params->err = call_system( msg, NULL );
+    err = call_system( msg, NULL );
     if (msg) p_dbus_message_unref( msg );
+    return err;
+}
+
+static NTSTATUS timedate_set_ntp( void *args );
+
+/* On Windows the clock can be set while Internet time is on, and the new time stays until the next synchronization, days later.
+ * timedated refuses it, and timesyncd would correct the clock at once: so network time goes off first, and on again only
+ * when it has not reached a server yet (a computer that is not online). */
+static NTSTATUS timedate_set_time( void *args )
+{
+    struct timedate_set_time_params *params = args;
+    struct timedate_get_params before;
+    struct timedate_set_ntp_params ntp = { FALSE };
+    unsigned int i;
+
+    if ((params->err = send_set_time( params )) != ERROR_BUSY) return STATUS_SUCCESS;
+    timedate_get( &before );
+    timedate_set_ntp( &ntp );
+    if ((params->err = ntp.err)) return STATUS_SUCCESS;
+    /* its unit is being stopped, and SetTime is refused until that is done */
+    for (i = 0; i < 40 && (params->err = send_set_time( params )) == ERROR_BUSY; i++) usleep( 250000 );
+    if (params->err || !before.info.ntp_synchronized)
+    {
+        ntp.enable = TRUE;
+        timedate_set_ntp( &ntp );
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1404,7 +1432,8 @@ static NTSTATUS user_get( void *args )
     return STATUS_SUCCESS;
 }
 
-/* logind's users that have a session now (Welcome screen: "Logged on"), as "\nname\n" entries in out */
+/* logind's users that have a session now (Welcome screen: "Logged on"), as "\nname\n" entries in out. logind lists a user
+ * also after the last logoff, as "closing", for as long as a process of theirs runs, and "lingering" without any session */
 static void logged_on_users( char *out, size_t size )
 {
     DBusMessage *msg, *reply;
@@ -1420,12 +1449,18 @@ static void logged_on_users( char *out, size_t size )
         p_dbus_message_iter_recurse( &it, &arr );
         while (p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRUCT)   /* (uid, name, path) */
         {
-            const char *name;
+            const char *name, *path;
+            char state[16] = "";
+            struct prop props[] = { { "State", DBUS_TYPE_STRING, state, sizeof(state) } };
             int n;
             p_dbus_message_iter_recurse( &arr, &st );
             p_dbus_message_iter_next( &st );
             p_dbus_message_iter_get_basic( &st, &name );
-            n = snprintf( out + used, size - used, "%s\n", name );
+            p_dbus_message_iter_next( &st );
+            p_dbus_message_iter_get_basic( &st, &path );
+            get_properties( LOGIN_DEST, path, "org.freedesktop.login1.User", props, ARRAYSIZE(props) );
+            n = !state[0] || !strcmp( state, "active" ) || !strcmp( state, "online" ) ?
+                snprintf( out + used, size - used, "%s\n", name ) : 0;
             if (n > 0 && used + n < size) used += n;
             p_dbus_message_iter_next( &arr );
         }
