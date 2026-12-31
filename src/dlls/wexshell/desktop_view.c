@@ -810,6 +810,107 @@ static BOOL position_is_visible(const DESKTOP_ITEM *item)
     return PtInRect(&info.rcMonitor, middle);
 }
 
+/* the nearest place on one axis where the whole cell is on the screen, a cell of the grid with "Align to Grid" */
+static int get_whole_coordinate(int pos, int base, int cell, int low, int high)
+{
+    if (pos >= low && pos + cell <= high) return pos;
+    if (!g_desktop_view.align_to_grid) return max(low, min(pos, high - cell));
+    low = (low - base + cell - 1) / cell;
+    high = (high - base) / cell - 1;
+    return base + max(low, min((pos - base) / cell, high)) * cell;
+}
+
+/* The place next to the item's where nothing of its cell, which has the name in it, is outside the monitor or under the taskbar.
+ * FALSE: it is there already. */
+static BOOL get_whole_place(const DESKTOP_ITEM *item, POINT *pos)
+{
+    RECT work;
+
+    get_item_work(item, &work);
+    if (!g_desktop_view.host_monitors)   /* the taskbar may not have followed a change of the screen yet */
+    {
+        work.right = min(work.right, GetSystemMetrics(SM_CXSCREEN));
+        work.bottom = min(work.bottom, GetSystemMetrics(SM_CYSCREEN));
+    }
+    pos->x = get_whole_coordinate(item->pos.x, item->base.x, g_desktop_view.grid_cx, work.left, work.right);
+    pos->y = get_whole_coordinate(item->pos.y, item->base.y, g_desktop_view.grid_cy, work.top, work.bottom);
+    return pos->x != item->pos.x || pos->y != item->pos.y;
+}
+
+static void set_item_pos(DESKTOP_ITEM *item, POINT pos)
+{
+    item->pos = pos;
+    item->grid_x = (pos.x - item->base.x) / max(1, g_desktop_view.grid_cx);
+    item->grid_y = (pos.y - item->base.y) / max(1, g_desktop_view.grid_cy);
+    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+}
+
+static BOOL cell_is_free(const DESKTOP_ITEM *item, const RECT *cell)
+{
+    RECT common;
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (g_desktop_view.items[i] != item && IntersectRect(&common, cell, &g_desktop_view.items[i]->bounds)) return FALSE;
+    return TRUE;
+}
+
+static void move_item_to_free_cell(DESKTOP_ITEM *item);
+
+/* The screen, the scale or the work area has changed, or an icon was stored partly outside: it goes to the next place where it is whole,
+ * or to a free cell when somebody else is there. The stored place stays. */
+static void keep_item_whole(DESKTOP_ITEM *item)
+{
+    POINT pos;
+
+    if (!get_whole_place(item, &pos)) return;
+    item->displaced = TRUE;
+    set_item_pos(item, pos);
+    if (!cell_is_free(item, &item->bounds)) move_item_to_free_cell(item);
+}
+
+/* Icons that had to leave their place go back when it is on the screen again, as after a larger scale for a while. */
+static void restore_displaced_items(void)
+{
+    POINT grid;
+    BOOL again;
+    int i;
+
+    if (g_desktop_view.auto_arrange) return;
+    get_stored_grid(&grid);
+    do
+    {
+        again = FALSE;
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            DESKTOP_ITEM *item = g_desktop_view.items[i], there = *item;
+            WCHAR name[MAX_PATH];
+            POINT pos;
+
+            if (!item->displaced) continue;
+            item_pos_value_name(item, name, ARRAY_SIZE(name));
+            if (!name[0] || !load_place(name, &grid, &pos, &there.base)) continue;
+            set_item_pos(&there, pos);
+            if (!position_is_visible(&there) || get_whole_place(&there, &pos) || !cell_is_free(item, &there.bounds)) continue;
+            item->base = there.base;
+            set_item_pos(item, there.pos);
+            item->displaced = FALSE;
+            again = TRUE;
+        }
+    } while (again);
+
+    /* those that the user has never placed: the first free cell, which is where they were */
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        WCHAR name[MAX_PATH];
+        POINT pos;
+
+        if (!g_desktop_view.items[i]->displaced) continue;
+        item_pos_value_name(g_desktop_view.items[i], name, ARRAY_SIZE(name));
+        if (!name[0] || !load_point(name, &pos)) move_item_to_free_cell(g_desktop_view.items[i]);
+    }
+}
+
 /* The stored places of files that are not listed because their folder has not answered or is not there: nobody else may get them
  * meanwhile. */
 static RECT *get_reserved_places(const POINT *grid, int *count)
@@ -1042,6 +1143,7 @@ static void place_items(DESKTOP_ITEM **old, int old_count)
     reserved = get_reserved_places(&grid, &reserved_count);
     place_remaining_items(placed, reserved, reserved_count);
     free(reserved);
+    for (i = 0; i < count; i++) keep_item_whole(g_desktop_view.items[i]);
 
 done:
     free(places);
@@ -1554,15 +1656,18 @@ static void keep_items_visible(void)
         desktop_view_auto_arrange();
         return;
     }
+    restore_displaced_items();
     for (i = 0; i < g_desktop_view.item_count; i++)
+    {
         if (!position_is_visible(g_desktop_view.items[i])) move_item_to_free_cell(g_desktop_view.items[i]);
+        else keep_item_whole(g_desktop_view.items[i]);
+    }
     if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
 void desktop_view_on_display_change(int width, int height)
 {
     int i;
-    int max_x, max_y;
     RECT rc, view;
 
     if (!width || !height)
@@ -1585,27 +1690,18 @@ void desktop_view_on_display_change(int width, int height)
         }
     }
 
-    max_x = max(10, width - g_desktop_view.grid_cx);
-    max_y = max(10, height - g_desktop_view.grid_cy - 40);
-
     if (g_desktop_view.auto_arrange)
     {
         desktop_view_auto_arrange();
     }
     else
     {
+        restore_displaced_items();
         for (i = 0; i < g_desktop_view.item_count; i++)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[i];
-            if (g_desktop_view.host_monitors)
-            {
-                if (!position_is_visible(item)) move_item_to_free_cell(item);
-                continue;
-            }
-            if (item->pos.x > max_x || item->pos.y > max_y) item->displaced = TRUE;
-            if (item->pos.x > max_x) item->pos.x = max_x;
-            if (item->pos.y > max_y) item->pos.y = max_y;
-            update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+            if (g_desktop_view.host_monitors && !position_is_visible(item)) move_item_to_free_cell(item);
+            else keep_item_whole(item);
         }
         if (g_desktop_view.hwnd)
             InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
@@ -1877,6 +1973,13 @@ static void draw_wallpaper(HDC hdc, const RECT *view)
     }
 }
 
+/* A name is never wider than its cell, as in the list of Windows (comctl32 6), whatever the scale: a word that is too long ends with "...",
+ * and with the whole name (the selected icon) it goes on in the next line. */
+static UINT label_format(BOOL full_text)
+{
+    return DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | (full_text ? DT_EDITCONTROL : DT_END_ELLIPSIS | DT_WORD_ELLIPSIS);
+}
+
 /* Icon and label rectangles of an item; the label is as wide as its (wrapped) text */
 static void item_layout(HDC hdc, DESKTOP_ITEM *item, HFONT font, BOOL full_text, RECT *icon_rc, RECT *label_rc)
 {
@@ -1894,11 +1997,11 @@ static void item_layout(HDC hdc, DESKTOP_ITEM *item, HFONT font, BOOL full_text,
     SetRect(&avail, item->pos.x + 3, icon_rc->bottom + gap, item->pos.x + cell - 3, 0);
     avail.bottom = avail.top + 1000;
     calc = avail;
-    DrawTextW(hdc, item->display_name, -1, &calc, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextW(hdc, item->display_name, -1, &calc, DT_CALCRECT | label_format(full_text));
     lines = full_text ? 100 : 2;
     if (calc.bottom - calc.top > lines * tm.tmHeight) calc.bottom = calc.top + lines * tm.tmHeight;
     {
-        int w = calc.right - calc.left;
+        int w = min(calc.right - calc.left, avail.right - avail.left);
         label_rc->left = item->pos.x + (cell - w) / 2;
         label_rc->right = label_rc->left + w;
         label_rc->top = calc.top;
@@ -1999,7 +2102,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
         InflateRect(&back, 2, 1);
         FillRect(hdc, &back, GetSysColorBrush(focus ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
         SetTextColor(hdc, GetSysColor(COLOR_HIGHLIGHTTEXT));
-        DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        DrawTextW(hdc, item->display_name, -1, &text_rc, label_format(TRUE));
         if (focus && item->focused) DrawFocusRect(hdc, &back);
     }
     else
@@ -2013,10 +2116,10 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
         {
             OffsetRect(&shadow_rc, 1, 1);
             SetTextColor(hdc, RGB(0, 0, 0));
-            DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextW(hdc, item->display_name, -1, &shadow_rc, label_format(FALSE));
         }
         SetTextColor(hdc, color);
-        DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        DrawTextW(hdc, item->display_name, -1, &text_rc, label_format(FALSE));
     }
     SelectObject(hdc, old_font);
 }
@@ -3002,6 +3105,11 @@ static void finish_drag(BOOL placed)
             if (g_desktop_view.items[i]->selected) g_desktop_view.items[i]->displaced = FALSE;
         if (g_desktop_view.auto_arrange) insert_dropped_item(g_desktop_view.dragged_index);
         else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+        else for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            POINT pos;
+            if (g_desktop_view.items[i]->selected && get_whole_place(g_desktop_view.items[i], &pos)) set_item_pos(g_desktop_view.items[i], pos);
+        }
         save_positions();
     }
 }
