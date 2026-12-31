@@ -192,6 +192,8 @@ else
     rm -rf "$R"; mkdir -p "$R"
     "${SGIT[@]}" archive "$REV" scripts tools src installer tests docs/probe-results | tar x -C "$R" ||
         { echo "no copy of $REV for the later steps"; exit 2; }
+    mkdir -p "$R/wine"   # (the tests' own programs include some of Wine's headers)
+    "${G[@]}" --git-dir="$SHARED/modules/wine" archive "$("${SGIT[@]}" rev-parse "$REV:wine")" include | tar x -C "$R/wine" || note "no Wine headers for the later steps"
     note "the later steps read a git archive of $REV (no snapshot of it from wex-run.sh)"
 fi
 
