@@ -1718,13 +1718,18 @@ static BOOL temp_path_ok( const WCHAR *path )
     return TRUE;
 }
 
-/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists. The
- * broker never creates it (the user writes TEMP and TMP through HKCU\Environment). */
+/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists, in the Windows
+ * directory. The broker never creates it (the user writes TEMP and TMP through HKCU\Environment). An elevated program sees the
+ * user's profile and drives, but it does not unpack and start programs there: a program of the user's could change them
+ * meanwhile. Windows does use the profile's folder. */
 static BOOL temp_dir_ok( const WCHAR *path )
 {
+    WCHAR windir[MAX_PATH];
     DWORD attr;
+    UINT len;
 
     if (!path || !temp_path_ok( path )) return FALSE;
+    if (!(len = GetWindowsDirectoryW( windir, MAX_PATH )) || len >= MAX_PATH || _wcsnicmp( path, windir, len ) || path[len] != L'\\') return FALSE;
     attr = GetFileAttributesW( path );
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -1854,8 +1859,8 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
         else if ((n = GetWindowsDirectoryW( windir, MAX_PATH - 6 )) && n < MAX_PATH - 6)
         {
             lstrcatW( windir, L"\\temp" );
-            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not an existing folder (is the profile in "
-                         "ProfileList?): %ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
+            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not a folder in the Windows directory: "
+                         "%ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
             if (!(fixed = env_with_temp( env, windir )))
             {
                 err = ERROR_NOT_ENOUGH_MEMORY;
