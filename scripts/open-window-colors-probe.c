@@ -47,10 +47,8 @@ static BOOL CALLBACK show_calendar( HWND hwnd, LPARAM lparam )
     WCHAR name[64];
 
     if (!lparam) return EnumChildWindows( hwnd, show_calendar, 1 ), TRUE;
-    if (!GetClassNameW( hwnd, name, ARRAYSIZE(name) ) || wcscmp( name, MONTHCAL_CLASSW )) return TRUE;
-    show_part( hwnd, 0 );
-    if (IsWindowVisible( hwnd )) print_color( "month", SendMessageW( hwnd, MCM_GETCOLOR, MCSC_MONTHBK, 0 ) );
-    return TRUE;
+    if (!GetClassNameW( hwnd, name, ARRAYSIZE(name) ) || wcscmp( name, L"MonthCalWnd" )) return TRUE;   /* timedate.cpl's own */
+    return show_part( hwnd, 0 );
 }
 
 int main( int argc, char **argv )

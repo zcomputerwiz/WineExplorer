@@ -67,10 +67,9 @@ old_gone pane face select; new_there pane window window-text select select-text 
 # a calendar on a page of a property sheet; the colors of the first part end with its server
 ./server/wineserver -k; timeout 30 ./server/wineserver -w
 (timeout 300 ./wine "$CONTROL" timedate.cpl >"$OUT/timedate.log" 2>&1 &)
-till 120 'probe calendar | grep -q "^month"' || { echo "FAIL no Date and Time"; exit 1; }
-sleep 2; OLD=$(probe colors); probe set; sleep 2; PARTS=$(probe calendar); calendar=$(part SysMonthCal32)
+till 120 'probe calendar | grep -q "^MonthCalWnd"' || { echo "FAIL no Date and Time"; exit 1; }
+sleep 2; OLD=$(probe colors); probe set; sleep 2; PARTS=$(probe calendar); calendar=$(part MonthCalWnd)
 import -window root "$OUT/after.png"; printf '%s\n' "== calendar" "$PARTS" >>"$OUT/window.txt"
-got=$(color "$PARTS" month); [ "$got" = "$window" ] && ok "calendar: the new window color" || bad "calendar: $got, the window color is $window"
-new_there calendar window window-text
+old_gone calendar window; new_there calendar window window-text
 [ $RC = 0 ] && echo "PASS x11 open window colors, $BITS bit" || echo "FAIL x11 open window colors, $BITS bit"
 exit $RC
