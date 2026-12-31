@@ -659,17 +659,42 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
     return S_OK;
 }
 
+static void redraw_list(explorer_info *info, BOOL redraw)
+{
+    HWND list = FindWindowExW(info->view_window, NULL, L"SysListView32", NULL);
+
+    if (list) SendMessageW(list, WM_SETREDRAW, redraw, 0);
+    if (list && redraw) InvalidateRect(list, NULL, TRUE);
+}
+
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationFailed(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
 {
     IExplorerBrowserEventsImpl *This = impl_from_IExplorerBrowserEvents(iface);
     browser_navigation_state(This->info, FALSE);
+    if (This->info->view_window && This->info->pidl)   /* the old view stays */
+    {
+        apply_view_mode(This->info, This->info->view_mode);
+        redraw_list(This->info, TRUE);
+    }
     return S_OK;
 }
 
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationPending(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
 {
     IExplorerBrowserEventsImpl *This = impl_from_IExplorerBrowserEvents(iface);
+    UINT mode = browser_folder_view_mode(This->info, pidl);
+
     browser_navigation_state(This->info, TRUE);
+    /* the new view is made in the folder's own mode: else the headings of the details show for a moment. The browser puts the
+     * view that goes away into that mode too, which is not to be seen. */
+    if (mode != This->info->next_view_mode)
+    {
+        FOLDERSETTINGS fs = { mode, FWF_AUTOARRANGE };
+
+        if (This->info->view_window) redraw_list(This->info, FALSE);
+        IExplorerBrowser_SetFolderSettings(This->info->browser, &fs);
+        This->info->next_view_mode = mode;
+    }
     return S_OK;
 }
 
@@ -934,6 +959,7 @@ static void make_explorer_window(parameters_struct *params)
     fs.fFlags = FWF_AUTOARRANGE;
 
     SetRect(&rect, 0, 0, default_width, default_height);
+    info->next_view_mode = fs.ViewMode;
     IExplorerBrowser_Initialize(info->browser,info->main_window,&rect,&fs);
     IExplorerBrowser_SetOptions(info->browser,EBO_NONE);
     SetWindowLongPtrW(info->main_window,EXPLORER_INFO_INDEX,(LONG_PTR)info);
