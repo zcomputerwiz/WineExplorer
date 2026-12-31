@@ -15037,3 +15037,9 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 - `dlls/winewayland.drv/window_surface.c`: until then the compositor gets a transparent picture, so that the surface is there for the mouse and for its child surfaces.
 - `dlls/winex11.drv/bitblt.c`: until then nothing is put into the X window, which has no background.
 - As on Windows 11, but for one thing: once a window without a title bar has drawn a part, its other parts are white here; Windows goes on showing what lies behind them.
+
+## win32u, winewayland.drv: views that another process draws (BGFX-75, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/win32u/window.c`, `update_foreign_children()`: when a child window is shown or hidden, its children that belong to other processes are told (`update_window_state()`), so that their drivers show or hide what they draw there.
+- `dlls/winewayland.drv/wayland_surface.c`, `wayland_client_surface_present()`: a frame of a hidden window does not put its surface back into another process's window.
+- `dlls/winewayland.drv/wayland_pointer.c`, `window.c`, `waylanddrv.h`: a cursor that belongs to another process's child window: the window under the pointer is asked for its standard shape (`WM_WAYLAND_TELL_CURSOR`), and the outer window's process sets it when the answer comes (`WM_WAYLAND_FOREIGN_CURSOR`). Without a standard shape it is an arrow.
