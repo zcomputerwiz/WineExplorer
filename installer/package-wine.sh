@@ -454,6 +454,7 @@ install -D -m755 "$ROOT_DIR/scripts/wex-maint-wineserver.py" \
     "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-maint-wineserver"
 install -m755 "$ROOT_DIR/scripts/check-font-targets.py" "$STAGE_SESSION/usr/local/bin/wex-check-font-targets"
 install -Dm644 "$SCRIPT_DIR/wex-components.desktop" "$STAGE_SESSION/usr/share/applications/wex-components.desktop"
+install -Dm644 "$SCRIPT_DIR/wex-pc-report.desktop" "$STAGE_SESSION/usr/share/applications/wex-pc-report.desktop"
 mkdir -p "$STAGE_SESSION/etc/wineexplorer/component-licenses"
 chmod 755 "$STAGE_SESSION/usr/local/bin/"*
 chmod 755 "$STAGE_SESSION/usr/local/sbin/"*

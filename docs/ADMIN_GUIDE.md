@@ -359,8 +359,8 @@ current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
 ### 6.6 One-shot PC Diagnostic Report (`wex-pc-report`)
 
-Run `wex-pc-report` from Run or a text console as the desktop user. The installed command is
-`/usr/local/bin/wex-pc-report` (no Start menu entry). You can decline the optional `pkexec` or `sudo` prompt.
+Choose Computer Report in the Start menu's Administrative Tools, or run `wex-pc-report` in a terminal or a text console as the
+desktop user. (Run does not find it: it knows Windows programs only.) The installed command is `/usr/local/bin/wex-pc-report`. You can decline the optional `pkexec` or `sudo` prompt.
 After authentication the helper has 90 seconds to stream completed SMART, DMI, journal and other diagnostics,
 including identifiers used only for redaction. The report lists missing parts. The user's own time budget starts
 after the helper finishes. Seven timed sections cover hardware, disk reads, startup, failures, WineExplorer,

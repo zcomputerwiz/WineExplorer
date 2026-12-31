@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Desktop Entry]
+Type=Application
+Name=Computer Report
+Comment=Collect a report about this computer for finding faults, without names and numbers of yours
+Exec=/usr/local/bin/wex-pc-report
+Icon=computer
+Terminal=true
+Categories=System;
