@@ -247,6 +247,9 @@ Faults and gaps that only Wayland has do not hold the milestone (owner, 2026-12-
 | OS-126 | Menus of Edge and Notepad are composed on the processor | A faster way, behind a switch | See "Layers under Wayland" in section 9 | M to L | slow PCs | after | |
 | OS-127 | While a window is resized its content lags behind | | `ROADMAP.md`, "DWM graphics follow-ups": measure first | S, then M | sometimes | after | |
 | OS-128 | Programs get an unusual number for the keyboard layout | Right on X11 | As on X11 | S | seldom | after | BINT-91 |
+| OS-230 | Nothing can be dragged between a Windows program and a Linux one, and files and `CF_DIB` pictures cannot be copied between them (text, RTF, PNG, JPEG, GIF, SVG and TIFF can) | winex11 has all of it (`clipboard.c`, `event.c`); between Windows programs both work | `wayland_data_device.c`: the formats first (S), then drag and drop, whose callbacks are empty (L); share the conversions with winex11 | L | who uses Linux programs too, weekly | after | |
+| OS-231 | A touch screen and a pen are only a mouse for Windows programs: no `WM_POINTER` or `WM_TOUCH` | winex11 has touch | winewayland binds `wl_touch` (`wayland.c` ignores the capability) | M to L | tablets and convertibles | after | |
+| OS-232 | The compositor does not offer explicit synchronisation (`linux-drm-syncobj-v1`): with NVIDIA's own driver pictures can flicker or come late | | Needs wlroots 0.19 or later (we build with 0.18): measure on such a computer first, then plan the change of version, which also brings capture of single windows and HDR | L | computers with NVIDIA's own driver | after | |
 
 ## 8. Tests and maintenance
 
