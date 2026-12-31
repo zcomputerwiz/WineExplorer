@@ -331,7 +331,9 @@ static void switch_to( HWND hwnd )
     /* Keep the shell's queue when detaching: Wine creates a fresh queue for
      * the first argument, dropping its active window and input timestamp. */
     attached = thread && thread != self && AttachThreadInput( thread, self, TRUE );
-    if (IsIconic( hwnd )) ShowWindow( hwnd, SW_RESTORE );
+    /* ShowWindow would wait for a program that does not answer, and the desktop with it. The empty message comes after the first one:
+     * the window is up when it is answered, and it can have the keyboard below. */
+    if (IsIconic( hwnd ) && ShowWindowAsync( hwnd, SW_RESTORE )) SendMessageTimeoutW( hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 500, NULL );
     hwnd = GetLastActivePopup( hwnd );
     activated = SetForegroundWindow( hwnd );
     if (attached) AttachThreadInput( thread, self, FALSE );

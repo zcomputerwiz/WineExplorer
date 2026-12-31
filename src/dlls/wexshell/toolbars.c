@@ -190,12 +190,12 @@ void show_desktop_toggle(void)
     EnumWindows(enum_windows_for_minimize, (LPARAM)&data);
     if (data.any_restored && !g_all_minimized)
     {
-        for (i = 0; i < data.count; i++) if (!IsIconic(data.windows[i])) ShowWindow(data.windows[i], SW_MINIMIZE);
+        for (i = 0; i < data.count; i++) if (!IsIconic(data.windows[i])) ShowWindowAsync(data.windows[i], SW_MINIMIZE);
         g_all_minimized = TRUE;
     }
     else
     {
-        for (i = 0; i < data.count; i++) if (IsIconic(data.windows[i])) ShowWindow(data.windows[i], SW_RESTORE);
+        for (i = 0; i < data.count; i++) if (IsIconic(data.windows[i])) ShowWindowAsync(data.windows[i], SW_RESTORE);
         g_all_minimized = FALSE;
     }
 }

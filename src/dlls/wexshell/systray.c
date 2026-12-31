@@ -2146,6 +2146,16 @@ static void tile_windows( const RECT *work, const HWND *windows, int count, BOOL
     }
 }
 
+/* the windows of a group's button, from its menu */
+void tray_arrange_group( const HWND *windows, int count, BOOL cascade, BOOL horizontal )
+{
+    MONITORINFO info = { sizeof(info) };
+
+    if (!count || !GetMonitorInfoW( MonitorFromWindow( windows[0], MONITOR_DEFAULTTOPRIMARY ), &info )) return;
+    if (cascade) cascade_windows( &info.rcWork, windows, count );
+    else tile_windows( &info.rcWork, windows, count, horizontal );
+}
+
 static void undo_save( UINT label_id, const HWND *windows, int count, BOOL is_minimize_all )
 {
     int i;

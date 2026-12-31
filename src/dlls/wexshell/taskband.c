@@ -42,6 +42,7 @@
 #include "module.h"
 #include "path_job.h"
 extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
+extern void tray_arrange_group(const HWND *windows, int count, BOOL cascade, BOOL horizontal);
 
 
 #define TASKBAND_CLASS L"MSTaskListWClass"
@@ -802,7 +803,7 @@ static void show_task_context_menu(HWND hwnd, TASK_ITEM *item, POINT pt)
         PostMessageW(item->target_hwnd, WM_SYSCOMMAND, SC_SIZE, 0);
         break;
     case IDM_TASK_MINIMIZE:
-        ShowWindow(item->target_hwnd, SW_MINIMIZE);
+        ShowWindowAsync(item->target_hwnd, SW_MINIMIZE);
         break;
     case IDM_TASK_MAXIMIZE:
         SetForegroundWindow(item->target_hwnd);
@@ -821,18 +822,19 @@ static void show_task_context_menu(HWND hwnd, TASK_ITEM *item, POINT pt)
     taskband_sync_windows();
 }
 
-/* a click on a window's button: minimize it when it is the active one, else bring it up */
+/* A click on a window's button: minimize it when it is the active one, else bring it up. Here and in the menus never with ShowWindow:
+ * it waits for the program, and one that does not answer would stop the taskbar and the desktop with it. */
 static void click_task(TASK_ITEM *item)
 {
     HWND fg = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
 
     if ((item->target_hwnd == fg || item->active) && !IsIconic(item->target_hwnd))
-        ShowWindow(item->target_hwnd, SW_MINIMIZE);
+        ShowWindowAsync(item->target_hwnd, SW_MINIMIZE);
     else
     {
         HWND target = GetLastActivePopup(item->target_hwnd);
         if (!IsWindowVisible(target)) target = item->target_hwnd;
-        if (IsIconic(item->target_hwnd)) ShowWindow(item->target_hwnd, SW_RESTORE);
+        if (IsIconic(item->target_hwnd)) ShowWindowAsync(item->target_hwnd, SW_RESTORE);
         /* Preserve maximized placement and the active owned dialog. Showing
          * an already visible parent normally activates it first, hiding real
          * QTerminal's Exit confirmation behind its own main window. */
@@ -892,7 +894,7 @@ static void show_group_list(HWND hwnd, TASK_ITEM *group)
     if (cmd && cmd <= n)
     {
         member = members[cmd - 1];
-        if (IsIconic(member->target_hwnd)) ShowWindow(member->target_hwnd, SW_RESTORE);
+        if (IsIconic(member->target_hwnd)) ShowWindowAsync(member->target_hwnd, SW_RESTORE);
         SetForegroundWindow(member->target_hwnd);
     }
 }
@@ -929,16 +931,14 @@ static void show_group_menu(HWND hwnd, TASK_ITEM *group, POINT pt)
     switch (cmd)
     {
     case IDM_GROUP_CASCADE:
-        for (i = 0; i < n; i++) if (IsIconic(windows[i])) ShowWindow(windows[i], SW_RESTORE);
-        CascadeWindows(NULL, 0, NULL, n, windows);
+        tray_arrange_group(windows, n, TRUE, FALSE);
         break;
     case IDM_GROUP_TILE_H:
     case IDM_GROUP_TILE_V:
-        for (i = 0; i < n; i++) if (IsIconic(windows[i])) ShowWindow(windows[i], SW_RESTORE);
-        TileWindows(NULL, cmd == IDM_GROUP_TILE_H ? MDITILE_HORIZONTAL : MDITILE_VERTICAL, NULL, n, windows);
+        tray_arrange_group(windows, n, FALSE, cmd == IDM_GROUP_TILE_H);
         break;
     case IDM_GROUP_MINIMIZE:
-        for (i = 0; i < n; i++) ShowWindow(windows[i], SW_MINIMIZE);
+        for (i = 0; i < n; i++) ShowWindowAsync(windows[i], SW_MINIMIZE);
         break;
     case IDM_GROUP_CLOSE:
         for (i = 0; i < n; i++) PostMessageW(windows[i], WM_CLOSE, 0, 0);
