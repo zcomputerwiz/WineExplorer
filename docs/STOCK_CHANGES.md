@@ -14751,3 +14751,10 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 ## server: the frame of a Linux window is hit in its middle too (BGFX-70, 2026-12-31, Wine branch `claude/first-install-findings`)
 
 - `server/window.c`, `is_point_in_window()`: a point in the client area of a window with the property `__wine_wayland_native_host` is in the window, although its region has a hole there (`is_native_window_frame()`, asked only when the region says no).
+
+## user32, win32u, taskmgr: a program that hangs does not hold up the one that switches to it (BGFX-72, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/user32/win.c`, `SwitchToThisWindow()`: `NtUserShowWindowAsync()`, and `SWP_ASYNCWINDOWPOS` for the raise.
+- `programs/taskmgr/applpage.c`: Minimize, Maximize and Bring To Front likewise.
+- `dlls/win32u/message.c`, `process_mouse_message()`: a click also activates a window that is its thread's active one already when it is not the foreground window.
+- `dlls/win32u/input.c`, `set_active_window()`: such a window gets `WM_NCACTIVATE` when it comes to the front, since its title bar was drawn as an inactive one's.
