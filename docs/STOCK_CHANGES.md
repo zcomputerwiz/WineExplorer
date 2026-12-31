@@ -14737,3 +14737,8 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 ## win32u: application commands that nobody took (BGFX-59, 2026-12-31, Wine branch `claude/first-install-findings`)
 
 - `dlls/win32u/defwnd.c`, `WM_APPCOMMAND` of a window without a parent: when no `WH_SHELL` hook takes it, the registered hook window gets "SHELLHOOK" with `HSHELL_APPCOMMAND` and the message's lparam, as `RegisterShellHookWindow()` documents.
+
+## mountmgr.sys: a CD drive without a disc is not read (BGFX-66, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/mountmgr.sys/unixlib.c`, `check_device_access()`: on Linux `CDROM_DRIVE_STATUS`, `STATUS_NO_MEDIA_IN_DEVICE` when there is no disc; other devices do not know the request and go on as before.
+- `dlls/mountmgr.sys/device.c`, `get_volume_device_info()`: then the volume has no file system, as for `ERROR_NOT_READY` from the table of contents.
