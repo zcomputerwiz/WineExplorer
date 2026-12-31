@@ -391,6 +391,10 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   record during an update. `wex-busy-server.py now PID` (root) records any wineserver at once, also in the lab, and
   `wex-busy-server.py resolve FILE ROOT wine/include/wine/server_protocol.h` puts the names in.
 * `scripts/vmtest.py` provides `start`, `stop`, `shutdown`, `shot`, `key`, `type`, `click`, `doubleclick`, `drag`, `clicktext`, `wait` and `sh` subcommands. It controls real VMs and disks; inspect its current source for exact arguments, disk locations, shutdown semantics and dependencies before use. `scripts/open_assets.py`, setup scripts, remaining `test_*`, `check-*`, `sysrun_*`, `wayland-pointer-move.c`, `reg-acl-probe.c` and other tools have not yet been individually verified in this catalog.
+* A virtual machine with an accelerated card (virgl): `VMTEST_QEMU_EXTRA="-vga none -device virtio-vga-gl -display egl-headless,rendernode=/dev/dri/renderD128"`
+  on wexbuild2. The arithmetic is done by llvmpipe, but Xorg has glamor, DRI3 and a provider, wexcomp runs its GL renderer, and Edge and
+  Copilot take the paths of a real computer: use it for faults that the machines with `-vga std` do not show. `vmtest.py shot` and `text` do
+  not work with it once Linux has the card (`screendump: no surface`): take pictures inside (`grim`), and use the serial console.
 
 ### wexbuild `/root`: snapshot reference
 
