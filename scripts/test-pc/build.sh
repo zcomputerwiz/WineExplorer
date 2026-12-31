@@ -10,3 +10,4 @@ L="-ldwmapi -ld3d11 -ldxgi -ldcomp -lshlwapi -lole32 -luuid -luser32 -lgdi32 -ls
 x86_64-w64-mingw32-g++ -O2 -Wall -municode -mwindows -static -s -o "$O/measure.exe" "$S/measure.cpp" $L
 x86_64-w64-mingw32-g++ -O2 -municode -mwindows -static -s -o "$O/frame-cost.exe" "${PROBE:-$S/../frame-cost-probe.cpp}" $L
 sed 's/\r*$/\r/' "$S/README.txt" > "$O/README.txt"
+tr -d '\r' <"$S/collect.sh" >"$O/collect.sh"   # logs of a computer that does not start: from the install stick's debug shell

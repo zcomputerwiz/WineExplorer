@@ -651,10 +651,10 @@ MACHINEREG
     machine_wine_wait
     rm -f "$MACHINE_DEFAULTS_REG"
 fi
-if [ -f /usr/share/applications/wex-components.desktop ]; then
-    put_machine_file /usr/share/applications/wex-components.desktop \
-        "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools/Windows Components.desktop"
-fi
+for entry in "wex-components:Windows Components" "wex-pc-report:Computer Report"; do
+    [ ! -f "/usr/share/applications/${entry%%:*}.desktop" ] || put_machine_file "/usr/share/applications/${entry%%:*}.desktop" \
+        "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools/${entry#*:}.desktop"
+done
 
 # 2. Ensure ownership, permissions and POSIX default ACLs on machine root. This also migrates an existing
 # root:sudo machine root (setup --update): everything below the root is made root:$MACHINE_GROUP, files that a
