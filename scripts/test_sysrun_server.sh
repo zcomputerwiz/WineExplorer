@@ -6909,7 +6909,7 @@ el_cmd()   # name user arguments-of-cmd.exe: run "cmd.exe /c <arguments>" elevat
 as_wine()   # user args: a Wine program of a user's own (limited) session, output to stdout
 {
     local u="$1"; shift
-    wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
+    wine_as "$u" "$@" 2>/dev/null | stdbuf -oL tr -d '\r'   # each line at once: a caller may wait for one
 }
 
 # hold_swap USER LINK DIR REPLACE: while linksprobe.exe's "hold" has LINK open, USER puts a file of the same name there (REPLACE=1), or
