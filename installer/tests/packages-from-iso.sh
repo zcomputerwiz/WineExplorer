@@ -17,6 +17,9 @@ W=$(mktemp -d /var/tmp/wex-packages.XXXXXX); mkdir "$W/iso" "$W/fs"
 trap 'umount "$W/fs" 2>/dev/null; umount "$W/iso" 2>/dev/null; rm -rf --one-file-system "$W"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 mount -o loop,ro "$ISO" "$W/iso" && mount -o loop,ro "$W/iso/live/filesystem.squashfs" "$W/fs" || fail "cannot read $ISO"
+# a bit that flips on the way from the build is in no other check (squashfs has no checksums; a kernel or a font would go unnoticed).
+# Not all files of the list: xorriso changes GRUB's boot image afterwards
+( cd "$W/iso" && grep -F " ./live/" sha256sum.txt | sha256sum --quiet -c ) || fail "the image is damaged: not what its build made"
 P=(wineexplorer wineexplorer-session wexcomp)
 mkdir -p "$OUT" || exit 1
 changed=$(dpkg --root="$W/fs" --admindir="$W/fs/var/lib/dpkg" --verify "${P[@]}") || true
