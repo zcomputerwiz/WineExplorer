@@ -28,7 +28,9 @@
 #include "setuplog.h"
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/reboot.h>
 #include <sys/sendfile.h>
 #include <sys/xattr.h>
 #include <sys/statvfs.h>
@@ -55,6 +57,22 @@
 #ifndef VINTNER_STEP   /* a test has its own */
 #define VINTNER_STEP "/setup/install-vintner.sh"
 #endif
+
+/* The screens before a restart ask the user to take the CD or stick out, and sh, reboot and the program with which systemd
+ * shuts down are on it: "Failed to execute shutdown binary", and the computer stood still. So Setup is wholly in memory
+ * from then on and restarts the computer itself; nothing runs that would have to be ended, and the disks are unmounted. */
+static void keep_in_memory(void)
+{
+    if (mlockall(MCL_CURRENT | MCL_FUTURE)) perror("mlockall");
+}
+
+static void restart_computer(void)
+{
+    sync();
+    system("eject -p -m /dev/cdrom 2>/dev/null || true");   /* does nothing when the medium is out already */
+    reboot(RB_AUTOBOOT);
+    system("reboot || systemctl reboot || true");
+}
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
@@ -1232,9 +1250,9 @@ SetupStage screen_partition(SetupState *state)
                 "To install again from the beginning, restart from the CD or USB stick and",
                 "choose \"Install Debian with WineExplorer\".",
             };
+            keep_in_memory();
             screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
-            sync();
-            system("reboot || systemctl reboot || true");
+            restart_computer();
             return STAGE_QUIT;
         }
 
@@ -2723,6 +2741,11 @@ static void screen_mok_missed(void)
 
 SetupStage screen_reboot(SetupState *state)
 {
+    setup_log_continue_in(NULL);   /* the open log would keep the partition busy */
+    sync();
+    system("umount -R /target 2>/dev/null || true");
+    keep_in_memory();
+
 show_password:
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
@@ -2811,11 +2834,6 @@ show_password:
         wex_secure_zero(state->mok_password, sizeof(state->mok_password));
     }
 
-    setup_log_continue_in(NULL);   /* the open log would keep the partition busy */
-    sync();
-    system("umount -R /target 2>/dev/null || true");
-    system("eject /dev/cdrom 2>/dev/null || true");
-    system("reboot || systemctl reboot || true");
-
+    restart_computer();
     return STAGE_QUIT;
 }
