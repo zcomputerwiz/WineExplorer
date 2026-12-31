@@ -64,10 +64,10 @@ fresh()
 {
     local owner=$1
     rm -rf "$M" "$OUTSIDE" "$T/state"
-    mkdir -p "$M/drive_c/users" "$OUTSIDE/AppData/Local"
+    mkdir -p "$M/drive_c/users" "$M/drive_c/windows/temp" "$OUTSIDE/AppData/Local"
     chown "root:$GROUP" "$M"
     chown -R "$owner:$GROUP" "$M/drive_c"
-    chmod 2775 "$M" "$M/drive_c" "$M/drive_c/users"
+    chmod 2775 "$M" "$M/drive_c" "$M/drive_c/users" "$M/drive_c/windows" "$M/drive_c/windows/temp"
     if command -v setfacl >/dev/null; then
         setfacl -R -m "g:$GROUP:rwx,d:u::rwx,d:g::rwx,d:g:$GROUP:rwx,d:o::r-x" "$M/drive_c"
     fi
@@ -94,6 +94,9 @@ for owner in root "$ADMINS"; do
         [ ! -s "$T/out" ] || fail "something was said about a good machine root"
     done
     runuser -u "$USR" -- mkdir "$M/drive_c/users/bob/AppData/Local/Temp/x" 2>/dev/null && fail "a user can write the folder"
+    [ "$(stat -c '%F %U' "$M/drive_c/windows/temp/bob")" = "symbolic link root" ] &&
+        [ "$(readlink -f "$M/drive_c/windows/temp/bob")" = "$(readlink -f "$M/drive_c/users/bob/AppData/Local/Temp")" ] || fail "the second name of the folder"
+    runuser -u "$USR" -- ls "$M/drive_c/windows/temp/bob/" >/dev/null 2>&1 && fail "another account looks in by the second name"
     ok "the folders are made like their neighbours, owner $owner"
     before=$(state "$M")
     run || fail "the second run"
@@ -139,6 +142,18 @@ for ((i = 0; i < ${#steps[@]}; i++)); do
     done
     ok "${steps[i]}: a link, a dangling link, a file, a pipe, a user's folder, a folder others may write: said, and nothing touched"
 done
+
+# what has the place of the second name stays as it is, and is said
+for kind in link file folder; do
+    fresh root
+    path="$M/drive_c/windows/temp/bob"
+    case $kind in link) ln -s "$OUTSIDE" "$path" ;; file) echo text > "$path" ;; folder) install -d -m 755 -o "$USR" "$path" ;; esac
+    before=$(state "$M/drive_c/windows"; state "$OUTSIDE")
+    run bob || fail "the second name is a $kind: the registration failed"
+    grep -q "no temporary folder for bob: $path is not the link" "$T/out" || fail "the second name is a $kind: nothing was said"
+    [ "$before" = "$(state "$M/drive_c/windows"; state "$OUTSIDE")" ] || fail "the second name is a $kind: something was changed"
+done
+ok "the second name: another link, a file, a folder: said, and nothing touched"
 
 # one account's bad folder does not keep the other's from being made
 fresh root
