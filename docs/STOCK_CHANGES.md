@@ -14662,3 +14662,9 @@ time. Both wait for an event now.
 Checked in the lab, old and new: 20.0 and 0.0 wake-ups a second; a stand-in for BlueZ (radio, a device that comes and goes, the service started again, the bus gone: both processes stay); a virtual
 Xbox controller by uinput (found, served, gone again), also with access to its file three seconds late and without `/dev/input` before it. `measure.exe` (`scripts/test-pc`) shows the wake-ups of each
 process on a real computer.
+
+## mountmgr.sys: drive letters on an installed system (BGFX-54, 2026-12-30)
+
+`unixlib.c`: `get_user_prefix()`. In a user's session of an installed system `winedevice.exe` runs with the machine's prefix, whose `dosdevices` belongs to root. All links but those of C: and Z: are
+looked for and made in `~/.wine/dosdevices` then, where the user's programs look for them. `add_drive()` (stock Wine) searched again for ever when `symlink()` failed; now only
+when the name was taken meanwhile. Left (OS-228): programs with administrator rights use the machine's links, so they see no letter for a stick or a second disk, and session 0 has none.
