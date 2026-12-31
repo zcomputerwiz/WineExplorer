@@ -62,19 +62,36 @@ static LRESULT CALLBACK dtp_subclass_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
     return DefSubclassProc(hwnd, uMsg, wParam, lParam);
 }
 
+/* the month and the year above the calendar */
+static void show_month(HWND hwnd, const SYSTEMTIME *time)
+{
+    WCHAR name[80];
+    UINT i;
+
+    if (!SendDlgItemMessageW(hwnd, IDC_MONTH, CB_GETCOUNT, 0, 0))
+    {
+        for (i = 0; i < 12; i++)
+            if (GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SMONTHNAME1 + i, name, ARRAY_SIZE(name)))
+                SendDlgItemMessageW(hwnd, IDC_MONTH, CB_ADDSTRING, 0, (LPARAM)name);
+        SendDlgItemMessageW(hwnd, IDC_YEAR, EM_LIMITTEXT, 4, 0);
+        SendDlgItemMessageW(hwnd, IDC_YEAR_UPDOWN, UDM_SETRANGE32, 1980, 2099);
+    }
+    SendDlgItemMessageW(hwnd, IDC_MONTH, CB_SETCURSEL, time->wMonth - 1, 0);
+    if (GetDlgItemInt(hwnd, IDC_YEAR, NULL, FALSE) != time->wYear) SendDlgItemMessageW(hwnd, IDC_YEAR_UPDOWN, UDM_SETPOS32, 0, time->wYear);
+}
+
 INT_PTR CALLBACK dateandtime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        HWND hCal = GetDlgItem(hwnd, IDC_MONTHCAL);
         HWND hDtp = GetDlgItem(hwnd, IDC_TIME_EDIT);
 
         GetLocalTime(&g_selected_time);
         g_time_modified = FALSE;
 
-        SendMessageW(hCal, MCM_SETCURSEL, 0, (LPARAM)&g_selected_time);
+        show_month(hwnd, &g_selected_time);   /* the calendar begins with today */
 
         if (hDtp)
         {
@@ -104,33 +121,46 @@ INT_PTR CALLBACK dateandtime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         break;
 
     case WM_TIMECHANGE:
-    {
-        HWND hCal = GetDlgItem(hwnd, IDC_MONTHCAL);
-        SYSTEMTIME cur;
-        GetLocalTime(&cur);
-        if (hCal)
-        {
-            SendMessageW(hCal, MCM_SETTODAY, 0, (LPARAM)&cur);
-            InvalidateRect(hCal, NULL, TRUE);
-        }
+        if (!g_time_modified) SendDlgItemMessageW(hwnd, IDC_MONTHCAL, MCCM_RESET, 0, 0);
         break;
-    }
+
+    case WM_COMMAND:
+        if (wparam == MAKEWPARAM(IDC_MONTH, CBN_SELCHANGE))
+            SendDlgItemMessageW(hwnd, IDC_MONTHCAL, MCCM_SETDATE,
+                                MAKEWPARAM(-1, SendDlgItemMessageW(hwnd, IDC_MONTH, CB_GETCURSEL, 0, 0) + 1), MAKELPARAM(-1, 0));
+        else if (wparam == MAKEWPARAM(IDC_YEAR, EN_CHANGE))   /* typed, or by the arrows */
+        {
+            UINT year = GetDlgItemInt(hwnd, IDC_YEAR, NULL, FALSE);
+            if (year >= 1980 && year <= 2099)
+                SendDlgItemMessageW(hwnd, IDC_MONTHCAL, MCCM_SETDATE, MAKEWPARAM(-1, -1), MAKELPARAM(year, 0));
+        }
+        else if (wparam == MAKEWPARAM(IDC_YEAR, EN_KILLFOCUS)) show_month(hwnd, &g_selected_time);
+        break;
 
     case WM_NOTIFY:
     {
         NMHDR *nmhdr = (NMHDR *)lparam;
         if (!nmhdr) break;
 
-        if (nmhdr->code == MCN_SELCHANGE)
+        if (nmhdr->idFrom == IDC_MONTHCAL && nmhdr->code == MCCN_AUTOUPDATE)   /* today: at the start, at midnight */
         {
-            NMSELCHANGE *sc = (NMSELCHANGE *)lparam;
-            if (sc->stSelStart.wYear != g_selected_time.wYear ||
-                sc->stSelStart.wMonth != g_selected_time.wMonth ||
-                sc->stSelStart.wDay != g_selected_time.wDay)
+            const SYSTEMTIME *today = &((NMMCCAUTOUPDATE *)lparam)->SystemTime;
+
+            g_selected_time.wYear = today->wYear;
+            g_selected_time.wMonth = today->wMonth;
+            g_selected_time.wDay = today->wDay;
+            show_month(hwnd, today);
+        }
+        else if (nmhdr->idFrom == IDC_MONTHCAL && nmhdr->code == MCCN_SELCHANGE)
+        {
+            NMMCCSELCHANGE *sc = (NMMCCSELCHANGE *)lparam;
+            if (sc->NewYear != g_selected_time.wYear ||
+                sc->NewMonth != g_selected_time.wMonth ||
+                sc->NewDay != g_selected_time.wDay)
             {
-                g_selected_time.wYear = sc->stSelStart.wYear;
-                g_selected_time.wMonth = sc->stSelStart.wMonth;
-                g_selected_time.wDay = sc->stSelStart.wDay;
+                g_selected_time.wYear = sc->NewYear;
+                g_selected_time.wMonth = sc->NewMonth;
+                g_selected_time.wDay = sc->NewDay;
                 g_time_modified = TRUE;
                 SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             }
@@ -167,7 +197,7 @@ INT_PTR CALLBACK dateandtime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                 return TRUE;
             }
 
-            if (hCal && SendMessageW(hCal, MCM_GETCURSEL, 0, (LPARAM)&cur_st))
+            if (hCal && SendMessageW(hCal, MCCM_GETDATE, (WPARAM)&cur_st, 0))
             {
                 g_selected_time.wYear = cur_st.wYear;
                 g_selected_time.wMonth = cur_st.wMonth;
@@ -209,11 +239,7 @@ INT_PTR CALLBACK dateandtime_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                 }
             }
 
-            if (hCal)
-            {
-                SendMessageW(hCal, MCM_SETTODAY, 0, (LPARAM)&g_selected_time);
-                InvalidateRect(hCal, NULL, TRUE);
-            }
+            if (hCal) SendMessageW(hCal, MCCM_RESET, 0, 0);
 
             SendMessageTimeoutW(HWND_BROADCAST, WM_TIMECHANGE, 0, 0, SMTO_ABORTIFHUNG, 1000, NULL);
 

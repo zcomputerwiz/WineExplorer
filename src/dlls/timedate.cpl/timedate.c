@@ -97,6 +97,7 @@ LONG CALLBACK CPlApplet(HWND hwnd, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
     {
     case CPL_INIT:
         clock_register_class(g_hInstance);
+        RegisterMonthCalControl(g_hInstance);
         return TRUE;
 
     case CPL_GETCOUNT:
@@ -132,6 +133,7 @@ LONG CALLBACK CPlApplet(HWND hwnd, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
 
     case CPL_STOP:
         clock_unregister_class(g_hInstance);
+        UnregisterMonthCalControl(g_hInstance);
         return TRUE;
 
     case CPL_EXIT:
