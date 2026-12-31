@@ -33,6 +33,7 @@ advanced=${WEX_ADVANCED_OPTIONS:-/usr/local/sbin/wex-advanced-options}
 limit=${WEX_STARTUP_TIMEOUT:-900}
 interval=${WEX_STARTUP_INTERVAL:-2}
 steady=${WEX_STARTUP_STEADY:-10}   # how long the same logon screen has to be there
+vintner=${WEX_VINTNER:-/usr/sbin/vintner}
 # (longer than the greeter's own waits, in which nothing runs: up to a minute for a Wine server to end, twice)
 quiet_limit=${WEX_STARTUP_QUIET:-180}
 hard_limit=${WEX_STARTUP_HARD_LIMIT:-7200}
@@ -83,6 +84,7 @@ setup_screen() {
 # process has been there for a while: one that crashes and is started again and again is no logon screen.
 seen=             # the logon screen's processes, and since when one of them is there
 seen_at=0
+screens=0         # how many came: a second one is there because the first ended
 logon_screen() {
     if pids=$(pgrep -u lightdm -f '^([^ ]*[\/])?logonui\.exe( |$)' 2>/dev/null); then
         found="the Welcome screen"
@@ -97,7 +99,7 @@ logon_screen() {
         # shellcheck disable=SC2086,SC2116  # one line of them
         case " $(echo $pids) " in *" $pid "*) same=1 ;; esac
     done
-    [ -n "$same" ] || { seen=$pids; seen_at=$waited; }
+    [ -n "$same" ] || { seen=$pids; seen_at=$waited; screens=$((screens + 1)); }
     up_at=$seen_at
     [ $((waited - seen_at)) -ge "$steady" ]
 }
@@ -174,6 +176,25 @@ before=           # the last list, and when it was made
 sampled=0
 clock=$(uptime_seconds)
 up_at=
+
+# Whoever turns the computer off or restarts it from a logon screen that has only just come did not fail to start it (B445). The shutdown
+# ends this script, and boot-complete.target is not reached any more: Vintner Boot is told here. A start without a logon screen still
+# counts as failed, and so does one whose logon screen has already ended once.
+shut_down() {
+    trap '' TERM
+    [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] || exit 143
+    [ -n "$seen" ] || logon_screen || :
+    if [ -z "$seen" ] || [ "$screens" -ne 1 ]; then
+        echo "the computer is shut down before the logon screen was up: this start counts as failed"
+        exit 143
+    fi
+    echo "the computer is shut down from the logon screen: this start counts as successful"
+    rm -f "$menu_start"
+    [ ! -x "$vintner" ] || "$vintner" bless || echo "Vintner Boot could not mark the start good"
+    exit 0
+}
+trap shut_down TERM
+
 until setup_screen || graphical_session || logon_screen; do
     if [ "$waited" -ge "$hard_limit" ]; then
         echo "the logon screen did not come up within $hard_limit seconds, though the start was still busy: it counts as failed"
