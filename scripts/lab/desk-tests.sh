@@ -126,7 +126,10 @@ one() {   # NAME SECONDS SCRIPT VARIABLES
     local n=$1 limit=$(($2 * 4)) script=$3 pfx=$OUT/$1.pfx t=$SECONDS rc
     [ $limit -ge 900 ] || limit=900
     eval "set -- $4"   # the map's own words: NAME="a b" stays one
-    unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone \
+    # a screen of its own: an X server that chose its number itself (-displayfd) has no lock file, so a compositor beside it takes
+    # the same number and removes the socket when it ends
+    mkdir -p -m 1777 /tmp/.X11-unix
+    unshare -nm --propagation private bash -c 'ip link set lo up && mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix || exit 97; exec "$@"' alone \
         env -u DISPLAY -u WAYLAND_DISPLAY W="$W" OUT="$OUT/$n" WINEPREFIX="$pfx" "$@" \
         timeout -k 30 $limit bash "$SRC/scripts/wexbuild-root/$script" > "$OUT/$n.log" 2>&1 < /dev/null
     rc=$?
