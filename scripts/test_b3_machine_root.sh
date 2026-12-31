@@ -303,6 +303,24 @@ if run_setup2 --update >/tmp/b3-img-$$.log 2>&1; then fail "a deleted user's Pro
 grep -q "every program trusts what is in it" /tmp/b3-img-$$.log || fail "the refusal of a deleted user's folder has the wrong reason"
 chown root "$PD/Microsoft"; rm -r "$PD/OfTheUser" "$PD/Open" "$FIX2/drive_c/windows/locked.key"
 echo "b3_files_of_the_installations_account_are_taken_back=PASS"
+# OS-228: the folders that users make in the root of drive C. An update leaves them alone, with a second name outside too; what it cannot
+# trust on the way there stops it
+SC="$FIX2/shared/dosdevices/c:"
+[ "$(stat -c '%a %G' "$SC")" = "1777 $GROUP2" ] || fail "the shared drive C is $(stat -c '%a %G' "$SC")"
+echo other > "$FIX2-outside"; chown "$OUT_USER" "$FIX2-outside"
+runuser -u "$DESKTOP_USER" -- mkdir -p "$SC/OfTheUser/sub"; runuser -u "$DESKTOP_USER" -- sh -c "echo x > '$SC/OfTheUser/file'"
+ln "$FIX2-outside" "$SC/OfTheUser/second"
+runuser -u "$OUT_USER" -- sh -c "echo y >> '$SC/OfTheUser/file' && echo z > '$SC/OfTheUser/sub/new'" || fail "another account cannot write in a folder of C:"
+runuser -u "$OUT_USER" -- rmdir "$SC/OfTheUser" 2>/dev/null && fail "another account removed a folder of C:"
+runuser -u "$OUT_USER" -- mv "$SC/OfTheUser" "$SC/Mine" 2>/dev/null && fail "another account renamed a folder of C:"
+BEFORE="$(find "$SC" -mindepth 1 -printf '%P %U %G %m %n\n' | sort)"
+run_setup2 --update >/tmp/b3-sc-$$.log 2>&1 || { cat /tmp/b3-sc-$$.log; fail "an update with a user's folder in the root of C: failed"; }
+[ "$(find "$SC" -mindepth 1 -printf '%P %U %G %m %n\n' | sort)" = "$BEFORE" ] || fail "an update changed a user's folder in the root of C:"
+rm -rf "$SC/OfTheUser" "$FIX2-outside"
+mv "$FIX2/shared" "$FIX2-shared"; ln -s "$FIX2-shared" "$FIX2/shared"
+run_setup2 --update >/tmp/b3-sc-$$.log 2>&1 && fail "an update followed a link in the place of the shared drive C"
+rm "$FIX2/shared"; mv "$FIX2-shared" "$FIX2/shared"; rm -f /tmp/b3-sc-$$.log
+echo "b3_users_folders_in_the_root_of_drive_c=PASS"
 # the cause: the first setup promotes the template prefix, which belongs to the account the installation runs as
 FIX3="/tmp/disposable-promote-$$"; SK3="$FIX3-skel"
 mkdir -p "$SK3/drive_c/windows/system32" "$SK3/drive_c/Program Files" "$SK3/drive_c/Program Files (x86)" \
