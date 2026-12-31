@@ -7,6 +7,7 @@
 #endif
 #include "config.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -576,7 +577,7 @@ static NTSTATUS wayland_start(void *args)
     if (!manager || !inventory || !native_socket[0]) goto failed;
     memset(&replay,0,sizeof(replay));
     send_shell_keys();
-    if (pipe(wake_pipe)) { wake_pipe[0] = wake_pipe[1] = -1; params->err = ERROR_NOT_ENOUGH_MEMORY; goto failed; }
+    if (pipe2(wake_pipe,O_CLOEXEC|O_NONBLOCK)) { wake_pipe[0] = wake_pipe[1] = -1; params->err = ERROR_NOT_ENOUGH_MEMORY; goto failed; }
     if (pthread_create(&reader,NULL,read_events,NULL)) { params->err = ERROR_NOT_ENOUGH_MEMORY; goto failed; }
     reader_started = TRUE;
     params->err = ERROR_SUCCESS;

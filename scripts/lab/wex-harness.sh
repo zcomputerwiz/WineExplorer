@@ -717,6 +717,13 @@ if want wexcomp; then
             tail -1 "$XO/menuglass.log"
             [ $rc = 0 ] && tail -1 "$XO/menuglass.log" | grep -qx "PASS wayland menu-glass" ||
                 { keep "$XO/menuglass.log" "$XO/menuglass"; fail "wayland-menu-glass.sh (status $rc)"; }
+            # the shell's window manager ends at once with the session (BGFX-57); a prefix of its own as well
+            WSPFX=${L:?}/$TAG-wspfx; rm -rf "${WSPFX:?}"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$WSPFX" OUT="$XO/wmstop" timeout 600 \
+                bash "$D/scripts/wexbuild-root/wayland-wm-stop.sh" > "$XO/wmstop.log" 2>&1; rc=$?
+            tail -1 "$XO/wmstop.log"
+            [ $rc = 0 ] && tail -1 "$XO/wmstop.log" | grep -qx "PASS" ||
+                { keep "$XO/wmstop.log" "$XO/wmstop"; fail "wayland-wm-stop.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
