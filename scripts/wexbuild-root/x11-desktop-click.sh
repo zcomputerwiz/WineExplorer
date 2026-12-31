@@ -5,7 +5,7 @@
 # button is released, not when it goes down and not after a drag; it stays where the user put it when a folder option changes; pointing at
 # an icon selects it, but not while a menu is open: "Delete" there deletes the icon the menu was opened for. Then a deletion with the
 # question and with the Recycle Bin off. Properties in the menu shows the file's page, also for a program, which must not start; a program that
-# is opened starts in its own folder. At last Properties in the menus of the Start panel, for My Documents and for a program.
+# is opened starts in its own folder. The icon of the Recycle Bin says whether something is in it. At last Properties in the menus of the Start panel, for My Documents and for a program.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11deskclick-out}
@@ -44,12 +44,12 @@ timeout 30 ./server/wineserver -w
 till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { echo "FAIL no taskbar"; echo "FAIL x11 desktop click"; exit 1; }
 sleep 5
 # five special folders, then the files by name, 81 pixels apart in the first column; the program is the first of the second one
-AAA="40 425" BBB="40 506" CCC="40 587" DDD="40 668" EEE="121 20"
+BIN=40x34+20+246 AAA="40 425" BBB="40 506" CCC="40 587" DDD="40 668" EEE="121 20"
 region() { import -window root -crop "$1" +repage -depth 8 rgb:- | sha256sum; }     # region WxH+X+Y
 opened() { xdotool search --onlyvisible --name '^ddd$' >/dev/null 2>&1; }
 option() { lab_step "option-$1-$2" ./wine "Z:$TOOLS/shell-setting.exe" "$@"; sleep 1.5; }
 away() { xdotool mousemove 900 600; sleep 0.5; }
-import -window root "$OUT/start.png"
+import -window root "$OUT/start.png"; bin_empty=$(region $BIN)
 
 away; xdotool mousemove $DDD click 1; sleep 3; opened && bad "double click mode: one click opened the folder" || ok "double click mode: one click opens nothing"
 away; xdotool click 1; option single 1 confirm 0
@@ -97,6 +97,14 @@ xdotool key d; till 20 '[ ! -e "$D/aaa.txt" ]'; sleep 1; import -window root "$O
 [ -e "$D/ccc.txt" ] && [ -d "$D/ddd" ] && [ -e "$D/eee.exe" ] && ok "and nothing else" || bad "another icon is gone"
 [ -e "$XDG_DATA_HOME/Trash/files/aaa.txt" ] && ok "it is in the Recycle Bin, without a question" || bad "aaa.txt is not in the Recycle Bin"
 [ "$(region 81x81+460+262)" = "$placed" ] && ok "the dragged icon stays after a deletion" || bad "the dragged icon moved after a deletion"
+
+# the bin's icon follows, also when another program puts files in or takes them out
+bin_is() { till 12 '[ "$(region '$BIN')" '"$1"' "$bin_empty" ]'; }
+away; bin_is != && ok "the icon of the Recycle Bin is the full one" || bad "the icon of the Recycle Bin is still the empty one"
+import -window root "$OUT/bin-full.png"; rm -f "$XDG_DATA_HOME"/Trash/files/* "$XDG_DATA_HOME"/Trash/info/*
+bin_is = && ok "another program empties the bin: the empty icon" || bad "another program empties the bin: still the full icon"
+echo zzz >"$XDG_DATA_HOME/Trash/files/zzz"; printf '[Trash Info]\nPath=/tmp/zzz\nDeletionDate=2026-12-31T12:00:00\n' >"$XDG_DATA_HOME/Trash/info/zzz.trashinfo"
+bin_is != && ok "another program deletes a file: the full icon" || bad "another program deletes a file: still the empty icon"
 
 # "Do not move files to the Recycle Bin", with the question
 lab_step reg-nuke ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket' /v NukeOnDelete /t REG_DWORD /d 1 /f
