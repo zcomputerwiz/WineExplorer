@@ -1710,18 +1710,13 @@ static BOOL temp_path_ok( const WCHAR *path )
     return TRUE;
 }
 
-/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists, in the Windows
- * directory. The broker never creates it (the user writes TEMP and TMP through HKCU\Environment). An elevated program sees the
- * user's profile and drives, but it does not unpack and start programs there: a program of the user's could change them
- * meanwhile. Windows does use the profile's folder. */
+/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists. The
+ * broker never creates it (the user writes TEMP and TMP through HKCU\Environment). */
 static BOOL temp_dir_ok( const WCHAR *path )
 {
-    WCHAR windir[MAX_PATH];
     DWORD attr;
-    UINT len;
 
     if (!path || !temp_path_ok( path )) return FALSE;
-    if (!(len = GetWindowsDirectoryW( windir, MAX_PATH )) || len >= MAX_PATH || _wcsnicmp( path, windir, len ) || path[len] != L'\\') return FALSE;
     attr = GetFileAttributesW( path );
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -1751,6 +1746,24 @@ BROKER_SHARED WCHAR *env_with_temp( const WCHAR *env, const WCHAR *temp )
     p += lstrlenW( p ) + 1;
     *p = 0;
     return out;
+}
+
+/* The temporary folder of an elevated program when the token's block names one in the profile, the usual case. The elevated program sees
+ * the user's own profile (ntdll, get_drive_prefix), where a program of the user's could change what an installer has just unpacked
+ * and is about to start. Root has made C:\windows\temp\NAME for this, closed to the user's programs and to other accounts
+ * (wex-register-profiles.sh). FALSE when path is not in the profile. */
+static BOOL get_private_temp( const WCHAR *env, const WCHAR *path, WCHAR *temp )
+{
+    const WCHAR *profile = env_lookup( env, L"USERPROFILE" ), *name;
+    WCHAR windir[MAX_PATH];
+    UINT len, windir_len;
+
+    if (!path || !profile || !(len = lstrlenW( profile )) || _wcsnicmp( path, profile, len ) || (path[len] && path[len] != L'\\')) return FALSE;
+    if (!(name = wcsrchr( profile, L'\\' )) || !name[1]) return FALSE;
+    windir_len = GetWindowsDirectoryW( windir, MAX_PATH );
+    if (!windir_len || windir_len + 5 + lstrlenW( name ) >= MAX_PATH) return FALSE;
+    swprintf( temp, MAX_PATH, L"%ls\\temp%ls", windir, name );
+    return TRUE;
 }
 
 static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *handle )
@@ -1843,16 +1856,29 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
      * makes it root:wexsys 2775; if it is missing, the log says so. */
     {
         const WCHAR *temp = env_lookup( default_env, L"TEMP" ), *tmp = env_lookup( default_env, L"TMP" );
-        WCHAR windir[MAX_PATH], *fixed;
+        WCHAR windir[MAX_PATH], private_temp[MAX_PATH], *fixed;
         UINT n;
 
-        if (temp_dir_ok( temp ) && temp_dir_ok( tmp ))
+        if ((get_private_temp( default_env, temp, private_temp ) || get_private_temp( default_env, tmp, private_temp )) &&
+            temp_dir_ok( private_temp ))
+        {
+            if (!(fixed = env_with_temp( env, private_temp )))
+            {
+                err = ERROR_NOT_ENOUGH_MEMORY;
+                goto done;
+            }
+            free( doc_env );
+            doc_env = fixed;
+            env = fixed;
+        }
+        else if (!get_private_temp( default_env, temp, private_temp ) && !get_private_temp( default_env, tmp, private_temp ) &&
+                 temp_dir_ok( temp ) && temp_dir_ok( tmp ))
             ;
         else if ((n = GetWindowsDirectoryW( windir, MAX_PATH - 6 )) && n < MAX_PATH - 6)
         {
             lstrcatW( windir, L"\\temp" );
-            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not a folder in the Windows directory: "
-                         "%ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
+            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not an existing folder (is the profile in "
+                         "ProfileList?): %ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
             if (!(fixed = env_with_temp( env, windir )))
             {
                 err = ERROR_NOT_ENOUGH_MEMORY;

@@ -128,6 +128,8 @@ s0_reg()
 # system group has all rights: elevated programs and session 0. The account itself, not elevated, may look in but not write, by
 # its group, if that is its own; an entry for the account would come before the group's and take the elevated programs' rights
 # from them. A folder of an older version is closed at the next run; one that is closed already stays as it is.
+# An elevated program sees the user's own C:\users\<name> (Wine, get_drive_prefix), so this Temp has a second name for it:
+# C:\windows\temp\<name>, a link that root makes. The broker gives that one.
 # That entry must not outlive the account: the next new group may get the number of a deleted one. So every run looks at all folders
 # in users/ (--entries, with all accounts of the map): the entry goes where the folder belongs to no active account and where the
 # group is not the account's own any more, and an account that is there again gets it back. The mask stays as it is.
@@ -234,6 +236,25 @@ def enter(parent, name, path, create, closed=False):
     return fd
 
 
+def link_temp(root, account):
+    """windows/temp/<account> leads to the folder: a relative link of ours. What is there already and is not that link stays, and is said"""
+    path, fd = root, enter(None, root, root, False)
+    for name in ('drive_c', 'windows', 'temp'):
+        path += '/' + name
+        inner = enter(fd, name, path, False)
+        os.close(fd)
+        fd = inner
+    target = '../../users/%s/AppData/Local/Temp' % account
+    try:
+        os.symlink(target, account, dir_fd=fd)
+    except FileExistsError:
+        st = os.lstat(account, dir_fd=fd)
+        if not stat.S_ISLNK(st.st_mode) or st.st_uid not in trusted or os.readlink(account, dir_fd=fd) != target:
+            raise Refused('%s/%s is not the link to the temporary folder' % (path, account))
+    finally:
+        os.close(fd)
+
+
 def check_entries(users, accounts):
     """accounts: the account's name and the one in the map, by the folder's name"""
     system = os.fstat(users).st_gid
@@ -290,6 +311,7 @@ try:
         inner = enter(fd, name, path, create, closed)
         os.close(fd)
         fd = inner
+    link_temp(root, account)
 except (Refused, OSError) as error:
     print('no temporary folder for %s: %s' % (account, error))
     sys.exit(1)

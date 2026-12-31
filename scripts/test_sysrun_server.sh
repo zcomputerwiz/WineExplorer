@@ -6937,7 +6937,7 @@ ok c7_msi_per_user_product_of_a_standard_user
 # B221: the elevated process's TEMP and TMP. With the requester's profile registered (at the start), TEMP is under its
 # own profile; with its ProfileList entry gone, the broker gives the Windows directory's temp and logs why (before,
 # TEMP stayed the unexpanded %USERPROFILE%\AppData\Local\Temp and every elevated installer failed with 1627)
-el_temp_case()   # name expected-TEMP-prefix
+el_temp_case()   # name expected-TEMP
 {
     local name="$1" want="$2" shown t lt lw
     el_clean
@@ -6949,14 +6949,16 @@ el_temp_case()   # name expected-TEMP-prefix
     t="$(el_fact "$EL/out.tc" temp)"
     echo "$name: elevated temp=$t tmp=$(el_fact "$EL/out.tc" tmp) userprofile=$(el_fact "$EL/out.tc" userprofile)"
     lt="${t,,}"; lw="${want,,}"
-    [ -n "$t" ] && [ "${lt#"$lw"}" != "$lt" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not under $want"; }
+    [ "${lt%\\}" = "$lw" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not $want"; }
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
 B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
 # B304: the elevated process runs in the machine root, where wex-register-profiles.sh made C:\users\<requester>\AppData\Local\Temp:
-# TEMP is the profile's
+# TEMP is that folder, by its second name, C:\windows\temp\<requester>: C:\users\<requester> is the user's own for an elevated program too (OS-210)
+ELTEMP="C:\\windows\\temp\\$ADM"
 [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B304: the requester has no temporary folder in the machine root"
-el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+el_temp_case c7_msi_elevated_temp_with_the_profile_registered "$ELTEMP"
+[ "$(readlink -f "$M/drive_c/windows/temp/$ADM")" = "$(readlink -f "$M/drive_c/users/$ADM/AppData/Local/Temp")" ] || fail "OS-210: the second name does not lead to the requester's temporary folder"
 ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
 [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
 ok c7_msi_elevated_temp_with_the_profile_registered
@@ -7004,13 +7006,13 @@ s0_run reg.exe delete "$PLKEY" /v ProfileImagePath /f >/dev/null || fail "B302: 
 for d in system32 syswow64; do [ -z "$(pl_get $d)" ] || fail "B302 $d: the removed profile is still seen: \"$(pl_get $d)\""; done
 # the block's profile is then ProfilesDirectory\<name> (BSID-1), the same path as the registered one: its Temp counts where
 # it exists in the machine root, as in the first case above (it does in a full run on the build machine, not in a new lab)
-PLTEMP='C:\windows\temp'; [ ! -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || PLTEMP="C:\\users\\$ADM\\"
+PLTEMP='C:\windows\temp'; [ ! -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || PLTEMP="$ELTEMP"
 el_temp_case c7_msi_unregistered_profile_temp_falls_back "$PLTEMP"
 [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile, not the fallback by name"; }
 ok c7_msi_unregistered_profile_temp_falls_back
 s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null || fail "B302: session 0 did not take the profile"
 for d in system32 syswow64; do [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the profile registered in mid-session is not seen"; done
-el_temp_case c7_msi_profile_registered_in_mid_session_counts_at_once 'C:\'
+el_temp_case c7_msi_profile_registered_in_mid_session_counts_at_once "$PLTEMP"
 [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile registered in mid-session"; }
 ok c7_msi_profile_registered_in_mid_session_counts_at_once
 
