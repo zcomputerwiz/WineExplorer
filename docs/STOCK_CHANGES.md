@@ -14685,3 +14685,25 @@ UDisks mounts FAT with `flush`: the kernel then waits 100 ms whenever a written 
 - `vm.dirty_expire_centisecs` is 500: what other programs write goes to the disk after five to ten seconds (Linux: up to 35).
 
 Checked on an installed test machine: 300 files and one of 50 MB copied, the power cut at once: all there and the same; a file written by `echo` eleven seconds before: there. Left: OS-229 (NTFS sticks).
+
+## ntdll: one drive C for a user's programs and the elevated ones (OS-210, OS-228, 2026-12-30)
+
+On an installed system a user's programs have `~/.wine` as their prefix, whose drive C has links to the shared folders, and elevated programs have the machine root. Until now a program in
+`Downloads` could not be started as an administrator ("path not found"), an installer's shortcut on the Desktop went to a folder that nobody sees, and what was installed into a
+folder in `C:\` was not there for the user.
+
+- `sysrun.c`, `sysrun_init_other_prefix()`: at its start a process learns the other prefix: the machine root for the user's programs, `~/.wine` for those with the system role in the user's session.
+  None for session 0 (its own group is the system group), for a prefix that is not one of the two, and without `sysrun.conf`: there nothing changes.
+- `file.c`, `get_drive_prefix()`: decides in which prefix a name is looked for. `C:\users\NAME` is the user's own for elevated programs as well; a folder in the root of C: that this prefix does not have is
+  taken from the other one; drives other than C: and Z: that the machine does not have are the session's. Folders only: a file `C:\Program.exe` of a user's must not be found by an elevated
+  program that is started with an unquoted path. No links, no reparse points. Names relative to an open `C:\` become full names (`make_drive_c_name()`).
+- `append_other_drive_c()`: a listing of `C:\` has the folders of both.
+- **Rights are as they were.** The server opens names in the user's prefix with the user's rights, whoever asks, and uses the system group in the machine root only, never through a link of a user's.
+  A user can make folders in `C:\` that an elevated program finds, as on Windows.
+- `wexelevate`: `TEMP` of an elevated program is accepted in the Windows directory only. It sees the profile's folder now, and must not unpack and start programs there.
+
+Checked on an installed test machine with the consent window: programs in `Downloads` and on a stick, 64 and 32 bit; files in both directions; a planted link to a system file (the file is unchanged), a planted
+link to a folder, a planted drive letter that the machine has as well; Notepad++ into `C:\NppTest` and 7-Zip into `C:\Tools7`, used by the user, uninstalled. Time of `GetFileAttributes()`: `C:\windows\win.ini` 6 us, a user's
+folder in `C:\` 6 us (21 for an elevated program), a name that is nowhere 50 us.
+
+Left: a user's folder in `C:\` is not there for a second user; a user has no right to write into a folder that an installer made in `C:\` (Windows gives it); the notification of changes in `C:\` is that of the own prefix.
