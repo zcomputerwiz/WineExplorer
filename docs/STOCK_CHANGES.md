@@ -14707,3 +14707,21 @@ link to a folder, a planted drive letter that the machine has as well; Notepad++
 folder in `C:\` 6 us (21 for an elevated program), a name that is nowhere 50 us.
 
 Left: a user's folder in `C:\` is not there for a second user; a user has no right to write into a folder that an installer made in `C:\` (Windows gives it); the notification of changes in `C:\` is that of the own prefix.
+
+## server, ntdll: folders in the root of drive C as on Windows (OS-228, 2026-12-30)
+
+On Windows whatever is made in the root of C: inherits "Authenticated Users: modify": a program that was installed into `C:\Tool` can save beside itself, and other accounts see and use a folder that somebody has made there.
+
+- `server/file.c`, `create_file()`: a folder that an elevated program makes in the root of the machine's drive C without a descriptor of its own gets mode 2777, and `set_inherited_users()` (the second half of
+  `sd_set_inherited_users()`) gives its default ACL all rights for others, so that everything made in it later has them. `C:\Windows`, `C:\Program Files` and `C:\ProgramData` are made by the setup and stay as they are.
+- `server/sysrun.c`: `sysrun_is_drive_c()`; `walk_path()` no longer counts a link as the system's when it is in a folder that users may write and that is not sticky: a user could have moved it there.
+- `dlls/ntdll/unix/sysrun.c`, `file.c`: a third place for folders, `shared/dosdevices/c:` in the machine root (`sysrun_shared_prefix`), after the own prefix and the other one. A user's new folder in `C:\` is made there
+  (`use_shared_drive_c()`), and one that is renamed stays there. The place is sticky: the maker or an elevated program removes a folder. Only folders count, no links and no files. `scripts/setup-machine-root.sh` makes the place, and its permission pass leaves the contents alone.
+- `server/change.c`: who watches the user's `C:\` is told of folders in the other two places as well (`watch_other_drive_c()`, an inotify of its own).
+- `src/programs/wexelevate`, `scripts/wex-register-profiles.sh`: the temporary folder of an elevated program stays the closed one of B304; since `C:\users\NAME` is the user's own for it (OS-210), it is given by its second name, `C:\windows\temp\NAME`.
+- Tests: `scripts/test_b3_machine_root.sh`, `scripts/test_register_profiles_temp.sh`, `c7_msi` in `scripts/test_sysrun_server.sh`.
+
+## shell32, winewayland: long names in the Recycle Bin, held keys (BINT-186, BINT-191, 2026-12-30)
+
+- `dlls/shell32/recyclebin.c`: `get_bin_name_len()`: a name that has no room for `.trashinfo` is shortened in the bin.
+- `dlls/winewayland.drv/wayland_keyboard.c`: `wayland_keyboard_press_entered_modifiers()` sets the state of the keys (`set_key_state`) and sends no key messages, as `X11DRV_KeymapNotify`.
