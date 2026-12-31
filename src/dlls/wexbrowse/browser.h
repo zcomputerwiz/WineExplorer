@@ -57,6 +57,7 @@ typedef struct
     UINT brand_frame;
     int network_sort;            /* Network Connections: the column it is sorted by, counted from 1; 0: none, or downwards */
     int view_mode;
+    UINT next_view_mode;   /* what the browser makes its next view with */
 } explorer_info;
 
 enum
@@ -95,6 +96,8 @@ void browser_search(explorer_info *info, BOOL show);   /* the Search button: Sea
 void browser_exit_search(explorer_info *info);         /* back to the folder */
 void browser_navigation_state(explorer_info *info, BOOL navigating);
 void browser_apply_folder_view(explorer_info *info);
+UINT browser_folder_view_mode(explorer_info *info, const ITEMIDLIST *pidl);
+void apply_view_mode(explorer_info *info, UINT mode);
 void browser_view_command_done(explorer_info *info);
 BOOL view_folder_path(explorer_info *info, WCHAR *path);   /* the shown folder's path; a folder shortcut's target */   /* the view remembered for the folder, else XP's default */
 BOOL is_network_connections(const ITEMIDLIST *pidl);       /* the folder of netshell.dll */

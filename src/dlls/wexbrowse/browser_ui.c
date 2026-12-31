@@ -111,7 +111,7 @@ static int item_count(explorer_info *info, UINT which)
 /* Windows XP remembers the view of each folder; ours are kept by the folder's parsing name */
 static const WCHAR folder_views_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\WineExplorer\\FolderViews";
 
-static void apply_view_mode(explorer_info *info, UINT mode)
+void apply_view_mode(explorer_info *info, UINT mode)
 {
     IFolderView *fv = current_folder_view(info);
     if (!fv) return;
@@ -161,12 +161,12 @@ BOOL view_folder_path(explorer_info *info, WCHAR *path)
 }
 
 /* Windows XP's views of a folder not seen before: Thumbnails in My Pictures, Icons in Control Panel, else Tiles */
-static UINT default_view_mode(explorer_info *info)
+static UINT default_view_mode(explorer_info *info, const ITEMIDLIST *pidl)
 {
     WCHAR path[MAX_PATH], pictures[MAX_PATH];
     DWORD value, size = sizeof(value);
     UINT mode = FVM_TILE, len;
-    BOOL is_pictures = view_folder_path(info, path) &&
+    BOOL is_pictures = (pidl == info->pidl ? view_folder_path(info, path) : SHGetPathFromIDListW(pidl, path)) &&
                        SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYPICTURES, NULL, SHGFP_TYPE_CURRENT, pictures)) &&
                        !wcsnicmp(path, pictures, (len = wcslen(pictures))) && (!path[len] || path[len] == '\\');
 
@@ -174,25 +174,29 @@ static UINT default_view_mode(explorer_info *info)
         value >= FVM_ICON && value <= FVM_THUMBSTRIP)
         return value == FVM_THUMBSTRIP && !is_pictures ? FVM_THUMBNAIL : value;   /* only picture folders have the filmstrip */
     if (is_pictures) return FVM_THUMBNAIL;
-    if (is_control_panel(info->pidl)) mode = FVM_ICON;
+    if (is_control_panel(pidl)) mode = FVM_ICON;
     return mode;
 }
 
-void browser_apply_folder_view(explorer_info *info)
+/* the view of a folder: the one the user chose for it, else the default */
+UINT browser_folder_view_mode(explorer_info *info, const ITEMIDLIST *pidl)
 {
+    UINT mode = default_view_mode(info, pidl);
     DWORD value, size = sizeof(value);
     WCHAR *name;
-    UINT mode;
 
-    if (!info->pidl) return;
-    mode = default_view_mode(info);
-    if (SUCCEEDED(SHGetNameFromIDList(info->pidl, SIGDN_DESKTOPABSOLUTEPARSING, &name)))
+    if (SUCCEEDED(SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING, &name)))
     {
         if (!RegGetValueW(HKEY_CURRENT_USER, folder_views_key, name, RRF_RT_REG_DWORD, NULL, &value, &size))
             mode = value;
         CoTaskMemFree(name);
     }
-    apply_view_mode(info, mode);
+    return mode;
+}
+
+void browser_apply_folder_view(explorer_info *info)
+{
+    if (info->pidl) apply_view_mode(info, browser_folder_view_mode(info, info->pidl));
 }
 
 static UINT get_view_mode(explorer_info *info)
