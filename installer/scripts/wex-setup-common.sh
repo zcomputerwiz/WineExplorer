@@ -96,8 +96,11 @@ wex_setup_failed() {
 }
 
 wex_setup_prepare_user() {
+    # Not in the group "video": while the text screen has the console, Xorg does not hold the graphics card, and the kernel gives it to
+    # the next program that opens /dev/dri/card*. One of Wine's kept it, and Setup's window came on a black screen (BGFX-69).
+    # Drawing needs "render" only.
     if ! id wexsetup >/dev/null 2>&1; then
-        useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,video,render,users,adm wexsetup
+        useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,render,users,adm wexsetup
     else
         usermod -a -G adm wexsetup 2>/dev/null || true
     fi

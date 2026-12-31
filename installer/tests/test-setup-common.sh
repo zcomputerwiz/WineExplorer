@@ -122,7 +122,7 @@ for user_exists in 1 0; do
     [[ "$root_calls$group_calls" != *"$scratch/etc/setup"* ]] || fail "root repair traversed setup"
     ! grep -q 'root:root' "$CHOWN_LOG" || fail "owner and group were set together"
 done
-grep -Fxq 'useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,video,render,users,adm wexsetup' "$scratch/users.log" ||
+grep -Fxq 'useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,render,users,adm wexsetup' "$scratch/users.log" ||
     fail "new setup account"
 grep -Fxq 'usermod -a -G adm wexsetup' "$scratch/users.log" || fail "existing setup account"
 unset -f id useradd usermod mkdir chmod find
