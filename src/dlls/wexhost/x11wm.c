@@ -96,7 +96,7 @@ enum atom
     NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_ICON, NET_ACTIVE_WINDOW, NET_CLIENT_LIST,
     NET_CLOSE_WINDOW, NET_FRAME_EXTENTS, NET_REQUEST_FRAME_EXTENTS,
     NET_WM_STATE, NET_WM_STATE_FULLSCREEN, NET_WM_STATE_MAXIMIZED_VERT, NET_WM_STATE_MAXIMIZED_HORZ,
-    NET_WM_STATE_HIDDEN, NET_WM_STATE_ABOVE, NET_WM_STATE_FOCUSED,
+    NET_WM_STATE_HIDDEN, NET_WM_STATE_ABOVE, NET_WM_STATE_FOCUSED, NET_WM_STATE_MODAL,
     NET_WM_WINDOW_TYPE, NET_WM_WINDOW_TYPE_NORMAL, NET_WM_WINDOW_TYPE_DIALOG, NET_WM_WINDOW_TYPE_UTILITY,
     NET_WM_WINDOW_TYPE_TOOLBAR, NET_WM_WINDOW_TYPE_SPLASH, NET_WM_WINDOW_TYPE_DOCK, NET_WM_WINDOW_TYPE_DESKTOP,
     NET_WM_WINDOW_TYPE_MENU, NET_WM_WINDOW_TYPE_DROPDOWN_MENU, NET_WM_WINDOW_TYPE_POPUP_MENU,
@@ -112,7 +112,7 @@ static const char * const atom_names[ATOM_COUNT] =
     "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_ICON", "_NET_ACTIVE_WINDOW",
     "_NET_CLIENT_LIST", "_NET_CLOSE_WINDOW", "_NET_FRAME_EXTENTS", "_NET_REQUEST_FRAME_EXTENTS",
     "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ",
-    "_NET_WM_STATE_HIDDEN", "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_FOCUSED",
+    "_NET_WM_STATE_HIDDEN", "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_FOCUSED", "_NET_WM_STATE_MODAL",
     "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL", "_NET_WM_WINDOW_TYPE_DIALOG", "_NET_WM_WINDOW_TYPE_UTILITY",
     "_NET_WM_WINDOW_TYPE_TOOLBAR", "_NET_WM_WINDOW_TYPE_SPLASH", "_NET_WM_WINDOW_TYPE_DOCK",
     "_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_MENU", "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
@@ -129,6 +129,7 @@ struct client
     Window window;
     Window parent;        /* the host's X window once managed */
     BOOL   managed;
+    BOOL   modal;         /* a dialog that locks its owner (_NET_WM_STATE_MODAL) */
     int    ignore_unmaps; /* unmaps caused by reparenting a mapped window */
     RECT   screen;        /* client area on the screen, as last configured */
     POINT  place;         /* its place in the host's X window */
@@ -490,7 +491,7 @@ static BOOL is_unmanaged_type( Window window )
            type == atoms[NET_WM_WINDOW_TYPE_DND];
 }
 
-static DWORD net_wm_states( Window window )
+static DWORD net_wm_states( Window window, BOOL *modal )
 {
     unsigned long *data, count, i;
     DWORD states = 0;
@@ -503,9 +504,27 @@ static DWORD net_wm_states( Window window )
             states |= WEX_WM_STATE_MAXIMIZED;
         else if (data[i] == atoms[NET_WM_STATE_HIDDEN]) states |= WEX_WM_STATE_MINIMIZED;
         else if (data[i] == atoms[NET_WM_STATE_ABOVE]) states |= WEX_WM_STATE_ABOVE;
+        else if (data[i] == atoms[NET_WM_STATE_MODAL]) *modal = TRUE;
     }
     if (data) pXFree( data );
     return states;
+}
+
+/* does a dialog of the window lock it? Such a dialog says so itself; a tool window or "Find" does not */
+static BOOL has_modal_dialog( Window window )
+{
+    unsigned int i, depth;
+    Window owner;
+
+    for (i = 0; i < client_count; i++)
+    {
+        if (clients[i].window == window || !clients[i].managed || !clients[i].modal) continue;
+        /* the dialog of a dialog, too */
+        for (owner = clients[i].window, depth = 0; depth < 8; depth++)
+            if (!pXGetTransientForHint( display, owner, &owner ) || owner == window) break;
+        if (owner == window) return TRUE;
+    }
+    return FALSE;
 }
 
 static DWORD state_from_atom( Atom atom )
@@ -575,7 +594,7 @@ static void map_request( Window window, BOOL existing )
     if (attr.x || attr.y) event.flags |= WEX_WM_POSITION;
     if (no_border( window )) event.flags |= WEX_WM_NO_BORDER;
     if (existing) event.flags |= WEX_WM_EXISTING;
-    event.states = net_wm_states( window );
+    event.states = net_wm_states( window, &client->modal );
     if ((hints = pXGetWMHints( display, window )))
     {
         if ((hints->flags & StateHint) && hints->initial_state == IconicState) event.states |= WEX_WM_STATE_MINIMIZED;
@@ -756,6 +775,8 @@ static void client_message( XClientMessageEvent *message )
         event.window = client->window;
         event.value = message->data.l[0];
         event.states = state_from_atom( message->data.l[1] ) | state_from_atom( message->data.l[2] );
+        if (message->data.l[1] == atoms[NET_WM_STATE_MODAL] || message->data.l[2] == atoms[NET_WM_STATE_MODAL])
+            client->modal = message->data.l[0] == 2 ? !client->modal : message->data.l[0] == 1;
         if (event.states) push_event( &event );
     }
     else if (message->message_type == atoms[NET_ACTIVE_WINDOW]) push_simple( WEX_WM_ACTIVATE, client->window, 0 );
@@ -896,7 +917,7 @@ static void handle_event( XEvent *event )
         /* Win32 focus can change in another process before its deactivation
          * reaches us. A cached active_window is not enough to suppress a click. */
         if ((client = find_client( event->xbutton.window )))
-            push_simple( WEX_WM_ACTIVATE, client->window, 0 );
+            push_simple( WEX_WM_ACTIVATE, client->window, !has_modal_dialog( client->window ) );
         break;
     case MotionNotify:
         if (!drag_window) break;
@@ -1327,7 +1348,7 @@ NTSTATUS x11_wm_set_state( void *args )
     struct wm_window_params *params = args;
     struct client *client;
     DWORD states = params->value;
-    Atom list[6];
+    Atom list[7];
     unsigned int count = 0;
 
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
@@ -1344,6 +1365,7 @@ NTSTATUS x11_wm_set_state( void *args )
         if (states & WEX_WM_STATE_MINIMIZED) list[count++] = atoms[NET_WM_STATE_HIDDEN];
         if (states & WEX_WM_STATE_ABOVE) list[count++] = atoms[NET_WM_STATE_ABOVE];
         if (states & WEX_WM_STATE_FOCUSED) list[count++] = atoms[NET_WM_STATE_FOCUSED];
+        if (client->modal) list[count++] = atoms[NET_WM_STATE_MODAL];
         pXChangeProperty( display, client->window, atoms[NET_WM_STATE], XA_ATOM, 32, PropModeReplace,
                           (unsigned char *)list, count );
         set_wm_state( client->window, (states & WEX_WM_STATE_MINIMIZED) ? IconicState : NormalState );

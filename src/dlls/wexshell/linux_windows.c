@@ -96,6 +96,9 @@ struct linux_window
     RECT   saved_rect;
     HICON  icon, small_icon;
     UINT   dpi;
+    SIZE   margins;         /* what the frame added to the client area when the window was last neither minimized nor maximized */
+    UINT   margins_scale;   /* and the scale it had then */
+    BOOL   iconic;          /* minimized since */
     SIZE   intended;        /* client size in 96-DPI units, as placed by the program, the user or the shell */
     BOOL   sizing_internal; /* the frame follows a snapped answer or a DPI change: not a new intended size */
     RECT   observed_at_request; /* the observation when the pending request was made (a stale answer, RESNAP R2) */
@@ -1000,11 +1003,13 @@ static void drag_to( POINT pt )
                   SWP_NOZORDER | SWP_NOACTIVATE );
 }
 
-static void activate_host( HWND host )
+/* clicked: the user clicked into the window itself and none of its dialogs locks it, so it gets the keyboard, as on Windows (BINT-182).
+ * Otherwise (the taskbar, the program, a window with a locking dialog) its last active popup does. */
+static void activate_host( HWND host, BOOL clicked )
 {
     DWORD foreground_thread = GetWindowThreadProcessId( GetForegroundWindow(), NULL );
     DWORD self = GetCurrentThreadId();
-    HWND target = GetLastActivePopup( host );
+    HWND target = clicked ? host : GetLastActivePopup( host );
     BOOL attached;
 
     /* The click occurred in a foreign X client, so Wine did not give our thread
@@ -1103,7 +1108,7 @@ static void handle_event( const WEX_WM_EVENT *event )
         send_states( lw, GetForegroundWindow() == lw->host );
         break;
     case WEX_WM_ACTIVATE:
-        activate_host( lw->host );
+        activate_host( lw->host, event->value );
         /* A click can restore X focus without changing the Win32 foreground,
          * in which case Wine sends no new WM_ACTIVATE to the host. */
         send_states( lw, GetForegroundWindow() == lw->host );
@@ -1562,6 +1567,31 @@ static void restore_rect_to_intent( struct linux_window *lw, UINT scale )
     internal_end( lw, previous );
 }
 
+static SIZE get_frame_margins( HWND host )
+{
+    RECT area = { 0, 0, 1000, 1000 };
+    SIZE ret;
+
+    SendMessageW( host, WM_NCCALCSIZE, FALSE, (LPARAM)&area );
+    ret.cx = 1000 - (area.right - area.left);
+    ret.cy = 1000 - (area.bottom - area.top);
+    return ret;
+}
+
+/* A window that was minimized while the theme changed comes back with the frame of the new one around the same client area: the
+ * others kept theirs when it changed (win32u, update_frame_size), and only the frame's size is known of this one (BINT-183). */
+static void restore_with_new_frame( struct linux_window *lw, WINDOWPOS *pos )
+{
+    SIZE margins;
+
+    if (!lw->iconic || IsIconic( lw->host ) || (pos->flags & SWP_NOSIZE)) return;
+    lw->iconic = FALSE;
+    if (IsZoomed( lw->host ) || lw->fullscreen || (lw->flags & WEX_WM_NO_BORDER) || !lw->margins_scale || lw->margins_scale != window_scale120( lw )) return;
+    margins = get_frame_margins( lw->host );
+    pos->cx += margins.cx - lw->margins.cx;
+    pos->cy += margins.cy - lw->margins.cy;
+}
+
 static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     struct linux_window *lw = host_window( hwnd );   /* NULL before WM_NCCREATE */
@@ -1718,6 +1748,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         }
         break;
     case WM_WINDOWPOSCHANGING:
+        if (lw && lw->managed) restore_with_new_frame( lw, (WINDOWPOS *)lp );
         if (lw && lw->managed && (wm_caps & WEX_WM_CAP_OBSERVE)) restore_to_intent( lw, (WINDOWPOS *)lp );
         break;
     case WM_WINDOWPOSCHANGED:
@@ -1738,6 +1769,12 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         }
         break;
     case WM_SIZE:
+        if (lw && wp == SIZE_MINIMIZED) lw->iconic = lw->margins_scale != 0;
+        else if (lw && wp == SIZE_RESTORED && !IsIconic( hwnd ) && !IsZoomed( hwnd ) && !lw->fullscreen)
+        {
+            lw->margins = get_frame_margins( hwnd );
+            lw->margins_scale = window_scale120( lw );
+        }
         if (lw && lw->managed) send_states( lw, GetForegroundWindow() == hwnd );
         break;
     case WM_ACTIVATE:

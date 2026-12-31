@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright 2026 WineExplorer contributors */
-/* x11-hosted-client.c NAME X Y WIDTH HEIGHT COLOR [inner] [relative] [gl] [dialog]: an X11 program for x11-hosted-remade.sh.
+/* x11-hosted-client.c NAME X Y WIDTH HEIGHT COLOR [inner] [relative] [gl] [dialog|modal]: an X11 program for x11-hosted-remade.sh.
  *   inner     has a window of its own in the middle, 60 x 40, white
  *   relative  has its parent's background (ParentRelative) and paints its colour itself
  *   gl        paints with OpenGL, all the time
  *   dialog    opens a dialog: NAME-dialog, 160 x 90, black on its colour's complement, to the right of it
+ *   modal     the same, and the dialog says that it locks the window (_NET_WM_STATE_MODAL)
  * Says on stdout: "root" when it is given back to the root window, "in DEPTH" when it gets a parent of that depth, "key", "button",
  * "size W H". The file NAME.do has "NUMBER COMMAND ...": size W H, min, hide, show; each number is done once. An X error ends it, as any program.
  * gcc -o x11-hosted-client x11-hosted-client.c -lX11 -lGL */
@@ -18,7 +19,7 @@
 
 static Display *d;
 
-static Window make( const char *name, int x, int y, int w, int h, XVisualInfo *vis, unsigned long color, Window owner )
+static Window make( const char *name, int x, int y, int w, int h, XVisualInfo *vis, unsigned long color, Window owner, int modal )
 {
     Window root = DefaultRootWindow( d );
     XSetWindowAttributes attr = { .background_pixel = color, .event_mask = ExposureMask | StructureNotifyMask | KeyPressMask | ButtonPressMask };
@@ -30,6 +31,11 @@ static Window make( const char *name, int x, int y, int w, int h, XVisualInfo *v
     XStoreName( d, win, name );
     XSetWMNormalHints( d, win, &hints );
     if (owner) XSetTransientForHint( d, win, owner );
+    if (modal)
+    {
+        Atom state = XInternAtom( d, "_NET_WM_STATE_MODAL", False );
+        XChangeProperty( d, win, XInternAtom( d, "_NET_WM_STATE", False ), XInternAtom( d, "ATOM", False ), 32, PropModeReplace, (unsigned char *)&state, 1 );
+    }
     XMapWindow( d, win );
     return win;
 }
@@ -50,13 +56,17 @@ int main( int argc, char **argv )
     templ.visualid = XVisualIDFromVisual( DefaultVisual( d, 0 ) );
     vis = gl ? glXChooseVisual( d, 0, gl_attr ) : XGetVisualInfo( d, VisualIDMask, &templ, &i );
     if (!vis) { printf( "no visual\n" ); return 1; }
-    win = make( argv[1], x, y, w, h, vis, color, 0 );
+    win = make( argv[1], x, y, w, h, vis, color, 0, 0 );
     if (relative) XSetWindowBackgroundPixmap( d, win, ParentRelative );
     if (gl) { context = glXCreateContext( d, vis, NULL, True ); glXMakeCurrent( d, win, context ); }
     for (i = 7; i < argc; i++)
     {
         if (!strcmp( argv[i], "inner" )) XMapWindow( d, inner = XCreateSimpleWindow( d, win, w / 2 - 30, h / 2 - 20, 60, 40, 0, 0, 0xffffff ) );
-        if (!strcmp( argv[i], "dialog" )) { snprintf( name, sizeof(name), "%s-dialog", argv[1] ); make( name, x + w + 40, y, 160, 90, vis, ~color & 0xffffff, win ); }
+        if (!strcmp( argv[i], "dialog" ) || !strcmp( argv[i], "modal" ))
+        {
+            snprintf( name, sizeof(name), "%s-dialog", argv[1] );
+            make( name, x + w + 40, y, 160, 90, vis, ~color & 0xffffff, win, !strcmp( argv[i], "modal" ) );
+        }
     }
     snprintf( file, sizeof(file), "%s.do", argv[1] );
     for (;;)

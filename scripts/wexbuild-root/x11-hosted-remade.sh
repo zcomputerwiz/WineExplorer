@@ -96,7 +96,12 @@ click_on() { local c; c=($(client_of $1)); xdotool mousemove $((c[0] + 20)) $((c
 do_it() { echo "$((++COUNT)) ${*:2}" >"$OUT/$1.do"; sleep 2; }
 click_on inner; type_in inner && ok "the clicked program has the keyboard" || bad "the clicked program has no keyboard before any change"
 click_on plain; type_in plain && ok "and another one after a click on it" || bad "a click does not bring another one to the front before any change"
-click_on owner; type_in owner && echo "NOTE a program with a dialog gets the keyboard by a click" || echo "NOTE a click on a program with a dialog gives its dialog the keyboard"
+click_on owner; type_in owner && ok "a program with a tool window or \"Find\" gets the keyboard by a click" || bad "a click on a program with a dialog that does not lock it gives the dialog the keyboard (BINT-182)"
+(cd "$OUT" && exec "$TOOLS/client" lock 860 300 160 160 555577 modal >"$OUT/lock.txt" 2>/dev/null) & LOCK=$!; PIDS+=($LOCK)
+till 30 'ctl lock-dialog state | grep -q normal'; sleep 1
+click_on lock
+keys=$(xdotool getwindowfocus getwindowname 2>/dev/null); [ "$keys" = lock-dialog ] && ok "a dialog that locks its window has the keyboard after a click on the window" || bad "a click on a locked window: '$keys' has the keyboard"
+kill $LOCK; sleep 1
 click_on inner
 for round in 1 2; do
     for t in Fluent:32 Classic:24; do
@@ -117,6 +122,7 @@ for t in Fluent:32 Classic:24; do
     do_it relative min; ctl relative state | grep -q min || bad "it is not minimized"
     [ -z "${PID[remade-xterm]}" ] || ctl remade-xterm min >/dev/null
     theme ${t%:*}; ctl relative restore >/dev/null; [ -z "${PID[remade-xterm]}" ] || ctl remade-xterm restore >/dev/null; sleep 3; look "minimized during the change to ${t%:*}" ${t#*:} $ALL
+    c=($(client_of relative)); [ "$((c[2] - c[0]))x$((c[3] - c[1]))" = 240x160 ] && ok "$n: it has the size of before in the new frame" || bad "$n: it had 240x160 and comes back with $((c[2] - c[0]))x$((c[3] - c[1])) (BINT-183)"
     grep -qx "size 1 1" "$OUT/relative.txt" && bad "$n: the minimized program was told that it is 1x1" || ok "$n: the minimized program was not told that it is 1x1"
 done
 # in frames that were made again: a program that ends or hides takes its frame along, and one can start with the effects on
