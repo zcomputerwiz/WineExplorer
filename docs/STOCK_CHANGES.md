@@ -14839,3 +14839,21 @@ without a cache 305 and 530 (once for each user and driver).
 
 Checks: `dcomp` X11 and Wayland, 64 and 32 bit, without a failure, the nine scenes within 1 of the CPU compositor's (fade 2); `d3d11:d3d11`, `dxgi:dxgi`, `dwmapi`, `d2d1:d2d1`, `graphicscapture:capture` X11 and Wayland as before.
 Notepad's context menu with and without desktop effects: no pixel differs. Edge's menus and Copilot in a machine with a virtual card. With the Vulkan renderer, which has no such route, the new scenes fail as the old ones of `test_gpu_scene` do.
+
+## Findings of the real computer, second round (BGFX-85, 86, 89 to 92, 2027-01-01, Wine branch `claude/real-computer-2` on `claude/gpu-scene-clips`)
+
+- `include/wine/gdi_driver.h` (114), `include/wine/opengl_driver.h`, `dlls/win32u/window.c`, `opengl.c`: a client surface remembers for which kind of window it was made (`alpha_state`), and a drawable whose surface is of the wrong
+  kind is replaced after the swap. win32u, opengl32 and the three drivers have to be built together.
+- `dlls/winewayland.drv/wayland_pointer.c`, `waylanddrv.h`: a surface knows whether its window has set a cursor (`cursor_set`); if not, it has the last visible one of the process.
+- `dlls/shell32/undolist.c` (new): the operations that Undo can take back, in `HKCU\Software\Wine\ShellUndo` (volatile; elevated programs have theirs in HKLM). `undo.c` keeps what it does with one operation.
+- `dlls/shell32/shlfileop.c`: `continue_as_administrator()` also for folders of Linux's root when the service is installed (`wexfileop.exe linux ...`, not elevated); what is done as administrator is recorded for Undo.
+- `dlls/shell32/shellord.c`: `IsUserAnAdmin()` is `CheckTokenMembership()`.
+- `dlls/shell32/classes.c` `get_user_choice()`: the type that the user has chosen for an extension, asked before `HKCR` by `HCR_MapTypeToValue()`, `ShellExecute()`, `IQueryAssociations` and the Open With dialog, which writes it.
+  Not for programs.
+- `dlls/shell32/assoc.c`, `include/shlwapi.h`: `ASSOCSTR_PROGID`; the length is returned also when the buffer was large enough, as Windows does.
+- `programs/openwith` (new), `include/shobjidl.idl` (`IOpenWithLauncher`, not in Microsoft's file), `loader/wine.inf.in`: the system's Open With window for programs that ask by COM, and `openwith.exe FILE`.
+- `programs/control/control.c`: `ms-settings:defaultapps` is Set Program Access and Defaults.
+- `dlls/dcomp/tests/dcomp.c`: hides the pointer, which a compositor without a hardware cursor paints into the screen.
+
+Checks, old and new layers side by side, 64 and 32 bit: `shell32` shlfileop (in a folder that can be written), recyclebin, settings, shellole, shlfolder, shlexec, assoc, `shlwapi:assoc`, `user32` msg, win, input, cursoricon,
+`win32u`, `dcomp`, `dxgi`, `d3d11`, `dwmapi`, `setupapi:misc`, `advapi32:registry`, X11 and Wayland: no new failure.
