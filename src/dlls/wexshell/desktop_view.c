@@ -3114,6 +3114,17 @@ static void move_dragged(POINT pt)
     InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
 }
 
+/* A special folder cannot be dropped on a window that lies over the desktop: as with a file, the pointer says so. */
+static BOOL over_desktop(void)
+{
+    POINT pt;
+    HWND under;
+
+    GetCursorPos(&pt);
+    under = WindowFromPoint(pt);
+    return !under || under == g_desktop_view.hwnd || IsChild(under, g_desktop_view.hwnd) || IsChild(g_desktop_view.hwnd, under);
+}
+
 /* placed: they stay where they are now, else they go back */
 static void finish_drag(BOOL placed)
 {
@@ -3682,6 +3693,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             }
             /* a special folder has no file to give away: it gets another place, no more */
             move_dragged(pt);
+            SetCursor(LoadCursorW(NULL, over_desktop() ? (const WCHAR *)IDC_ARROW : (const WCHAR *)IDC_NO));
         }
         else if (g_desktop_view.marquee_active)
         {
@@ -3848,7 +3860,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DESKTOP_ITEM *clicked = NULL;
 
             clicked_idx = g_desktop_view.dragged_index;
-            if (g_desktop_view.drag_moved) finish_drag(TRUE);
+            if (g_desktop_view.drag_moved)
+            {
+                finish_drag(over_desktop());
+                SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_ARROW));
+            }
             else
             {
                 g_desktop_view.drag_active = FALSE;

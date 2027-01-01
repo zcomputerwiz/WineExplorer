@@ -19,7 +19,7 @@
 
 /* wex-vpointer WIDTH HEIGHT COMMAND...: on WAYLAND_DISPLAY, with the output's size in logical pixels, runs
  *   move X Y     absolute motion to X,Y
- *   down / up    left button press / release
+ *   down / up    left button press / release; rdown / rup the right one
  *   finger AXIS WAY N    a touchpad: N frames of WAY pixels on AXIS (0 vertical, 1 horizontal), then the fingers are lifted
  *   wheel AXIS STEPS     a wheel
  *   sleep MS     wait
@@ -96,10 +96,10 @@ int main( int argc, char **argv )
             stamp( "move", x, y );
             i += 2;
         }
-        else if (!strcmp( argv[i], "down" ) || !strcmp( argv[i], "up" ))
+        else if (!strcmp( argv[i], "down" ) || !strcmp( argv[i], "up" ) || !strcmp( argv[i], "rdown" ) || !strcmp( argv[i], "rup" ))
         {
-            int down = !strcmp( argv[i], "down" );
-            zwlr_virtual_pointer_v1_button( pointer, now_ms(), BTN_LEFT,
+            int right = argv[i][0] == 'r', down = !strcmp( argv[i] + right, "down" );
+            zwlr_virtual_pointer_v1_button( pointer, now_ms(), right ? BTN_RIGHT : BTN_LEFT,
                                             down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED );
             zwlr_virtual_pointer_v1_frame( pointer );
             wl_display_flush( display );
