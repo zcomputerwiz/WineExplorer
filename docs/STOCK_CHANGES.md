@@ -14857,3 +14857,26 @@ Notepad's context menu with and without desktop effects: no pixel differs. Edge'
 
 Checks, old and new layers side by side, 64 and 32 bit: `shell32` shlfileop (in a folder that can be written), recyclebin, settings, shellole, shlfolder, shlexec, assoc, `shlwapi:assoc`, `user32` msg, win, input, cursoricon,
 `win32u`, `dcomp`, `dxgi`, `d3d11`, `dwmapi`, `setupapi:misc`, `advapi32:registry`, X11 and Wayland: no new failure.
+
+## Firefox's text and installers of app packages (BGFX-93 to 96, 2027-01-01, Wine branch `claude/packaged-installers` on `claude/real-computer-2`)
+
+- `libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c` `is_same_vectorizable_expr()`: expressions of different result types are not put into one. In upstream's vkd3d 2.2. Test: `test_casts` in `d3dcompiler_43:hlsl_d3d11` (and 46, 47).
+- `dlls/dwrite/fontlist.c` (new), `main.c`, `font.c`: the list of system fonts and family replacements in a section of the session, `__wine_dwrite_fonts`, written by processes that can read the registry and read by those that cannot.
+  It has no access list, so that a process without any rights can read it, and a label that keeps processes of low integrity from writing. Test: `test_shared_font_list` in `dwrite:font`.
+- `dlls/win32u/font.c` `get_external_font_path()`: external fonts are registered as `C:\windows\Fonts\.share\...` (`.local`, `.texmf`, `.wine`) when these links exist (`setup-machine-root.sh` makes them). Without them nothing changes.
+- `dlls/shell32/desktop_wallpaper.c` (new), `include/shobjidl.idl`: `IDesktopWallpaper`.
+- `dlls/appxdeploymentclient`: the caller's dependencies, and the progress of the operations.
+- `server/uwp_context.c` `dependency_classes()`: frameworks that only the user of the package has.
+- `dlls/wintrust/softpub.c`, `include/wincrypt.h`: RFC 3161 time stamps: signature, digest, imprint, and a chain for time stamps are checked; then the signer's certificate is judged at the stamp's time.
+- For 32-bit programs of the Windows App SDK (BGFX-97), all measured on 32-bit Windows 11 by what the methods remove from the stack:
+  - `dlls/d2d1/factory.c`, `device.c`: the three private interfaces ({6f72c0a2}, {46fdbfea}, {2ea67ed7}) are there for 32-bit programs too; method 5 of the factory has eleven arguments.
+  - `dlls/d3d11/device.c`: {26c5dc23} likewise; the rectangle of method 6 is passed by value, methods 3 and 4 have no arguments.
+  - `dlls/dcomp/device.c`: method 45 of the device and 34 to 47 of the visual; method 3 of {6b556968}, which Microsoft.UI.Windowing.Core.dll calls (also on 64 bit).
+  - `dlls/dwrite/analyzer.c`: {b7e6163e}, whose method has five arguments.
+  - `dlls/wow64win/user.c`, `dlls/win32u/input.c`: `NtCreateCompositionInputSink()` converts the block of a 32-bit caller; a sink keeps its windows.
+  - `dlls/user32/input.c`, `user32.spec`: `DelegateInput()` has six arguments on 32 bit, and the sink is the one that names the delegate. Export 2557 (`sysparams.c`), a point between two DPI contexts.
+  - `dlls/ntdll/rtl.c`, `ntdll.spec`: the state's name of `RtlSubscribeWnfStateChangeNotification()` is a 64-bit value.
+- `dlls/dwrite/font.c`: the machine's `Fonts\Replacements` in the 64-bit view (BGFX-98).
+
+Checks, old and new modules next to each other, 64 and 32 bit: `d3dcompiler_43/46/47`, `d3dx9_36:effect`, `d2d1:d2d1`, `d3d10:effect`, `d3d10core`, `d3d11:d3d11`, `dcomp`, `dxgi`, `dwrite`, `user32:input`, `win32u`, `gdi32:font`, `gdiplus:font`, `usp10`, `wintrust`, `crypt32`, `shell32`, `setupapi:install`: no new failure. Firefox 162
+in a machine with a virtual card: its own pages, a local page and Wikipedia, with its sandbox and the GPU on.
