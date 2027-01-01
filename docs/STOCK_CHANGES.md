@@ -14790,3 +14790,8 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 
 - `server/queue.c`, `expire_mouse_tracking_timer()`: when the pointer goes to another top-level window, the timer of `TrackMouseEvent()` in the thread of the one before expires. No change of the protocol.
 - `dlls/win32u/input.c`, `update_current_mouse_window()`: a mouse message for another window of the thread, or for the frame of the same one, ends the tracking too, unless the mouse is captured. `check_tracking_end()` has what was written there twice.
+
+## fonts: Tahoma does not join or kern Latin letters by itself (BGFX-81, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `fonts/tahoma.sfd`, `tahomabd.sfd`: the Latin ligatures are discretionary (`dlig`), and the Latin kerning belongs to no feature, as with Windows' Tahoma. In the `.ttf` files only the tables `GSUB` and `GPOS` were replaced, by those that fontforge makes from the changed source: the whole fonts made by another version of it differ in more than that.
+- `dlls/dwrite/tests/analyzer.c`, `test_tahoma_shaping()`.
