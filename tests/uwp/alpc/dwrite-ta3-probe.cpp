@@ -56,6 +56,21 @@ struct source : public IDWriteTextAnalysisSource
 typedef HRESULT (STDMETHODCALLTYPE *slot3_fn)(void *iface, IDWriteTextAnalysisSource *src, UINT_PTR pos, UINT_PTR len,
                                              void *a, void *b, void *buffer, UINT_PTR flags);
 
+#ifdef __i386__
+static int slot3_bytes;
+
+/* calls with all eight arguments on the stack and counts what the method removes */
+static HRESULT __attribute__((noinline)) call_slot3(void *fn, const void *args)
+{
+    const void *src = args; int left; HRESULT hr;
+    asm volatile("movl %%esp, %%ebx\n\tsubl $32, %%esp\n\tmovl %%esp, %%edi\n\tmovl $8, %%ecx\n\tcld\n\trep movsl\n\tcall *%%eax\n\t"
+                 "movl %%ebx, %%ecx\n\tsubl %%esp, %%ecx\n\tmovl %%ebx, %%esp"
+                 : "=a"(hr), "=c"(left), "+S"(src) : "0"(fn) : "ebx", "edi", "edx", "memory", "cc");
+    slot3_bytes = 32 - left;
+    return hr;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     static unsigned char buffer[8192], pat[8192];
@@ -100,7 +115,11 @@ int main(int argc, char **argv)
     printf("slot 3: %u chars:", src.len);
     for (i = 0; i < src.len; i++) printf(" %04x", text[i]);
     printf(", flags %#llx\n", (unsigned long long)flags);
+#ifdef __i386__
+    { const void *args[8] = {priv, (IDWriteTextAnalysisSource *)&src, 0, (void *)(UINT_PTR)src.len, &ab[0], &ab[1], buffer, (void *)flags}; hr = call_slot3((*(void ***)priv)[3], args); printf("%d bytes of arguments with the object\n", slot3_bytes); }
+#else
     hr = ((slot3_fn)(*(void ***)priv)[3])(priv, &src, 0, src.len, &ab[0], &ab[1], buffer, flags);
+#endif
     printf("hr %#lx, a %#x, b %#x (after them: %#x %#x)\n", hr, ab[0], ab[1], ab[2], ab[3]);
     for (i = 0; i < sizeof(buffer); i++) if (buffer[i] != pat[i]) { if (first == ~0u) first = i; last = i; }
     if (first == ~0u) printf("buffer untouched\n");
