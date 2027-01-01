@@ -570,6 +570,7 @@ class PackagingTests(unittest.TestCase):
                                             capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual((machine / 'drive_c/windows/Fonts/fixture.ttf').resolve(), target)
+                    self.assertEqual(os.readlink(machine / 'drive_c/windows/Fonts/.share'), '/usr/share/fonts')
                     if skip == '1':
                         self.assertFalse(log.exists())
                     else:
