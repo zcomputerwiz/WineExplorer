@@ -95,6 +95,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define IDM_NEW_SHORTCUT      113
 #define IDM_NEW_TEXT          114
 #define IDM_PROPERTIES        115
+#define IDM_UNDO              116
 
 static DESKTOP_VIEW g_desktop_view;
 
@@ -3136,6 +3137,38 @@ static void start_paste(HWND hwnd, WCHAR *paths, const WCHAR *folder, DWORD effe
     free(paths);
 }
 
+/* The newest file operation of any window: shell32 offers to take it back in the menu of a folder's background. text: only how the menu
+ * calls it ("Undo Copy"); FALSE when there is none. */
+static BOOL desktop_undo(HWND hwnd, WCHAR *text, int size)
+{
+    static const UINT undo_id = 1 + FCIDM_SHVIEW_UNDO - 0x7000;   /* the menu's first id is 1 */
+    CMINVOKECOMMANDINFO info = {sizeof(info), CMIC_MASK_ASYNCOK, hwnd, "undo", NULL, NULL, SW_SHOWNORMAL};
+    HMENU temp = CreatePopupMenu();
+    IContextMenu *background;
+    IShellFolder *folder;
+    ITEMIDLIST *pidl;
+    WCHAR name[64];
+    BOOL found = FALSE;
+
+    if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOPDIRECTORY, &pidl)))
+    {
+        if (SUCCEEDED(SHBindToObject(NULL, pidl, NULL, &IID_IShellFolder, (void **)&folder)))
+        {
+            if (SUCCEEDED(IShellFolder_CreateViewObject(folder, hwnd, &IID_IContextMenu, (void **)&background)))
+            {
+                IContextMenu_QueryContextMenu(background, temp, 0, 1, 0x7fff, CMF_NORMAL);
+                found = GetMenuStringW(temp, undo_id, text ? text : name, text ? size : ARRAYSIZE(name), MF_BYCOMMAND) > 0;
+                if (found && !text) IContextMenu_InvokeCommand(background, &info);
+                IContextMenu_Release(background);
+            }
+            IShellFolder_Release(folder);
+        }
+        CoTaskMemFree(pidl);
+    }
+    DestroyMenu(temp);
+    return found;
+}
+
 static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
 {
     WCHAR folder[MAX_PATH], *paths;
@@ -3151,6 +3184,7 @@ static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
 
 static void show_desktop_context_menu(HWND hwnd, POINT pt)
 {
+    WCHAR undo_text[64];
     HMENU hMenu = CreatePopupMenu();
     HMENU hSubArrange = CreatePopupMenu();
     HMENU hSubNew = CreatePopupMenu();
@@ -3180,6 +3214,7 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, paste_flags, IDM_PASTE, L"&Paste");
     AppendMenuW(hMenu, paste_flags, IDM_PASTE_SHORTCUT, L"Paste &Shortcut");
+    if (desktop_undo(hwnd, undo_text, ARRAYSIZE(undo_text))) AppendMenuW(hMenu, MF_STRING, IDM_UNDO, undo_text);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSubNew, L"&New");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
@@ -4074,6 +4109,9 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDM_PASTE:
             if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
             break;
+        case IDM_UNDO:
+            desktop_undo(hwnd, NULL, 0);
+            break;
         case IDM_PASTE_SHORTCUT:
             if (clipboard_can_paste()) paste_from_clipboard(hwnd, TRUE);
             break;
@@ -4189,6 +4227,14 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             if (i < g_desktop_view.item_count) begin_rename(hwnd, g_desktop_view.items[i]);
             return 0;
 
+        case 'Z':
+            if (ctrl_down())
+            {
+                desktop_undo(hwnd, NULL, 0);
+                return 0;
+            }
+            break;
+
         case 'V':
             if (ctrl_down())
             {
@@ -4267,6 +4313,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     WNDCLASSW wc;
     RECT view;
 
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Wine\\ShellUndo");   /* shell32's undo.c: an undo ends with the shell, as on Windows */
     memset(&g_desktop_view, 0, sizeof(g_desktop_view));
     g_desktop_view.host_monitors = GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_FLAGS, &uof,
                                                              sizeof(uof), NULL) && (uof.dwFlags & DF_WINE_HOST_MONITORS) &&
