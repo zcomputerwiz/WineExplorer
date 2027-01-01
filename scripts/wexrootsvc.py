@@ -69,10 +69,10 @@ class Service:
             return self.error("InvalidArgs", exc)
         return self.error("Failed", exc)
 
-    def change(self, sender, interactive, ok, fail, act, check=None):
+    def change(self, sender, interactive, ok, fail, act, check=None, details=None):
         """A change for the caller sender: check() first (an exception answers at once, before any password), then
         polkit's action, then act(). act returns None or a tuple of D-Bus values, the method's reply. ok and fail are
-        the method's async callbacks."""
+        the method's async callbacks. details are polkit's: "polkit.message" replaces the action's own question."""
         self.touch()
         if check is not None:
             try:
@@ -105,7 +105,7 @@ class Service:
         subject = dbus.Struct((dbus.String("system-bus-name"),
                                dbus.Dictionary({"name": dbus.String(sender, variant_level=1)}, signature="sv")),
                               signature="sa{sv}")
-        authority.CheckAuthorization(subject, self.action, dbus.Dictionary({}, signature="ss"),
+        authority.CheckAuthorization(subject, self.action, dbus.Dictionary(details or {}, signature="ss"),
                                      dbus.UInt32(1 if interactive else 0), "",
                                      dbus_interface="org.freedesktop.PolicyKit1.Authority", timeout=POLKIT_TIMEOUT,
                                      reply_handler=done, error_handler=failed)

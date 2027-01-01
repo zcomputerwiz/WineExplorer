@@ -82,6 +82,7 @@ struct boot_set_options_params { char text[WEX_BOOT_OPTIONS_MAX]; DWORD generati
 struct timesync_get_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_set_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_now_params { DWORD err; };
+struct files_run_params { ULONG64 sources; ULONG64 target; char verb[16]; DWORD replace; DWORD err; char message[512]; };
 struct appsvc_start_params { DWORD err; };
 struct update_status_params { WEX_UPDATE_STATUS status; DWORD err; };
 struct update_settings_params { DWORD mode, day, hour; char message[512]; DWORD err; };

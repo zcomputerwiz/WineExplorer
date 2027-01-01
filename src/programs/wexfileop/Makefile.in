@@ -1,5 +1,5 @@
 MODULE    = wexfileop.exe
-IMPORTS   = shell32 user32
+IMPORTS   = shell32 user32 wexhost
 
 EXTRADLLFLAGS = -mwindows -municode
 

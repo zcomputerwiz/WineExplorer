@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# D-Bus activation of Windows Explorer's file operations in root's folders (installer/systemd/wex-files1.service)
+[D-BUS Service]
+Name=org.wineexplorer.Files1
+Exec=/bin/false
+User=root
+SystemdService=wex-files1.service

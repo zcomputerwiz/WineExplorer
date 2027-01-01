@@ -1318,6 +1318,37 @@ static NTSTATUS timesync_now( void *args )
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ files of root: org.wineexplorer.Files1 */
+
+#define FILES_NAME "org.wineexplorer.Files1"
+
+static NTSTATUS files_run( void *args )
+{
+    struct files_run_params *params = args;
+    const char *verb = params->verb, *target = (const char *)(ULONG_PTR)params->target, *source;
+    dbus_bool_t replace = !!params->replace, interactive = TRUE;
+    DBusMessageIter it, list;
+    DBusMessage *msg;
+
+    params->err = ERROR_NOT_SUPPORTED;
+    if (!load_dbus()) return STATUS_SUCCESS;
+    params->err = ERROR_INVALID_PARAMETER;
+    if (!valid_utf8( target )) return STATUS_SUCCESS;
+    if (!(msg = p_dbus_message_new_method_call( FILES_NAME, "/org/wineexplorer/Files1", FILES_NAME, "Run" ))) return STATUS_SUCCESS;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &verb );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "s", &list );
+    for (source = (const char *)(ULONG_PTR)params->sources; *source && valid_utf8( source ); source += strlen( source ) + 1)
+        p_dbus_message_iter_append_basic( &list, DBUS_TYPE_STRING, &source );
+    p_dbus_message_iter_close_container( &it, &list );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &target );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_BOOLEAN, &replace );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_BOOLEAN, &interactive );
+    if (!*source) params->err = call_bus( msg, NULL, params->message, sizeof(params->message) );
+    p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
 /* ------------------------------------------------------------------ the app-service broker's session starter */
 
 /* docs/uwp/APP_SERVICES.md: the session bus activates wex-appservice-start (installer/dbus/session), which starts
@@ -4773,6 +4804,7 @@ STUB( boot_set_options, struct boot_set_options_params )
 STUB( timesync_get, struct timesync_get_params )
 STUB( timesync_set, struct timesync_set_params )
 STUB( timesync_now, struct timesync_now_params )
+STUB( files_run, struct files_run_params )
 STUB( appsvc_start, struct appsvc_start_params )
 STUB( user_get, struct user_get_params )
 STUB( net_get_status, struct net_get_status_params )

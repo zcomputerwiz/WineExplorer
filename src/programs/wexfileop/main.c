@@ -3,6 +3,7 @@
  *
  *   wexfileop copy|move|rename FLAGS TO FROM...
  *   wexfileop delete FLAGS FROM...
+ *   wexfileop linux ... (the same; in folders of Linux, not elevated)
  *
  * shell32 starts it with the verb runas when an administrator may not change a folder of the machine and chooses to continue.
  * FLAGS are FOF_* in hexadecimal. The names are those that an elevated program has for the files: the user's own folder is
@@ -33,6 +34,7 @@
 #include <wchar.h>
 #include <windows.h>
 #include <shellapi.h>
+#include "wexhost.h"
 
 /* the names with a null behind each and one more at the end */
 static WCHAR *make_list(WCHAR **names, int count)
@@ -109,17 +111,71 @@ static int remove_copied(WCHAR *from, const WCHAR *to)
     return operation(FO_DELETE, &from, 1, NULL, FOF_NOCONFIRMATION);   /* says what is wrong */
 }
 
+/* In folders that belong to Linux's root no elevated program of Windows may write, either: Linux's own administrator is asked for there,
+ * and a service does it. This program is not elevated then; it hands over the Unix names and asks about what would be replaced, but not
+ * about the first item: that question was answered before the operation failed. */
+static int linux_operation(const WCHAR *verb, FILEOP_FLAGS flags, const WCHAR *to, WCHAR **from, int count)
+{
+    char verbA[16], *sources = NULL, *p, *name, *target = NULL, messageA[512];
+    WCHAR path[MAX_PATH], format[512], text[1024];
+    BOOL replace = FALSE, into = FALSE, is_dir;
+    size_t size = 1;
+    DWORD_PTR args[1];
+    DWORD attributes;
+    int i, ret;
+
+    if (to && !(target = wine_get_unix_file_name(to))) return ERROR_INVALID_NAME;
+    into = to && (attributes = GetFileAttributesW(to)) != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+    for (i = 0; i < count; i++)
+    {
+        WCHAR *base = wcsrchr(from[i], '\\');
+
+        attributes = into && base && join(path, to, base + 1) ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
+        if (attributes != INVALID_FILE_ATTRIBUTES) replace = TRUE;
+        if (i && attributes != INVALID_FILE_ATTRIBUTES && !(flags & FOF_NOCONFIRMATION))
+        {
+            /* the shell's own question: IDS_OVERWRITEFOLDER_TEXT, IDS_OVERWRITEFILE_TEXT */
+            is_dir = !!(attributes & FILE_ATTRIBUTE_DIRECTORY);
+            args[0] = (DWORD_PTR)(base + 1);
+            LoadStringW(GetModuleHandleW(L"shell32.dll"), is_dir ? 141 : 135, format, ARRAYSIZE(format));
+            FormatMessageW(FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_ARGUMENT_ARRAY, format, 0, 0, text, ARRAYSIZE(text), (va_list *)args);
+            ret = MessageBoxW(NULL, text, L"Windows Explorer", MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
+            if (ret == IDNO) continue;
+            if (ret != IDYES) return ERROR_CANCELLED;
+        }
+        if (!(name = wine_get_unix_file_name(from[i])) || !(p = realloc(sources, size + strlen(name) + 1))) return ERROR_INVALID_NAME;
+        sources = p;
+        strcpy(sources + size - 1, name);
+        size += strlen(name) + 1;
+        sources[size - 1] = 0;
+        HeapFree(GetProcessHeap(), 0, name);
+    }
+    if (!sources) return ERROR_CANCELLED;
+    WideCharToMultiByte(CP_ACP, 0, verb, -1, verbA, sizeof(verbA), NULL, NULL);
+    ret = WexFilesRun(NULL, verbA, sources, target ? target : "", replace, messageA, sizeof(messageA));
+    if (!ret || ret == ERROR_CANCELLED) return ret;
+    if (ret != ERROR_GEN_FAILURE || !messageA[0]) return ret;   /* the caller has words for it */
+    MultiByteToWideChar(CP_UTF8, 0, messageA, -1, text, ARRAYSIZE(text));
+    MessageBoxW(NULL, text, L"Windows Explorer", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    return ERROR_CANCELLED;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *cmdline, int show)
 {
     static const FILEOP_FLAGS allowed = FOF_FILESONLY | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NORECURSION | FOF_RENAMEONCOLLISION |
                                         FOF_SILENT;
     WCHAR **argv, *name, copy[MAX_PATH];
     FILEOP_FLAGS flags;
-    int argc, ret, i;
+    int argc, ret, i, to_linux;
     DWORD attributes;
     BOOL into;
 
     if (!(argv = CommandLineToArgvW(GetCommandLineW(), &argc)) || argc < 4) return ERROR_INVALID_PARAMETER;
+    if (!wcscmp(argv[1], L"linux"))
+    {
+        if (argc < 5 + (to_linux = !!wcscmp(argv[2], L"delete"))) return ERROR_INVALID_PARAMETER;
+        return linux_operation(argv[2], wcstoul(argv[3], NULL, 16), to_linux ? argv[4] : NULL, argv + 4 + to_linux, argc - 4 - to_linux);
+    }
     flags = wcstoul(argv[2], NULL, 16) & allowed;
 
     if (!wcscmp(argv[1], L"delete")) return operation(FO_DELETE, argv + 3, argc - 3, NULL, flags);

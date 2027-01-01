@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# org.wineexplorer.Files1: Windows Explorer's file operations in root's folders (scripts/wex-files1.py). Started by D-Bus
+# activation (org.wineexplorer.Files1.service in dbus-1/system-services); it ends by itself after a minute without calls.
+[Unit]
+Description=WineExplorer file operations with an administrator's password
+
+[Service]
+Type=dbus
+BusName=org.wineexplorer.Files1
+ExecStart=/usr/local/sbin/wex-files1
+# it sees the files as the user does (/home, /tmp, disks mounted later), and needs root's rights to files alone
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
