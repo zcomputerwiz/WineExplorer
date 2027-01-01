@@ -355,6 +355,13 @@ centre is inside, as `dcomp_inside_clip` tests). A SOFT edge has to be at a whol
 present has to know it too: only the narrow route's scenes kept their frame on the GPU, so that the target's own swapchain, presenting into any other scene, had a CPU frame (reason
 `frame`). That was every present of Copilot, whose scenes are never opaque, and of Edge while it is resized. Numbers: `STOCK_CHANGES.md`, BGFX-17.
 
+## D-GPU 1b: scales, round and soft clips, CPU frames (2027-01-01, BGFX-84)
+
+Wine `claude/gpu-scene-clips`. The census was repeated on Notepad with its menus open: a WinUI menu is two content layers, a 1x1 plain colour (a CPU frame of another device) scaled by 4096 below a SOFT rounded clip, and the
+entries over it. Instead of coverage computed for each layer, as designed above, the program does what the CPU compositor does: where an edge goes through a pixel it composes the scene at 64 places. So there is no conflation
+difference, and the test bound is 1. Only the pixels on an edge pay for it. The shape of a glass sheet is read from a mask that the same program draws (the "GPU shape" of step 4). Programs are made when they are needed first:
+WinUI has a Direct3D device for each menu, so "after the first frame" meant after the first frame of every menu. Left for the CPU: rotations, and groups of several layers below opacity 1 (no program seen that has either), and Vulkan.
+
 ## D-GPU 1c: dropped after its diagnosis (2026-12-10)
 
 1c was to upload Chromium's CPU-only main-window frame. Its trace (folded into Wine `claude/dcomp-narrow-layered`
