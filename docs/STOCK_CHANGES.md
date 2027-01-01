@@ -15053,3 +15053,12 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 
 - `loader/wine.inf.in`: the protocol `ms-settings`, opened with `control.exe`.
 - `programs/control/control.c`, `settings_command()`: a table of the pages and what has them here. Only what is in the table is started, since an address may come from a web page; another page gives the Control Panel, as Windows shows the first page of Settings.
+
+## winex11.drv: the colours of a half transparent window where nothing blends (BGFX-79, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `dlls/winex11.drv/bitblt.c`, `put_unblended_image()`: without a compositor the pixels of `UpdateLayeredWindow` are divided by their alpha before they go into the window. `dlls/user32/tests/win.c`: two more cases.
+
+## server, win32u: WM_MOUSELEAVE at once (BGFX-80, 2026-12-31, Wine branch `claude/first-install-findings`)
+
+- `server/queue.c`, `expire_mouse_tracking_timer()`: when the pointer goes to another top-level window, the timer of `TrackMouseEvent()` in the thread of the one before expires. No change of the protocol.
+- `dlls/win32u/input.c`, `update_current_mouse_window()`: a mouse message for another window of the thread, or for the frame of the same one, ends the tracking too, unless the mouse is captured. `check_tracking_end()` has what was written there twice.
