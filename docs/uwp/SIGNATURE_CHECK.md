@@ -149,6 +149,7 @@ test certificate trusted already). The broker side (`appxdoc`, `appxnone` in `we
 written and compiles with the suite's own compile lines; it runs in session 0's suite, as does the whole path through the
 broker (limited token, consent on the secure desktop, the elevated copy).
 
-Not done: a Store-signed package (Microsoft's chain, its root and the Store EKU) has not been through it; countersignature time stamps are ignored; no logo or capabilities in
+Since 2027-01-01: packages signed by the Store pass (the publisher's name in either order, RFC 3161 time stamps; BGFX-95, `tests/uwp/signature/timestamps.sh`).
+Not done: the Store EKU is not asked for; no logo or capabilities in
 the window yet; the installer window installs for the user only (App Installer has no all-users choice either); the consent
 window for an all-users install was not looked at on a screen (the text it shows was read from the test hook's file).
