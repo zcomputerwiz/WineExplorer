@@ -656,6 +656,49 @@ static void part_messages(void)
 
 /* ---- */
 
+/* ---- the report's file and the folder for temporary files; path has MAX_PATH + 64 characters */
+
+static bool open_report( const WCHAR *kind, WCHAR *path )
+{
+    WCHAR name[80];
+    SYSTEMTIME t;
+
+    ReleaseDC( NULL, GetDC( NULL ) );   /* loads the display driver */
+    wayland = GetModuleHandleW( L"winewayland.drv" ) != NULL;
+    GetModuleFileNameW( NULL, here, ARRAYSIZE(here) );
+    PathRemoveFileSpecW( here );
+    PathRemoveBackslashW( here );       /* D:\ itself */
+    GetLocalTime( &t );
+    swprintf( name, ARRAYSIZE(name), L"%04d-%02d-%02d %02d.%02d %ls%ls%ls.txt", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+              !GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "wine_get_version" ) ? L"windows" : wayland ? L"wayland" : L"x11", *kind ? L" " : L"", kind );
+    swprintf( path, MAX_PATH + 64, L"%ls\\results", here );
+    CreateDirectoryW( path, NULL );
+    wcscat( path, L"\\" ); wcscat( path, name );
+    if (!(report = _wfopen( path, L"w" )))
+    {
+        SHGetFolderPathW( NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, path );
+        wcscat( path, L"\\Measured " ); wcscat( path, name );
+        if (!(report = _wfopen( path, L"w" ))) { MessageBoxW( NULL, path, L"Cannot write the report", MB_OK | MB_ICONERROR ); return false; }
+    }
+    GetTempPathW( ARRAYSIZE(temp_dir), temp_dir );
+    swprintf( temp_dir + wcslen( temp_dir ), 64, L"measure-%u", (UINT)GetCurrentProcessId() );
+    CreateDirectoryW( temp_dir, NULL );
+    return true;
+}
+
+static void make_status( HINSTANCE inst )
+{
+    RECT work;
+
+    SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
+    status_window = CreateWindowExW( WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", NULL, WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE, work.right - 330, work.bottom - 50, 320, 40,
+                                     NULL, NULL, inst, NULL );
+    SendMessageW( status_window, WM_SETFONT, (WPARAM)GetStockObject( DEFAULT_GUI_FONT ), 0 );
+    ShowWindow( status_window, SW_SHOWNOACTIVATE );
+}
+
+#ifndef WEX_NO_MAIN
+
 static const struct { char letter; const WCHAR *title; void (*run)(void); } parts[] =
 {
     { 's', L"The computer", part_system },
@@ -674,39 +717,15 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE, WCHAR *cmd, int )
     static const WCHAR title[] = L"WineExplorer measurements";
     bool quiet = wcsstr( cmd, L"/quiet" ) != NULL;
     const WCHAR *only = wcsstr( cmd, L"/only:" );
-    WCHAR path[MAX_PATH + 64], name[64];
+    WCHAR path[MAX_PATH + 64];
     SYSTEMTIME t;
-    RECT work;
 
-    ReleaseDC( NULL, GetDC( NULL ) );   /* loads the display driver */
-    wayland = GetModuleHandleW( L"winewayland.drv" ) != NULL;
-    GetModuleFileNameW( NULL, here, ARRAYSIZE(here) );
-    PathRemoveFileSpecW( here );
-    PathRemoveBackslashW( here );       /* D:\ itself */
     if (!quiet && MessageBoxW( NULL, L"This takes about four minutes. Windows open and close by themselves.\n\nSave your work and close other programs first, then leave the mouse and the "
                                      L"keyboard alone until the message at the end.", title, MB_OKCANCEL | MB_ICONINFORMATION ) != IDOK) return 1;
 
+    if (!open_report( L"", path )) return 1;
+    make_status( inst );
     GetLocalTime( &t );
-    swprintf( name, ARRAYSIZE(name), L"%04d-%02d-%02d %02d.%02d %ls.txt", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-              !GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "wine_get_version" ) ? L"windows" : wayland ? L"wayland" : L"x11" );
-    swprintf( path, ARRAYSIZE(path), L"%ls\\results", here );
-    CreateDirectoryW( path, NULL );
-    wcscat( path, L"\\" ); wcscat( path, name );
-    if (!(report = _wfopen( path, L"w" )))
-    {
-        SHGetFolderPathW( NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, path );
-        wcscat( path, L"\\Measured " ); wcscat( path, name );
-        if (!(report = _wfopen( path, L"w" ))) { MessageBoxW( NULL, path, L"Cannot write the report", MB_OK | MB_ICONERROR ); return 1; }
-    }
-    GetTempPathW( ARRAYSIZE(temp_dir), temp_dir );
-    swprintf( temp_dir + wcslen( temp_dir ), 64, L"measure-%u", (UINT)GetCurrentProcessId() );
-    CreateDirectoryW( temp_dir, NULL );
-
-    SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
-    status_window = CreateWindowExW( WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", NULL, WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE, work.right - 330, work.bottom - 50, 320, 40,
-                                     NULL, NULL, inst, NULL );
-    SendMessageW( status_window, WM_SETFONT, (WPARAM)GetStockObject( DEFAULT_GUI_FONT ), 0 );
-    ShowWindow( status_window, SW_SHOWNOACTIVATE );
     say( "WineExplorer measurements 1, session %s, %04d-%02d-%02d %02d:%02d\n", wayland ? "wayland" : "x11", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute );
     CoInitialize( NULL );
     for (int i = 0; i < (int)ARRAYSIZE(parts); i++)
@@ -728,3 +747,5 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE, WCHAR *cmd, int )
     if (!quiet) MessageBoxW( NULL, path, L"Done. The report is here:", MB_OK | MB_ICONINFORMATION );
     return 0;
 }
+
+#endif
