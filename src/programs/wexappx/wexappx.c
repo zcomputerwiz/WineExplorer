@@ -1520,8 +1520,9 @@ static const GUID appx_subject = { 0x0ac5df4b, 0xce07, 0x4de2, { 0xb7, 0x6e, 0x2
 #define SIPINFO_OBJID "1.3.6.1.4.1.311.2.1.30"
 
 /* two distinguished names are the same name: the same attributes in the same order, with the same text whatever string
- * type holds it (a certificate authority may use printable or UTF-8 strings); the case counts */
-static BOOL names_equal( const CERT_NAME_BLOB *a, const CERT_NAME_BLOB *b )
+ * type holds it (a certificate authority may use printable or UTF-8 strings); the case counts. reverse: b is written the
+ * other way round. */
+static BOOL names_equal( const CERT_NAME_BLOB *a, const CERT_NAME_BLOB *b, BOOL reverse )
 {
     CERT_NAME_INFO *x = NULL, *y = NULL;
     DWORD size, i, j;
@@ -1533,10 +1534,12 @@ static BOOL names_equal( const CERT_NAME_BLOB *a, const CERT_NAME_BLOB *b )
     if (!x->cRDN || x->cRDN != y->cRDN) goto done;
     for (i = 0; i < x->cRDN; i++)
     {
-        if (x->rgRDN[i].cRDNAttr != y->rgRDN[i].cRDNAttr) goto done;
+        CERT_RDN *rdn = &y->rgRDN[reverse ? y->cRDN - 1 - i : i];
+
+        if (x->rgRDN[i].cRDNAttr != rdn->cRDNAttr) goto done;
         for (j = 0; j < x->rgRDN[i].cRDNAttr; j++)
         {
-            CERT_RDN_ATTR *p = &x->rgRDN[i].rgRDNAttr[j], *q = &y->rgRDN[i].rgRDNAttr[j];
+            CERT_RDN_ATTR *p = &x->rgRDN[i].rgRDNAttr[j], *q = &rdn->rgRDNAttr[j];
             WCHAR text_p[512], text_q[512];
             DWORD len_p, len_q;
 
@@ -1557,7 +1560,9 @@ done:
 }
 
 /* whether the signer's subject is the publisher the manifest names (a text: it is made a name and the names compared, so a
- * long text cannot match by its beginning, an embedded zero does not cut it short, and spacing and quoting do not matter) */
+ * long text cannot match by its beginning, an embedded zero does not cut it short, and spacing and quoting do not matter).
+ * A manifest has the common name first ("CN=..., C=US"), which is the last part of a real certificate's name; a certificate
+ * that was made from the same text may have it in the order of the text. */
 static BOOL subject_is_publisher( const WCHAR *publisher, CERT_NAME_BLOB *subject )
 {
     CERT_NAME_BLOB want = { 0 };
@@ -1568,7 +1573,7 @@ static BOOL subject_is_publisher( const WCHAR *publisher, CERT_NAME_BLOB *subjec
         !(want.pbData = malloc( want.cbData )))
         return FALSE;
     if (CertStrToNameW( X509_ASN_ENCODING, publisher, CERT_X500_NAME_STR, NULL, want.pbData, &want.cbData, NULL ))
-        ret = names_equal( &want, subject );
+        ret = names_equal( &want, subject, TRUE ) || names_equal( &want, subject, FALSE );
     free( want.pbData );
     return ret;
 }
