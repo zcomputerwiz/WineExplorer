@@ -14795,3 +14795,12 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
 
 - `fonts/tahoma.sfd`, `tahomabd.sfd`: the Latin ligatures are discretionary (`dlig`), and the Latin kerning belongs to no feature, as with Windows' Tahoma. In the `.ttf` files only the tables `GSUB` and `GPOS` were replaced, by those that fontforge makes from the changed source: the whole fonts made by another version of it differ in more than that.
 - `dlls/dwrite/tests/analyzer.c`, `test_tahoma_shaping()`.
+
+## win32u, winex11.drv: a layered window is never shown without its shape or alpha (BGFX-82, 2027-01-01, Wine branch `claude/first-install-findings`)
+
+- `dlls/winex11.drv/bitblt.c`: `X11DRV_CreateWindowSurface()` gives the new X window of a layered window an empty shape, until the first picture brings its own. `create_unblended_pixmap()` (was `put_unblended_image()`) puts the
+  picture into a pixmap, which is copied into the window after the shape. The pixmap is made for the root window: the window can be gone, and to free a pixmap that was never made ends the program.
+- `dlls/win32u/dce.c`: `window_surface_set_layered()` is called with the surface locked. `scaled_surface_flush()` gives the target the mask before anything flushes it. `window_surface_copy_bits()`: a surface that follows one of a
+  layered window does not count as drawn.
+- `dlls/win32u/window.c`: `NtUserUpdateLayeredWindow()` changes the picture and the mask under one lock. `apply_window_pos()` moves no bits from the surface of a layered window, nor from one that nothing has drawn on.
+- `dlls/user32/tests/win.c`: `test_layered_shadow_threads()`, and a change of size in `test_layered_shadow()`.

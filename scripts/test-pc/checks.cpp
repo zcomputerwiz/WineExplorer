@@ -274,10 +274,13 @@ static void part_menus(void)
         IntersectRect( &r, &r, &screen );
         film.push_back( screen_part( r ) );
         press( menus[m].modifier, menus[m].key );
-        for (double end = now_ms() + 900; now_ms() < end; wait_ms( 1 ), taken++)
+        double pressed = now_ms(), first = 0;   /* a slow start of the menu is none of the faults looked for here: 900 ms from its first picture */
+        for (double end = pressed + 5000; now_ms() < end; wait_ms( 1 ), taken++)
         {
             picture p = screen_part( r );
-            if (p.pixels != film.back().pixels && film.size() < 25) film.push_back( p );
+            if (p.pixels == film.back().pixels) continue;
+            if (!first) { first = now_ms(); end = first + 900; }
+            if (film.size() < 25) film.push_back( p );
         }
         press( 0, VK_ESCAPE );
         wait_ms( 300 );
@@ -287,7 +290,7 @@ static void part_menus(void)
         for (size_t i = 1; i + 1 < film.size(); i++) if (dark_between( film, i ) > most) { most = dark_between( film, i ); at = i; }
         verdict( most <= 200, "%s: at most %d points that are dark only while it fades in", menus[m].name, most );
         if (most) say( "  in picture %d, %.0f ms after the first change\n", at + 1, film[at].at - film[1].at );
-        say( "  %d looks in 900 ms, %d different pictures, %dx%d\n", taken, (int)film.size(), film[0].width, film[0].height );
+        say( "  came after %.0f ms; %d looks, %d different pictures, %dx%d\n", first - pressed, taken, (int)film.size(), film[0].width, film[0].height );
         WCHAR name[32];
         swprintf( name, ARRAYSIZE(name), L" menu%d.png", m + 1 );
         if (!save_sheet( film, std::wstring( results ) + name )) say( "  the picture could not be written\n" );
