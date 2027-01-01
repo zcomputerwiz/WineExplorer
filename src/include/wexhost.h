@@ -151,6 +151,13 @@ DWORD WINAPI WexTimeSyncSetServers( HWND owner, const char *servers );
 /* Synchronise the clock now (restarts the time service). */
 DWORD WINAPI WexTimeSyncNow( HWND owner );
 
+/* A file operation in folders of Linux that belong to root: org.wineexplorer.Files1, scripts/wex-files1.py. polkit asks
+ * for an administrator's password, every time. verb: "copy", "move", "delete" or "rename"; sources: Unix names, UTF-8, each
+ * ended by a null and one more at the end; target: the folder (or the new name), "" for a delete. replace: existing files
+ * may be replaced. message receives the service's own text when something went wrong. */
+DWORD WINAPI WexFilesRun( HWND owner, const char *verb, const char *sources, const char *target, BOOL replace,
+                          char *message, DWORD message_size );
+
 /* the app-service broker's session starter (docs/uwp/APP_SERVICES.md); windows.applicationmodel finds it by name */
 DWORD WINAPI WexAppServiceStartBroker( void );
 

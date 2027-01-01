@@ -92,6 +92,7 @@
 @ stdcall WexTimeSyncGet(ptr long)
 @ stdcall WexTimeSyncSetServers(long str)
 @ stdcall WexTimeSyncNow(long)
+@ stdcall WexFilesRun(long str ptr str long ptr long)
 @ stdcall WexAppServiceStartBroker()
 # Volume Control and the default sound devices
 @ stdcall WexAudioList(long ptr long ptr)

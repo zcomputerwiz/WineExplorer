@@ -325,6 +325,8 @@ scripts/pipefail_check.py               py:scripts/test_pipefail_check.py
 scripts/test_pipefail_check.py          py:scripts/test_pipefail_check.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py
+scripts/wex-files1.py                   py:scripts/test_files1.py,normalsuite
+scripts/test_files1.py                  py:scripts/test_files1.py
 scripts/wexrootsvc.py                   py:scripts/test_wexrootsvc.py,normalsuite
 scripts/test_wexrootsvc.py              py:scripts/test_wexrootsvc.py
 scripts/assemble.py                     py:scripts/test_assembly_registration.py,normalsuite

@@ -418,7 +418,7 @@ cp "$ROOT_DIR/scripts/wex-advanced-options.py" "$STAGE_SESSION/usr/local/sbin/we
 # Startup and Recovery's settings (sysdm.cpl; Safe Mode work order D5): a D-Bus activated root service, polkit-checked
 cp "$ROOT_DIR/scripts/wex-boot1.py" "$STAGE_SESSION/usr/local/sbin/wex-boot1"
 install -D -m644 "$ROOT_DIR/scripts/wexcommon.py" "$STAGE_SESSION/usr/local/lib/wineexplorer/python/wexcommon.py"
-# the frame of the root services (Boot1, TimeSync1): errors, polkit, properties, idle exit
+# the frame of the root services (Boot1, TimeSync1, Files1): errors, polkit, properties, idle exit
 install -D -m644 "$ROOT_DIR/scripts/wexrootsvc.py" "$STAGE_SESSION/usr/local/lib/wineexplorer/python/wexrootsvc.py"
 install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.Boot1.conf" "$STAGE_SESSION/usr/share/dbus-1/system.d/org.wineexplorer.Boot1.conf"
 install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.Boot1.service" "$STAGE_SESSION/usr/share/dbus-1/system-services/org.wineexplorer.Boot1.service"
@@ -428,6 +428,11 @@ cp "$ROOT_DIR/scripts/wex-timesync1.py" "$STAGE_SESSION/usr/local/sbin/wex-times
 install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.TimeSync1.conf" "$STAGE_SESSION/usr/share/dbus-1/system.d/org.wineexplorer.TimeSync1.conf"
 install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.TimeSync1.service" "$STAGE_SESSION/usr/share/dbus-1/system-services/org.wineexplorer.TimeSync1.service"
 install -D -m644 "$SCRIPT_DIR/polkit/org.wineexplorer.timesync1.policy" "$STAGE_SESSION/usr/share/polkit-1/actions/org.wineexplorer.timesync1.policy"
+# Windows Explorer's file operations in root's folders (shell32, wexfileop.exe): the same kind of service
+cp "$ROOT_DIR/scripts/wex-files1.py" "$STAGE_SESSION/usr/local/sbin/wex-files1"
+install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.Files1.conf" "$STAGE_SESSION/usr/share/dbus-1/system.d/org.wineexplorer.Files1.conf"
+install -D -m644 "$SCRIPT_DIR/dbus/org.wineexplorer.Files1.service" "$STAGE_SESSION/usr/share/dbus-1/system-services/org.wineexplorer.Files1.service"
+install -D -m644 "$SCRIPT_DIR/polkit/org.wineexplorer.files1.policy" "$STAGE_SESSION/usr/share/polkit-1/actions/org.wineexplorer.files1.policy"
 cp "$ROOT_DIR/scripts/wex-bootlog.sh" "$STAGE_SESSION/usr/local/sbin/wex-bootlog"
 cp "$ROOT_DIR/scripts/wex-startup-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-startup-check"
 cp "$ROOT_DIR/scripts/wex-lastgood.sh" "$STAGE_SESSION/usr/local/sbin/wex-lastgood"
@@ -509,7 +514,7 @@ for unit in wex-advanced-options.target wex-advanced-options.service wex-safemod
             wex-bootlog.service wex-startup-check.service wex-startup-record.service wex-bootmode-record.service \
             wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-splash-end.service \
             wex-splash-again.service wex-session-choice.service \
-            wex-locale-gen.service wex-boot1.service wex-timesync1.service; do
+            wex-locale-gen.service wex-boot1.service wex-timesync1.service wex-files1.service; do
     cp "$SCRIPT_DIR/systemd/$unit" "$STAGE_SESSION/lib/systemd/system/"
 done
 cp "$SCRIPT_DIR/systemd/wex-accounts.service" "$SCRIPT_DIR/systemd/wex-accounts.path" "$SCRIPT_DIR/systemd/wex-accounts.timer" "$STAGE_SESSION/lib/systemd/system/"

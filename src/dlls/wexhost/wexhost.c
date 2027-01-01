@@ -493,6 +493,22 @@ DWORD WINAPI WexTimeSyncNow( HWND owner )
     return params.err;
 }
 
+DWORD WINAPI WexFilesRun( HWND owner, const char *verb, const char *sources, const char *target, BOOL replace,
+                          char *message, DWORD message_size )
+{
+    struct files_run_params params = { 0 };
+
+    if (message && message_size) message[0] = 0;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.sources = (ULONG_PTR)sources;
+    params.target = (ULONG_PTR)target;
+    params.replace = replace;
+    lstrcpynA( params.verb, verb, sizeof(params.verb) );
+    run_pumped( owner, unix_files_run, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
 /* Ask the session's starter for the app-service broker (windows.applicationmodel, when no broker pipe exists). No
  * argument: the starter runs only system32's appservicebroker.exe, with the session's token, one at a time.
  * ERROR_NOT_SUPPORTED when there is no session bus or no starter there. Blocks up to 10 s; not for a UI thread. */

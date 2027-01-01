@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright 2026 WineExplorer contributors -->
+<!-- File operations in root's folders (scripts/wex-files1.py). auth_admin and not auth_admin_keep: a kept answer would let
+     every program of the user write anywhere for some minutes. The service puts what it is about into the message. -->
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>WineExplorer</vendor>
+  <action id="org.wineexplorer.files1.run">
+    <description>Copy, move, rename or delete files in a folder of the system</description>
+    <message>Authentication is required to change files in a folder of the system.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
