@@ -625,6 +625,11 @@ while read -r font_name font_target; do
         echo "Missing open font target (skipped): $font_target" >&2
     fi
 done < "$FONT_RES_DIR/font-links.txt"
+# Linux's fonts have names in C:\windows\Fonts through these links (win32u, get_external_font_path()): sandboxes let a
+# program read fonts only there. The names begin with a dot, so they are hidden.
+for font_dir in share:/usr/share/fonts local:/usr/local/share/fonts texmf:/usr/share/texmf/fonts wine:/usr/local/share/wine/fonts; do
+    ln -sfn "${font_dir#*:}" "$MACHINE_ROOT/drive_c/windows/Fonts/.${font_dir%%:*}"
+done
 # C:\Windows\Prefetch shows the .pf files wexprefetchd writes (read-only for users), and the XP value that says
 # the prefetcher is on is set (3 = applications and boot).
 PREFETCH_DIR="${WEX_PREFETCH_DIR:-/var/cache/wineexplorer/prefetch}"
