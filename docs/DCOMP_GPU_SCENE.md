@@ -160,7 +160,8 @@ DWM itself has.
 - `dcomp_alpha_window` targets. Their output goes through GDI, so a download of the composed frame would be needed
   anyway. They could take D plus one download later; that is not in the first step.
 - Glass sheet targets that compute a shape (`dcomp_shape_root`). `dcomp_shape_region` needs CPU pixels for every
-  frame. A GPU shape (the composed alpha read back at half coverage) is a later item.
+  frame. A GPU shape (the composed alpha read back at half coverage) is a later item. Since 2027-01-01 (BGFX-74) the
+  GPU says first whether any pixel is less than half covered; an opaque sheet, which a main window mostly is, is not read back.
 - More than 8 clipping ancestors on one layer, or more than 4 live group temporaries.
 - A layer whose transform is not finite.
 - `WINE_DCOMP_GPU=0` turns D off for one batch, as F's switch does.

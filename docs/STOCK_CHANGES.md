@@ -15076,3 +15076,20 @@ On Windows whatever is made in the root of C: inherits "Authenticated Users: mod
   layered window does not count as drawn.
 - `dlls/win32u/window.c`: `NtUserUpdateLayeredWindow()` changes the picture and the mask under one lock. `apply_window_pos()` moves no bits from the surface of a layered window, nor from one that nothing has drawn on.
 - `dlls/user32/tests/win.c`: `test_layered_shadow_threads()`, and a change of size in `test_layered_shadow()`.
+
+## dcomp, wined3d: Copilot's pictures stay on the GPU again (BGFX-74, 2027-01-01, Wine branch `claude/first-install-findings`)
+
+- `dlls/dcomp/device.c`, `dcomp_collect_pending()`: a visual without content, and without any below it that has some, is left out of the scene. The root stays. Every route gains by it (compositor layers, GPU scene, processor).
+- `dlls/wined3d/swapchain.c`, `dcomp_gpu_scene_covered()`: for the shape of a glass sheet the scene's program runs as a probe that draws only pixels less than half covered, under an occlusion query, with the colour mask off.
+  No such pixel: the shape is the whole target, and no frame is read back. Otherwise, without a program for the scene, and with Vulkan it goes on as before. `dcomp_gpu_scene_draw()` and `dcomp_gpu_scene_load()` are the
+  parts of `swapchain_gl_composite_scene()` that both use.
+- `dlls/dcomp/tests/dcomp.c`: a scene with empty visuals beside it gives the same picture by the GPU route; a sheet that is opaque all over is read back only until the program is there.
+
+Time for each picture of a window like Copilot's (glass all over, an empty stretched visual), Xvfb, llvmpipe, six processors:
+
+| | before | empty visuals left out | and the probe |
+|---|---|---|---|
+| 1000x695 | 36 to 43 ms | 6.6 ms | 3.4 to 4.7 ms |
+| 1600x900 | 88 to 90 ms | 10 to 13 ms | 7.0 to 7.7 ms |
+
+Checks: `dcomp` X11 and Wayland, 64 and 32 bit, without a failure; `d3d11:d3d11`, `dxgi:dxgi`, `dwmapi`, `d2d1:d2d1`, `graphicscapture:capture` X11 and Wayland as before; `dcomp` with the Vulkan renderer: the failures it had (it has no GPU route), no crash.
