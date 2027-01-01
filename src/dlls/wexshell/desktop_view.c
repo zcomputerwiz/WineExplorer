@@ -1864,6 +1864,17 @@ static void place_dragged_items(int dx, int dy)
     if (changed) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
 }
 
+/* A special folder cannot be dropped on a window that lies over the desktop: as with a file, the pointer says so. */
+static BOOL over_desktop(void)
+{
+    POINT pt;
+    HWND under;
+
+    GetCursorPos(&pt);
+    under = WindowFromPoint(pt);
+    return !under || under == g_desktop_view.hwnd || IsChild(under, g_desktop_view.hwnd) || IsChild(g_desktop_view.hwnd, under);
+}
+
 void desktop_view_move_dragged(POINT pt)
 {
     place_dragged_items(pt.x - g_desktop_view.drag_start.x, pt.y - g_desktop_view.drag_start.y);
@@ -3743,7 +3754,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 }
                 SetCapture(hwnd);
             }
-            if (g_desktop_view.drag_moved && !g_desktop_view.drag_right) desktop_view_move_dragged(pt);
+            if (g_desktop_view.drag_moved && !g_desktop_view.drag_right)
+            {
+                desktop_view_move_dragged(pt);
+                SetCursor(LoadCursorW(NULL, over_desktop() ? (const WCHAR *)IDC_ARROW : (const WCHAR *)IDC_NO));
+            }
         }
         else if (g_desktop_view.marquee_active)
         {
@@ -3913,7 +3928,12 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             clicked_idx = g_desktop_view.dragged_index;
             if (clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count)
             {
-                if (g_desktop_view.drag_moved) desktop_view_put_dragged();
+                if (g_desktop_view.drag_moved)
+                {
+                    if (over_desktop()) desktop_view_put_dragged();
+                    else desktop_view_return_dragged();
+                    SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_ARROW));
+                }
                 else if (!(wparam & (MK_CONTROL | MK_SHIFT)))
                 {
                     /* a click, not a drag: only this one is selected now */
