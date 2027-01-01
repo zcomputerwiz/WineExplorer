@@ -16,7 +16,30 @@ users, its disks or its files. The last part has Linux's own messages about
 graphics, USB and disks: have a look at them before you pass the report on.
 
 
-Part 2: by hand
+Part 2: checks (about four minutes, then as long as you test by hand)
+
+1. Close other programs. Start checks.exe with a double click.
+2. Leave the mouse and the keyboard alone until a small window says "Now test
+   by hand". Edge and PDFgear are tested only if they are installed.
+3. Test by hand (below). Leave the small window open, minimized if you like: it
+   watches for programs that stop answering and writes down what they wait for.
+   It does that by itself; you do not need another console for it.
+4. Press "I have finished".
+
+Run it once in the normal session and once in the Wayland session. The report,
+the pictures of Edge's menus and, if a program stopped, a file with "stopped" in
+its name are in "results". The reports have no titles of windows and no names of
+your files. The "stopped" files have the names of programs and folders.
+
+If the whole desktop stops, not only one program, and does not come back:
+ Ctrl+Alt+F3, log in, and from the folder of the stick:  sudo bash hung.sh
+
+At the end, for the logs of Setup, Copilot's installation and Linux:
+ sudo bash logs.sh
+ They have the names of the computer and its users in them.
+
+
+Part 3: by hand
 
 Write "ok" or what you saw behind each line.
 
@@ -40,6 +63,15 @@ Desktop
  [ ] Delete to the Recycle Bin, restore, empty:
  [ ] Copy into a folder that needs administrator rights: Windows Explorer
      asks, and "No" ends it without another message:
+
+New in this version
+ [ ] Setup, its second part: the picture comes with the install stick taken out:
+ [ ] Copilot's sign-in window: the page comes every time, with a mouse pointer:
+ [ ] Edge's menus in the Wayland session: a black rectangle or outline?
+ [ ] Something dropped on a Linux window in the Wayland session: nothing behind
+     it gets it:
+ [ ] PDFgear: everything is there at once; "Add a printer" opens the printers:
+ [ ] Another console (F3) for a long time, then F7: the desktop is back:
 
 Programs, in both sessions
  [ ] Edge: resize it, open its menus, minimize it and bring it back:
