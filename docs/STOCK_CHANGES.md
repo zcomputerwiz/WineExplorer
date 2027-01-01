@@ -14821,3 +14821,21 @@ Time for each picture of a window like Copilot's (glass all over, an empty stret
 | 1600x900 | 88 to 90 ms | 10 to 13 ms | 7.0 to 7.7 ms |
 
 Checks: `dcomp` X11 and Wayland, 64 and 32 bit, without a failure; `d3d11:d3d11`, `dxgi:dxgi`, `dwmapi`, `d2d1:d2d1`, `graphicscapture:capture` X11 and Wayland as before; `dcomp` with the Vulkan renderer: the failures it had (it has no GPU route), no crash.
+
+## wined3d: menus of WinUI are composed by the GPU (BGFX-84, 2027-01-01, Wine branch `claude/gpu-scene-clips` on `claude/first-install-findings`)
+
+All in `dlls/wined3d/swapchain.c` but the array of programs (`wined3d_gl.h`) and the meaning of the reasons (`include/wine/wined3d.h`); tests in `dlls/dcomp/tests/dcomp.c`.
+
+- `dcomp_gpu_scene_layers()`: scales and translations of any size, and up to four clips for each layer that are round, soft or not at whole pixels. Rotated, skewed and mirrored layers, and groups of several layers below
+  opacity 1, still go to the CPU compositor.
+- `dcomp_gpu_mapped_functions`, `dcomp_gpu_scene_mapped_source()`: a second, longer program for these scenes. It has the arithmetic of `dcomp_render_pixel()`, `dcomp_sample_bitmap()` and `dcomp_pixel_needs_aa()`: 64 samples
+  in a pixel that an edge goes through, one in all others. Scenes of whole pixels keep their short program.
+- `dcomp_gpu_scene_load()`: a frame that has only CPU pixels is uploaded for the pass.
+- `dcomp_gpu_scene_mask()` (was `dcomp_gpu_scene_covered()`): where some pixels are less than half covered, the shape is read from one mask of the window, not from every frame.
+- A program is made when a scene needs it first (`dcomp_gpu_scene_qualify()`), not after a picture by the CPU compositor: that took longer, and a program may have a device for each menu.
+
+Time for each picture of a menu as WinUI draws it, Xvfb, llvmpipe, six processors: 362x457 30 ms before, 7 ms now; 1000x695 118 and 18 ms. Third picture after the start of the device, the driver's cache warm: 190 ms before, 200 now;
+without a cache 305 and 530 (once for each user and driver).
+
+Checks: `dcomp` X11 and Wayland, 64 and 32 bit, without a failure, the nine scenes within 1 of the CPU compositor's (fade 2); `d3d11:d3d11`, `dxgi:dxgi`, `dwmapi`, `d2d1:d2d1`, `graphicscapture:capture` X11 and Wayland as before.
+Notepad's context menu with and without desktop effects: no pixel differs. Edge's menus and Copilot in a machine with a virtual card. With the Vulkan renderer, which has no such route, the new scenes fail as the old ones of `test_gpu_scene` do.
