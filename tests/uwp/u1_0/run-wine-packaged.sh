@@ -68,17 +68,19 @@ for arch in x64 x86; do
         echo "$status"
     }
 
-    # the gate is off by default: activation must fail and start nothing
+    # switched off for the computer: activation must fail and start nothing
+    wine_run "$out/reg.log" reg add 'HKLM\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 0 /f /reg:64
     status=$(activate positive)
     if [ "$status" != 0 ] && [ ! -e "$WINEPREFIX/drive_c/u1out/positive.txt" ] &&
        grep -q 'ActivateApplication: 0x80070032' "$out/positive.log"; then
-        note "$arch PASS gate_default_off"
+        note "$arch PASS gate_machine_off"
     else
-        note "$arch FAIL gate_default_off (exit $status)"; overall=1
+        note "$arch FAIL gate_machine_off (exit $status)"; overall=1
     fi
     rm -rf "$out/stage-positive"; mv "$out/positive.log" "$out/gate-default.log"
 
-    # wrong value and wrong type leave it off
+    # the user's value counts before the computer's; of the wrong value or type it is off
+    wine_run "$out/reg.log" reg add 'HKLM\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 1 /f /reg:64
     wine_run "$out/reg.log" reg add "$key" /v UwpCompatibility /t REG_DWORD /d 2 /f
     status=$(activate positive)
     if [ "$status" != 0 ] && [ ! -e "$WINEPREFIX/drive_c/u1out/positive.txt" ]; then note "$arch PASS gate_wrong_value"
@@ -90,7 +92,9 @@ for arch in x64 x86; do
     else note "$arch FAIL gate_wrong_type (exit $status)"; overall=1; fi
     rm -rf "$out/stage-positive"; mv "$out/positive.log" "$out/gate-type.log"
 
-    wine_run "$out/reg.log" reg add "$key" /v UwpCompatibility /t REG_DWORD /d 1 /f
+    # on without a value
+    wine_run "$out/reg.log" reg delete "$key" /v UwpCompatibility /f
+    wine_run "$out/reg.log" reg delete 'HKLM\Software\WineExplorer\Shell' /v UwpCompatibility /f /reg:64
 
     for case in positive missing_class missing_dll unpackaged; do
         if [ "$case" = unpackaged ]; then

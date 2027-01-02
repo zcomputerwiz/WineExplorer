@@ -32,6 +32,7 @@
 
 #include "wine/debug.h"
 #include "wine/wex_appx_record.h"
+#include "wine/wex_uwp.h"
 #include "appmenu.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wexshell);
@@ -40,13 +41,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexshell);
 #define SETTLE_MS   1000        /* an installation writes more than one file */
 #define RUN_MS      120000
 #define SHELL_KEY   L"Software\\WineExplorer\\Shell"
-
-static BOOL compatibility_enabled(void)
-{
-    DWORD value = 0, size = sizeof(value);
-
-    return !RegGetValueW( HKEY_CURRENT_USER, SHELL_KEY, L"UwpCompatibility", RRF_RT_REG_DWORD, NULL, &value, &size ) && value == 1;
-}
 
 /* are there entries that may have to go? */
 static BOOL have_list(void)
@@ -116,8 +110,9 @@ static DWORD WINAPI app_menu_thread( void *arg )
     /* watched from before the first run, so that nothing is missed after it */
     notify = key && !RegNotifyChangeKeyValue( key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, event, TRUE );
     for (i = 0; i < 2; i++) catalogs[i] = watch_catalog( i );
-    was_enabled = compatibility_enabled();
-    if (was_enabled || have_list()) run_menu();
+    was_enabled = wex_uwp_enabled();
+    /* without a catalog nothing was ever installed, and no program has to be started for that */
+    if ((was_enabled && (catalogs[0] != INVALID_HANDLE_VALUE || catalogs[1] != INVALID_HANDLE_VALUE)) || have_list()) run_menu();
 
     for (;;)
     {
@@ -151,7 +146,7 @@ static DWORD WINAPI app_menu_thread( void *arg )
             }
             changed = TRUE;
         }
-        enabled = compatibility_enabled();
+        enabled = wex_uwp_enabled();
         if ((changed && enabled) || enabled != was_enabled) run_menu();
         was_enabled = enabled;
     }
