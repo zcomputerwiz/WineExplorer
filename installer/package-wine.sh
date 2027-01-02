@@ -526,6 +526,11 @@ cp "$SCRIPT_DIR/systemd/wex-accounts-sync.service" "$SCRIPT_DIR/systemd/wex-acco
 cp "$SCRIPT_DIR/systemd/wex-mount-disk@.service" "$STAGE_SESSION/lib/systemd/system/"
 install -D -m755 "$SCRIPT_DIR/systemd/wex-mount-disk" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-mount-disk"
 install -D -m644 "$SCRIPT_DIR/systemd/90-wineexplorer-disks.rules" "$STAGE_SESSION/lib/udev/rules.d/90-wineexplorer-disks.rules"
+install -D -m644 "$SCRIPT_DIR/polkit/49-wineexplorer-disks.rules" "$STAGE_SESSION/usr/share/polkit-1/rules.d/49-wineexplorer-disks.rules"
+# a console that nobody uses leads to the desktop
+install -D -m755 "$SCRIPT_DIR/systemd/wex-desktop-console" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-desktop-console"
+install -D -m644 "$SCRIPT_DIR/systemd/logind-consoles.conf" "$STAGE_SESSION/usr/lib/systemd/logind.conf.d/50-wineexplorer-consoles.conf"
+for n in 7 8 9 10 11 12; do install -m644 "$SCRIPT_DIR/systemd/wex-desktop-console.service" "$STAGE_SESSION/lib/systemd/system/autovt@tty$n.service"; done
 install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/polkit-1/rules.d/49-wexaccounts.rules"
 # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of nopasswdlogin, its units, and
 # the PAM change (applied by setup-machine-root.sh with the accounts helper)
