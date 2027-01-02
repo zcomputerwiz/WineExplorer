@@ -165,5 +165,6 @@ extern void activation_listen( struct client *client, const struct appservice_he
 extern void activation_done( struct client *client, const struct appservice_header *hdr );
 extern void activation_client_gone( struct client *client );
 extern void activation_timer( DWORD now );
+extern BOOL activation_needs_timer(void);
 
 #endif /* APPSERVICEBROKER_BROKER_H */

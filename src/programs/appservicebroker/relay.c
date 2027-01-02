@@ -1187,7 +1187,7 @@ static BOOL timer_needed(void)
     struct connection *conn;
     int side;
 
-    if (!list_empty( &pending_opens ) || background_needs_timer()) return TRUE;
+    if (!list_empty( &pending_opens ) || background_needs_timer() || activation_needs_timer()) return TRUE;
     LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
     {
         if (!conn->accepted) return TRUE;

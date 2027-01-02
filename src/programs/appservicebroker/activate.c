@@ -320,6 +320,7 @@ void activation_request( struct client *client, const struct appservice_header *
         if (!next_activation) next_activation = 1;
         activation->deadline = GetTickCount() + ACTIVATION_RECEIVE_MS;
         list_add_tail( &activations, &activation->entry );
+        timer_start();
         found = activation;
     }
     else
@@ -389,6 +390,12 @@ void activation_client_gone( struct client *client )
     }
     client->listening = FALSE;
     client->listen_request = 0;
+}
+
+/* broker_cs held. An activation has a deadline at every step, and its application's start is looked at as well */
+BOOL activation_needs_timer(void)
+{
+    return !list_empty( &activations ) || !list_empty( &starts );
 }
 
 /* broker_cs held, from relay_timer */
