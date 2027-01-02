@@ -257,7 +257,11 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
 
     case WM_SETTINGCHANGE:
         if (wp == SPI_SETDESKWALLPAPER)
-            SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, NULL, FALSE );
+        {
+            /* user32 tells this window of every change, also of one that is not saved or not announced to all windows */
+            SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, NULL, FALSE );   /* forgets the value this process knows */
+            desktop_view_wallpaper_changed();
+        }
         return 0;
 
     case WM_PARENTNOTIFY:

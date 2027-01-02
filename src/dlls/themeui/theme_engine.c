@@ -982,11 +982,8 @@ void theme_draw_raised_button(HDC hdc, const RECT *rc, BOOL pressed, BOOL focuse
 void theme_refresh_wallpaper(void)
 {
         DWORD size; WCHAR text[16];
-        /* the registry, not SPI_GETDESKWALLPAPER: user32 keeps this process's value when another process sets it */
-        size = MAX_PATH * sizeof(WCHAR);
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"Wallpaper", RRF_RT_REG_SZ, NULL,
-                         current_theme.wallpaper_path, &size))
-            SystemParametersInfoW(SPI_GETDESKWALLPAPER,MAX_PATH,current_theme.wallpaper_path,0);
+        /* a program can set a picture without saving it; the desktop window makes this process forget its value at every change */
+        SystemParametersInfoW(SPI_GETDESKWALLPAPER,MAX_PATH,current_theme.wallpaper_path,0);
         size=sizeof(text);
         if(!RegGetValueW(HKEY_CURRENT_USER,L"Control Panel\\Desktop",L"WallpaperStyle",RRF_RT_REG_SZ,NULL,text,&size)) current_theme.wallpaper_style=wcstol(text,NULL,10);
         size=sizeof(text);

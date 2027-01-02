@@ -1,6 +1,6 @@
 /*
  * What desktop-files-cases.sh asks about windows and the clipboard:
- * place TITLE X Y W H | title TEXT | close TITLE | list | clip | fg
+ * place TITLE X Y W H | title TEXT | close TITLE | list | clip | fg | wall FLAGS RRGGBB X Y
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
@@ -59,9 +59,42 @@ static BOOL CALLBACK each( HWND hwnd, LPARAM mode )
     return TRUE;
 }
 
+/* sets a picture of one colour with these SPIF_ flags, says what is on the screen then, and takes the picture away */
+static int wall( UINT flags, COLORREF rgb, int x, int y )
+{
+    BYTE data[sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + 8 * 8 * 4] = { 0 };
+    BITMAPFILEHEADER *file = (BITMAPFILEHEADER *)data;
+    BITMAPINFOHEADER *info = (BITMAPINFOHEADER *)(file + 1);
+    WCHAR path[MAX_PATH], before[MAX_PATH] = L"";
+    COLORREF seen = CLR_INVALID;
+    DWORD i, written;
+    HANDLE out;
+    HDC hdc;
+
+    SystemParametersInfoW( SPI_GETDESKWALLPAPER, MAX_PATH, before, 0 );
+    file->bfType = 0x4d42; file->bfSize = sizeof(data); file->bfOffBits = sizeof(*file) + sizeof(*info);
+    info->biSize = sizeof(*info); info->biWidth = info->biHeight = 8; info->biPlanes = 1; info->biBitCount = 32;
+    for (i = 0; i < 64; i++) ((DWORD *)(info + 1))[i] = rgb;
+    GetTempPathW( MAX_PATH, path ); wsprintfW( path + wcslen( path ), L"wall%u.bmp", flags );
+    out = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
+    WriteFile( out, data, sizeof(data), &written, NULL ); CloseHandle( out );
+    SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, path, flags );
+    for (i = 0; i < 20 && seen != rgb; i++)
+    {
+        Sleep( 100 );
+        hdc = GetDC( 0 ); seen = GetPixel( hdc, x, y ); ReleaseDC( 0, hdc );
+        seen = RGB( GetBValue(seen), GetGValue(seen), GetRValue(seen) );
+    }
+    SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, before, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE );
+    DeleteFileW( path );
+    printf( "%s %06lx\n", seen == rgb ? "shown" : "not shown:", seen );
+    return seen != rgb;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     args = argv;
+    if (!wcscmp( argv[1], L"wall" )) return wall( _wtoi( argv[2] ), wcstoul( argv[3], NULL, 16 ), _wtoi( argv[4] ), _wtoi( argv[5] ) );
     if (!wcscmp( argv[1], L"clip" ))
     {
         HDROP drop;

@@ -99,7 +99,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 static DESKTOP_VIEW g_desktop_view;
 
-static void request_wallpaper(const WCHAR *path, int style);
+static void read_wallpaper(void);
 static void refresh_items(DWORD budget);
 static WCHAR type_prefix[MAX_PATH];
 static DWORD type_tick;
@@ -1566,14 +1566,10 @@ static void refresh_items(DWORD budget)
 
 static void refresh_desktop(DWORD listing_budget)
 {
-    THEME_CONFIG config;
-
     /* A plain Wine desktop does not have a shell view. */
     if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
     refresh_items(listing_budget);
-    theme_refresh_wallpaper();
-    theme_get_current(&config);
-    request_wallpaper(config.wallpaper_path, config.wallpaper_style);
+    read_wallpaper();
 }
 
 void desktop_view_refresh(void)
@@ -2123,6 +2119,7 @@ static struct
     struct wallpaper_result *result;
     int style;
     BOOL reload;
+    BOOL changed;   /* the setting: to be read again */
 } wallpaper_request;
 
 static void free_wallpaper_result(void *arg)
@@ -2216,6 +2213,24 @@ static void request_wallpaper(const WCHAR *path, int style)
     }
     wallpaper_request.reload = TRUE;
     check_wallpaper(50);
+}
+
+static void read_wallpaper(void)
+{
+    THEME_CONFIG config;
+
+    wallpaper_request.changed = FALSE;
+    theme_refresh_wallpaper();
+    theme_get_current(&config);
+    request_wallpaper(config.wallpaper_path, config.wallpaper_style);
+}
+
+/* A change can be told twice, to all windows and to the desktop window: a moment later, so that the picture is read once. */
+void desktop_view_wallpaper_changed(void)
+{
+    if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
+    wallpaper_request.changed = TRUE;
+    SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER, 50, NULL);
 }
 
 /* C2: no icons until the Safe Mode message box is answered */
@@ -3636,10 +3651,10 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_SETTINGCHANGE:
         if (wparam == SPI_SETWORKAREA) keep_items_visible();
-        else if (wparam == SPI_SETDESKWALLPAPER ||
-            (wparam == 0 && (!lparam ||
+        else if (wparam == SPI_SETDESKWALLPAPER) SendMessageW(GetDesktopWindow(), msg, wparam, 0);
+        else if (wparam == 0 && (!lparam ||
              !wcsicmp((const WCHAR *)lparam, L"ShellState") ||
-             !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline"))))
+             !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline")))
             desktop_view_refresh();
         else if (wparam == SPI_SETFONTSMOOTHING || wparam == SPI_SETFONTSMOOTHINGTYPE ||
                  wparam == SPI_SETFONTSMOOTHINGORIENTATION)
@@ -3884,7 +3899,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         }
         if (wparam == IDT_DESKTOP_WALLPAPER)
         {
-            check_wallpaper(0);
+            if (wallpaper_request.changed) read_wallpaper();
+            else check_wallpaper(0);
             return 0;
         }
         if (wparam == IDT_DESKTOP_PICTURES)

@@ -26,7 +26,7 @@ u timeout 60 $WINE regedit /S "Z:$O/pos.reg" >/dev/null 2>&1
 exit
 fi
 D=$(readlink -f "$(u $WINE winepath -u "$(cat "$O/profile")" 2>/dev/null | tr -d '\r')/Desktop"); C=$P/drive_c
-x86_64-w64-mingw32-gcc -municode -O2 -o "$O/h.exe" "$S/desktop-files-helper.c" -luser32 -lshell32 || exit 2
+x86_64-w64-mingw32-gcc -municode -O2 -o "$O/h.exe" "$S/desktop-files-helper.c" -luser32 -lshell32 -lgdi32 || exit 2
 h() { u timeout 20 $WINE "$O/h.exe" "$@" 2>/dev/null | tr -d '\r'; }
 ok() { echo "ok   $1"; }; bad() { echo "BAD  $1"; }
 is() { if [ -e "$1" ]; then ok "$2"; else bad "$2"; fi; }; isnt() { if [ ! -e "$1" ]; then ok "$2"; else bad "$2"; fi; }
@@ -57,6 +57,9 @@ else
         for i in 1 2 3 4 5 6 7 8; do xdotool mousemove $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8)); sleep 0.06; done
         sleep 0.3; xdotool mouseup 1; sleep 0.4; [ -z "$5" ] || xdotool keyup $5; sleep 1.2; }
 fi
+# a new desktop picture shows at once, whether the program saves it (1) and tells all windows (2) or not
+if [ -n "$WAYLAND_DISPLAY" ]; then echo "     Wayland: no program can read the screen; the desktop picture is not tested"
+else n=0; for k in 3 1 0 2; do n=$((n + 1)); m=$(h wall $k 20${n}0c0 1000 650); [ "${m%% *}" = shown ] && ok "a desktop picture set with flags $k" || bad "a desktop picture set with flags $k: $m"; sleep 0.5; done; fi
 drag $(at a) $(at fold); is "$D/fold/a.txt" "an icon dropped on a folder's icon is in the folder"; isnt "$D/a.txt" "and no longer on the desktop"
 (u timeout 300 env WINEDEBUG=${DDBG:--all} $WINE explorer.exe 'C:\dst' >"$O/dst.log" 2>&1 &); sleep 3; h place dst 700 100 600 500; sleep 1
 drag $(at b) 1150 480; is "$C/dst/b.txt" "an icon dropped on a folder window is in its folder"; isnt "$D/b.txt" "and no longer on the desktop"
