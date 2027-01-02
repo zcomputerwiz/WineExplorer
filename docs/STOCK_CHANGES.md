@@ -15207,3 +15207,15 @@ Checks, 32 bit, old and new modules next to each other with the same test progra
 
 - `programs/taskmgr/taskmgr.c` (`MessageFilterProc`): a `WH_MSGFILTER` hook of the thread sees Ctrl+Tab and Ctrl+Shift+Tab before the loop of the
   modal dialog, which takes them for Tab. Only for the main window, not for the dialogs that it opens.
+
+2026-12-28 (UWP, Wine branch `claude/staged-packages`, B427, `tests/uwp/staged`, `docs/uwp/PACKAGE_UPDATES.md`):
+- `server/uwp_context.c`, `server/uwp_context.h` (`find_package`, `pick_version`, new): of several registered packages of a family the one counts that no other one replaces (`x-replaces` in the record), at most eight are looked at; else STATUS_OBJECT_NAME_COLLISION as before. No protocol change.
+- `include/wine/wex_appx_record.h`: the line `x-replaces`, `wex_record_same_family`, `wex_record_replaces`, `wex_record_pick`; `wex_record_check_with` takes its working memory from the caller.
+- `dlls/kernelbase/version.c`: the records are judged by `wine/wex_appx_record.h`, no longer by a reader of its own, and a record that is corrupt for the server is no package; a replaced version is left out of a family; `GetStagedPackagePathByFullName` also finds a package that is only staged.
+- `dlls/appxdeploymentclient` (`stage.c`, `package.c`, `private.h`): `IPackageManager2::RegisterPackageByFullNameAsync` (`wexappx register`); a staged application package is no longer the installed one.
+
+2026-12-28 (UWP, Wine branch `claude/find-packages`, on top of `claude/staged-packages`, BXAML-183, `tests/uwp/staged`):
+- `dlls/appxdeploymentclient` (`find.c`, new; `package.c`, `private.h`): the searches of `IPackageManager` and `IPackageManager2`. Which packages there are is kernelbase's answer, the objects are those of `windows.applicationmodel`; here are only the filters and who may ask, as measured on Windows 11: the searches over all users need an administrator (E_ACCESSDENIED), another user's id as well, a text that is no id is 0x80070539; without types applications and frameworks are found, no resource packages; family and name do not mind the case, the publisher does; an empty family, name or publisher is E_INVALIDARG; an unknown full name is S_OK without a package.
+- `dlls/kernelbase` (`version.c`, `kernelbase.spec`): `__wine_package_full_names`, private: the full names in the catalogs, by the function that lists a family.
+- `dlls/windows.applicationmodel/package.c`: a `Package` has the data of its package, read when the object is made, for any installed package (`WexPackageCreate`, private); `IsFramework`, `Dependencies` and the class name are new; `Id.Publisher` is no longer empty. `InstalledLocation` is the folder of the package, not that of the program's `.exe`, which can be below it. The package of the process is read once.
+- `include/appmodel.h`: `PackageFamilyNameFromFullName`.

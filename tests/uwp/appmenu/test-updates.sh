@@ -73,9 +73,9 @@ add v3x86 0 "Menu 3 x86;" "version 3 for another processor"
 add v1 0 "Menu 1 x64;" "version 1 after version 3, any version" --any-version
 start_it
 add v2 $in_use "Menu 1 x64;" "version 2 while version 1 runs, any version" --any-version
-add v2 0 "Menu 1 x64;Menu 2 x64;" "version 2 beside version 1 (staged)" --beside
+add v2 0 "Menu 1 x64;" "version 2 staged beside version 1, which stays the installed one" --beside
 is "$(count)" 1 "it still runs"
-add v2 $in_use "Menu 1 x64;Menu 2 x64;" "version 2 once more while version 1 runs"
+add v2 $in_use "Menu 1 x64;" "version 2 once more while version 1 runs"
 add v2 0 "Menu 2 x64;" "and with the end of its programs" --end-programs
 is "$(cat "$data/$family/LocalState/kept.txt" 2>&1)" kept "the data is still there"
 add f1 0 "Frame 1 x64;Menu 2 x64;" "framework 1"
@@ -113,8 +113,33 @@ if [ -n "${S:-}" ] && [ -n "${SIGNED:-}" ]; then
     call add 1 a2 00000000 "2 x64;" "version 2 while version 1 runs, ForceApplicationShutdown"
     call add 0 a1 80073d06 "2 x64;" "version 1 after version 2"
     call add 0x40000 a1 00000000 "1 x64;" "version 1 after version 2, ForceUpdateFromAnyVersion"
-    call stage 0 a2 00000000 "1 x64;2 x64;" "version 2 staged beside version 1"
+    call stage 0 a2 00000000 "1 x64;" "version 2 staged beside version 1"
     call add 0 a2 00000000 "2 x64;" "version 2 added"
+    # a staged package becomes the installed one (docs/uwp/PACKAGE_UPDATES.md)
+    register() { w "$run/api.log" "$api" register "$1" "$full2"; w "$run/list.log" wexappx list
+      is "$(tr -d '\r' < "$run/api.log") $(tr -d '\r' < "$run/list.log" | sed -n 's/^WineExplorer\.UpdApp_\([0-9]\)\.0\.0\.0_\([a-z0-9]*\)__.*/\1 \2/p' | sort | tr '\n' ';')" "$2 $3" "$a: $4"; }
+    full2=$(tr -d '\r' < "$run/list.log" | grep '^WineExplorer\.UpdApp_2')
+    call add 0x40000 a1 00000000 "1 x64;" "version 1 again"
+    register 0 80070002 "1 x64;" "the registration of version 2, which is not staged"
+    call stage 0 a2 00000000 "1 x64;" "it is staged"
+    w "$run/start.log" start "shell:AppsFolder\\$(sed 's/_.*__/_/' <<< "$full2")!App"; sleep 3
+    register 0 80073d02 "1 x64;" "the registration while version 1 runs"
+    register 0x40 00000000 "2 x64;" "and with ForceTargetApplicationShutdown"
+    # staged and then provisioned for every user, from the same file
+    machine="$WINEPREFIX/drive_c/ProgramData/WineExplorer/appx-catalog"; mkdir -p "$machine" "$WINEPREFIX/drive_c/Program Files/WindowsApps" "$run/gone"
+    family2=$(sed 's/_.*__/_/' <<< "$full2"); all() { w "$run/list-all.log" wexappx list --all-users; tr -d '\r' < "$run/list-all.log" | sed -n 's/^WineExplorer\.UpdApp_\([0-9]\).*/\1/p' | tr '\n' ';'; }
+    staged() { w "$run/list-staged.log" wexappx list --staged; tr -d '\r' < "$run/list-staged.log" | sed -n 's/^WineExplorer\.UpdApp_\([0-9]\).*/\1/p' | tr '\n' ';'; }
+    call add 0x40000 a1 00000000 "1 x64;" "version 1 for this user"
+    cp "$SIGNED/a2.appx" "$run/gone/"
+    w "$run/api.log" "$api" stage 0 "file:///Z:$run/gone/a2.appx"; is "$(tr -d '\r' < "$run/api.log") $(staged)" "00000000 2;" "$a: version 2 is staged from a file"
+    mv "$run/gone/a2.appx" "$run/gone/away"
+    w "$run/api.log" "$api" provision 0 "$family2"; is "$(tr -d '\r' < "$run/api.log") $(all) $(staged)" "80070490  " "$a: provisioned after the file is gone: an error, and nothing for every user"
+    w "$run/list.log" wexappx list; is "$(tr -d '\r' < "$run/list.log" | sed -n 's/^WineExplorer\.UpdApp_\([0-9]\).*/\1/p' | tr '\n' ';')" "2;" "$a: but this user has it"
+    mv "$run/gone/away" "$run/gone/a2.appx"; call add 0x40000 a1 00000000 "1 x64;" "version 1 again, for this user"
+    w "$run/api.log" "$api" stage 0 "file:///Z:$run/gone/a2.appx"
+    w "$run/api.log" "$api" provision 0 "$family2"; is "$(tr -d '\r' < "$run/api.log") $(all) $(staged)" "00000000 2; " "$a: provisioned: every user has it, and it is no longer staged"
+    w "$run/api.log" "$api" provision 0 "$family2\" --end-programs"; is "$(tr -d '\r' < "$run/api.log")" "80070057" "$a: a name that would be more than a name"
+    w "$run/uninstall.log" wexappx uninstall --all-users "$full2"; call add 0 a2 00000000 "2 x64;" "version 2 for this user"
     w "$run/uninstall.log" wexappx uninstall "$(tr -d '\r' < "$run/list.log" | grep '^WineExplorer\.UpdApp_')"; check $? "$a: removal"
   done
 fi

@@ -24,6 +24,7 @@
  * Per-user, per-prefix installation of an application package (.appx, .msix):
  *
  *   wexappx install [OPTION...] PACKAGE
+ *   wexappx register PACKAGE_FULL_NAME
  *   wexappx uninstall PACKAGE_FULL_NAME
  *   wexappx list
  *   wexappx menu
@@ -46,6 +47,12 @@
  *
  * A newer version takes the place of the installed one, whose data stays; the rules, and the exit codes, are those of
  * Windows (measured with Add-AppxPackage, docs/uwp/PACKAGE_UPDATES.md). Frameworks stay beside each other.
+ *
+ * "install --beside" only stages an application's package (StagePackageAsync): the files are there, the record has another
+ * name (PackageFullName.wexstaged) that no reader of packages looks at, and the installed version goes on. "register" makes
+ * it the installed one. In both an update and a registration one rename is the step that counts: the new record, which
+ * names the versions whose place it takes ("x-replaces"), gets its name. Cut off before it, the old version is the one;
+ * after it the new one, for every reader (wex_record_pick), and the next run takes the old one away (finish_updates).
  *
  * "menu" makes the Start menu of the user agree with the packages that are installed (menu.c). An installation or a
  * removal for this user does it too; for a package of every user, and whenever something was missed, the shell runs it.
@@ -1184,6 +1191,13 @@ static DWORD run_elevated( DWORD *code )
     return err;
 }
 
+/* Is this the elevated copy that the broker started after a consent? A program that is elevated itself runs wexappx directly. */
+static BOOL started_by_broker(void)
+{
+    return GetEnvironmentVariableW( L"WEXELEVATE_DOC_NONE", NULL, 0 ) || GetEnvironmentVariableW( L"WEXELEVATE_DOC_PATH", NULL, 0 ) ||
+           GetEnvironmentVariableW( L"WEXELEVATE_DOC_SHA256", NULL, 0 );
+}
+
 /* The elevated copy that the broker started for a frozen file installs that file only: the path in WEXELEVATE_DOC_PATH
  * has to be this package, and the bytes held here (the ones that are checked and installed) have to have the SHA-256
  * the broker computed when the user consented. TRUE without a broker's consent (a direct run by an elevated token). */
@@ -1759,7 +1773,137 @@ static BOOL same_part( const WCHAR *a, const WCHAR *b )
     return !wcsicmp( a ? a : L"", b ? b : L"" );
 }
 
-/* the other packages in the catalog with the name, the publisher and the resource id of full_name; *number is its version */
+/* the record of a package in a catalog; staged: of one that is only staged */
+static BOOL get_record_path( WCHAR *path, unsigned int size, const WCHAR *catalog, const WCHAR *full_name, BOOL staged )
+{
+    return swprintf( path, size, staged ? L"%s%s.wexstaged" : L"%s%s.wexappx", catalog, full_name ) > 0;
+}
+
+static BOOL has_record( const WCHAR *catalog, const WCHAR *full_name, BOOL staged )
+{
+    WCHAR path[MAX_PATH];
+
+    return get_record_path( path, ARRAY_SIZE(path), catalog, full_name, staged ) &&
+           GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
+}
+
+static void delete_staged_record( const WCHAR *catalog, const WCHAR *full_name )
+{
+    WCHAR path[MAX_PATH];
+
+    if (get_record_path( path, ARRAY_SIZE(path), catalog, full_name, TRUE )) DeleteFileW( path );
+}
+
+/* the text of a record, with a NUL behind it, when it is a good one; the caller frees it */
+static WCHAR *load_record( const WCHAR *catalog, const WCHAR *full_name, BOOL staged )
+{
+    struct wex_record_field name = record_field( full_name ), root, root_rel;
+    WCHAR path[MAX_PATH], *text = NULL;
+    LARGE_INTEGER size;
+    DWORD read = 0;
+    HANDLE file;
+
+    if (!get_record_path( path, ARRAY_SIZE(path), catalog, full_name, staged )) return NULL;
+    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx( file, &size ) && size.QuadPart > 0 && size.QuadPart <= WEX_RECORD_MAX_BYTES && !(size.QuadPart & 1) &&
+        (text = calloc( size.QuadPart / sizeof(WCHAR) + 1, sizeof(WCHAR) )) &&
+        (!ReadFile( file, text, size.QuadPart, &read, NULL ) || read != size.QuadPart ||
+         !wex_record_check( text, read / sizeof(WCHAR), &name, &root, &root_rel )))
+    {
+        free( text );
+        text = NULL;
+    }
+    CloseHandle( file );
+    return text;
+}
+
+/* does the record of one package say that it takes the place of the other? */
+static BOOL package_replaces( const WCHAR *catalog, const WCHAR *full_name, const WCHAR *other )
+{
+    struct wex_record_field field = record_field( other );
+    WCHAR *text = load_record( catalog, full_name, FALSE );
+    BOOL ret = text && wex_record_replaces( text, wcslen( text ), &field );
+
+    free( text );
+    return ret;
+}
+
+/* the test build stops at these places, as a power cut would, or waits until C:\staged\go is there (tests/uwp/staged) */
+#ifdef WEXAPPX_TEST_STOP
+static void step( int number )
+{
+    const WCHAR *stop = _wgetenv( L"WEXAPPX_STOP" ), *wait = _wgetenv( L"WEXAPPX_WAIT" );
+    int i;
+
+    if (stop && _wtoi( stop ) == number) TerminateProcess( GetCurrentProcess(), 99 );
+    if (!wait || _wtoi( wait ) != number) return;
+    CloseHandle( CreateFileW( L"C:\\staged\\waiting", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL ) );
+    for (i = 0; i < 600 && GetFileAttributesW( L"C:\\staged\\go" ) == INVALID_FILE_ATTRIBUTES; i++) Sleep( 100 );
+}
+#else
+#define step( number )
+#endif
+
+/* Writes a record. It is on disk before it gets its name: after a crash a renamed record must never be empty or partial, since a
+ * corrupt framework record stops every dependent package from starting (review N3). */
+static BOOL store_record( const WCHAR *catalog, const WCHAR *full_name, BOOL staged, const WCHAR *text )
+{
+    WCHAR path[MAX_PATH], temp_path[MAX_PATH];
+    DWORD written = 0, bytes = wcslen( text ) * sizeof(WCHAR), err;
+    HANDLE file;
+    BOOL ret;
+
+    if (!get_record_path( path, ARRAY_SIZE(path), catalog, full_name, staged ) ||
+        swprintf( temp_path, ARRAY_SIZE(temp_path), L"%s.%lu.tmp", catalog, GetCurrentProcessId() ) < 0)
+        return FALSE;
+    file = CreateFileW( temp_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    ret = WriteFile( file, text, bytes, &written, NULL ) && written == bytes && FlushFileBuffers( file );
+    err = GetLastError();
+    CloseHandle( file );
+    step( 2 );
+    if (ret && !(ret = MoveFileExW( temp_path, path, MOVEFILE_REPLACE_EXISTING ))) err = GetLastError();
+    if (!ret) DeleteFileW( temp_path );
+    SetLastError( err );
+    return ret;
+}
+
+/* A copy of a record without the x-replaces lines and, without_dependencies, without the dependency lines. With published, the
+ * package that is about to take the place of this record's: only without the lines that name it, or a package which is no longer
+ * there. There is room for MAX_RECORD_CHARS. */
+static WCHAR *copy_record( const WCHAR *catalog, const WCHAR *text, const WCHAR *published, BOOL without_dependencies )
+{
+    const WCHAR *line, *next;
+    WCHAR *copy = calloc( MAX_RECORD_CHARS, sizeof(WCHAR) ), name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    size_t used = 0;
+
+    if (!copy) return NULL;
+    for (line = text; *line; line = next)
+    {
+        const WCHAR *end = wcschr( line, '\n' );
+
+        if (!end) break;
+        next = end + 1;
+        if (without_dependencies && !wcsncmp( line, L"dependency\t", 11 )) continue;
+        if (!wcsncmp( line, L"x-replaces\t", 11 ))
+        {
+            if (!published || end - line - 11 >= ARRAY_SIZE(name)) continue;
+            lstrcpynW( name, line + 11, end - line - 11 + 1 );
+            if (!wcsicmp( name, published ) || !has_record( catalog, name, FALSE )) continue;
+        }
+        if (used + (next - line) >= MAX_RECORD_CHARS)
+        {
+            free( copy );
+            return NULL;
+        }
+        memcpy( copy + used, line, (next - line) * sizeof(WCHAR) );
+        used += next - line;
+    }
+    return copy;
+}
+
+/* The other packages in the catalog with the name, the publisher and the resource id of full_name; *number is its version */
 static unsigned int find_versions( const WCHAR *catalog, const WCHAR *full_name, struct version *found, ULONGLONG *number )
 {
     BYTE buffer[sizeof(PACKAGE_ID) + sizeof(WCHAR) * (PACKAGE_FULL_NAME_MAX_LENGTH + 32)], other[sizeof(buffer)];
@@ -1867,7 +2011,15 @@ static int query( const WCHAR *package, const WCHAR *result )
         struct version versions[MAX_VERSIONS], *highest = NULL;
         unsigned int count = find_versions( catalog, full_name, versions, &number );
 
-        for (i = 0; i < count; i++) if (!highest || versions[i].number > highest->number) highest = &versions[i];
+        /* not one whose place another one has taken, while it is still there */
+        for (i = 0; i < count; i++)
+        {
+            unsigned int j;
+
+            for (j = 0; j < count && (j == i || !package_replaces( catalog, versions[j].full_name, versions[i].full_name )); j++) ;
+            if (j < count || package_replaces( catalog, full_name, versions[i].full_name )) continue;
+            if (!highest || versions[i].number > highest->number) highest = &versions[i];
+        }
         if (GetFileAttributesW( missing ) != INVALID_FILE_ATTRIBUTES && (!highest || highest->number <= number))
         {
             query_line( out, L"installed", manifest.version );
@@ -1931,6 +2083,39 @@ static BOOL end_package_processes( const WCHAR *full_name )
         }
     }
     return ended && !found;
+}
+
+static BYTE *read_small_file( const WCHAR *path, DWORD max, DWORD *size )
+{
+    HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+    BYTE *data = NULL;
+    DWORD read = 0;
+
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    *size = GetFileSize( file, NULL );
+    if (*size && *size <= max && (data = malloc( *size )) && (!ReadFile( file, data, *size, &read, NULL ) || read != *size))
+    {
+        free( data );
+        data = NULL;
+    }
+    CloseHandle( file );
+    return data;
+}
+
+/* TRUE as well when that cannot be said */
+static BOOL package_is_running( const WCHAR *full_name )
+{
+    DWORD pids[8192], size, i;
+    HANDLE process;
+
+    if (!K32EnumProcesses( pids, sizeof(pids), &size )) return TRUE;
+    for (i = 0; i < size / sizeof(*pids); i++)
+    {
+        if (!(process = open_package_process( pids[i], full_name ))) continue;
+        CloseHandle( process );
+        return TRUE;
+    }
+    return FALSE;
 }
 
 /* An installation leaves the programs of the package alone, as on Windows, and says which package is in use; with end they are
@@ -2026,12 +2211,224 @@ static void print_installed( const WCHAR *full_name, const struct manifest *mani
 static int uninstall( const WCHAR *full_name, BOOL machine );
 
 /* One installation or removal of this user after the other, until this program ends: an installation would take the files of
- * another one, or of a removal that is not over, for what an earlier removal left behind. */
-static void lock_installations(void)
+ * another one, or of a removal that is not over, for what an earlier removal left behind. FALSE when it is still held after
+ * that time. */
+static BOOL lock_installations( DWORD timeout )
 {
     HANDLE mutex = CreateMutexW( NULL, FALSE, L"Local\\WexAppxInstall" );
 
-    if (mutex) WaitForSingleObject( mutex, INFINITE );
+    return !mutex || WaitForSingleObject( mutex, timeout ) != WAIT_TIMEOUT;
+}
+
+/* the full names of the records in a catalog; the array is allocated, the caller frees it. FALSE when it cannot be read. */
+static BOOL catalog_names( const WCHAR *catalog, BOOL staged, WCHAR (**names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1], unsigned int *count )
+{
+    const WCHAR *suffix = staged ? L".wexstaged" : L".wexappx";
+    const size_t suffix_len = wcslen( suffix );
+    unsigned int size = 0;
+    WCHAR pattern[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    BOOL ret = TRUE;
+    HANDLE find;
+
+    *names = NULL;
+    *count = 0;
+    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s*%s", catalog, suffix ) < 0) return FALSE;
+    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    do
+    {
+        size_t len = wcslen( data.cFileName );
+
+        if (len <= suffix_len || len - suffix_len > PACKAGE_FULL_NAME_MAX_LENGTH) continue;
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || wcsicmp( data.cFileName + len - suffix_len, suffix )) continue;
+        data.cFileName[len - suffix_len] = 0;
+        if (!valid_full_name( data.cFileName )) continue;
+        if (*count == size)
+        {
+            void *more = realloc( *names, (size = size ? size * 2 : 32) * sizeof(**names) );
+
+            if (!more)
+            {
+                ret = FALSE;
+                break;
+            }
+            *names = more;
+        }
+        wcscpy( (*names)[(*count)++], data.cFileName );
+    } while (FindNextFileW( find, &data ));
+    if (ret) ret = GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose( find );
+    return ret;
+}
+
+static BOOL same_family( const WCHAR *a, const WCHAR *b )
+{
+    struct wex_record_field field_a = record_field( a ), field_b = record_field( b );
+
+    return wex_record_same_family( &field_a, &field_b );
+}
+
+/* Leaves out the packages whose place another one of the catalog has taken (wex_record_pick has the rule); returns the number
+ * that is left. */
+static unsigned int drop_replaced( const WCHAR *catalog, WCHAR (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1], unsigned int count )
+{
+    unsigned int i, j, left = 0;
+    BYTE *replaced = calloc( count + 1, 1 );
+
+    if (!replaced) return count;
+    for (i = 0; i < count; i++)
+        for (j = 0; j < count; j++)
+            if (j != i && same_family( names[i], names[j] ) && package_replaces( catalog, names[i], names[j] )) replaced[j] = 1;
+    for (i = 0; i < count; i++)
+    {
+        /* all of a family: they name each other, and none is left out */
+        for (j = 0; replaced[i] && j < count; j++) if (!(replaced[j] & 1) && same_family( names[i], names[j] )) break;
+        if (replaced[i] && j == count) replaced[i] = 3;
+    }
+    for (i = 0; i < count; i++)
+    {
+        if (replaced[i] == 1) continue;
+        if (left != i) wcscpy( names[left], names[i] );
+        left++;
+    }
+    free( replaced );
+    return left;
+}
+
+/* Takes away what an update or a registration has left behind that was cut off after the new record had its name: the versions
+ * whose place it took, and its staged record. Nobody has asked for it now, so no program ends for it: while one of the old
+ * version runs, that version stays, and the next run comes back to it. Only with full_name, whose programs the caller is asked
+ * to end, the old versions of that family go with their programs. With the lock held. */
+static void finish_updates( BOOL machine, const WCHAR *full_name )
+{
+    WCHAR catalog[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i, j;
+
+    if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine )) return;
+    catalog_names( catalog, FALSE, &names, &count );
+    for (i = 0; i < count; i++)
+    {
+        BOOL end = full_name && same_family( names[i], full_name );
+
+        if (has_record( catalog, names[i], TRUE )) delete_staged_record( catalog, names[i] );   /* it is the registered one */
+        for (j = 0; j < count; j++)
+        {
+            if (j == i || !same_family( names[i], names[j] ) || !has_record( catalog, names[j], FALSE )) continue;
+            if (!package_replaces( catalog, names[i], names[j] ) || package_replaces( catalog, names[j], names[i] )) continue;
+            if (end || !package_is_running( names[j] )) uninstall( names[j], machine );
+        }
+    }
+    free( names );
+}
+
+/* Takes away the staged versions of the family of a package, except one (or NULL). There is one at most: a newer one takes
+ * its place, and it goes when a version is registered or the installed one is removed (measured on Windows 10 22H2). */
+static void remove_staged( const WCHAR *catalog, const WCHAR *store, const WCHAR *family_of, const WCHAR *except )
+{
+    WCHAR target[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count; i++)
+    {
+        if (!same_family( names[i], family_of ) || (except && !wcsicmp( names[i], except ))) continue;
+        delete_staged_record( catalog, names[i] );
+        if (!has_record( catalog, names[i], FALSE ) && swprintf( target, ARRAY_SIZE(target), L"%s%s", store, names[i] ) >= 0)
+            remove_tree( target );
+    }
+    free( names );
+}
+
+/* the staged version of the family that is higher than this one */
+static BOOL higher_is_staged( const WCHAR *catalog, const WCHAR *full_name, ULONGLONG number, WCHAR *found )
+{
+    BYTE buffer[sizeof(PACKAGE_ID) + sizeof(WCHAR) * (PACKAGE_FULL_NAME_MAX_LENGTH + 32)];
+    WCHAR (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+    BOOL ret = FALSE;
+
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count && !ret; i++)
+    {
+        ret = same_family( names[i], full_name ) && parse_full_name( names[i], buffer, sizeof(buffer) ) &&
+              ((const PACKAGE_ID *)buffer)->version.Version > number;
+        if (ret) wcscpy( found, names[i] );
+    }
+    free( names );
+    return ret;
+}
+
+/* A package that was installed for every user is no longer only staged for this one (ProvisionPackageForAllUsersAsync after
+ * StagePackageAsync). The elevated copy leaves the user's things alone, so the user's own run does it. */
+static void remove_provisioned(void)
+{
+    WCHAR store[MAX_PATH], catalog[MAX_PATH], machine_catalog[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
+
+    if (!get_store_dir( store, ARRAY_SIZE(store), FALSE ) || !get_catalog_dir( catalog, ARRAY_SIZE(catalog), FALSE ) ||
+        !get_catalog_dir( machine_catalog, ARRAY_SIZE(machine_catalog), TRUE ))
+        return;
+    lock_installations( INFINITE );
+    catalog_names( catalog, TRUE, &names, &count );
+    for (i = 0; i < count; i++) if (has_record( machine_catalog, names[i], FALSE )) remove_staged( catalog, store, names[i], NULL );
+    free( names );
+}
+
+/* may the package with this version take the place of the others? 0, or the error of the deployment */
+static int check_versions( const struct version *versions, unsigned int count, ULONGLONG number, BOOL any_version, BOOL end_programs )
+{
+    unsigned int i;
+    int ret;
+
+    for (i = 0; i < count; i++)
+    {
+        if (versions[i].number > number && !any_version)
+        {
+            fail( L"a higher version of this package is already installed: %s", versions[i].full_name );
+            return ERROR_INSTALL_PACKAGE_DOWNGRADE;
+        }
+        if (versions[i].number == number)
+        {
+            fail( L"this version is already installed for another processor: %s, remove it first", versions[i].full_name );
+            return ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED;
+        }
+        if (!end_programs && (ret = close_programs( versions[i].full_name, FALSE ))) return ret;
+    }
+    return 0;
+}
+
+/* Makes full_name the registered package in the place of the others: TEXT is its record, without x-replaces lines. After it the
+ * others only have to be taken away. */
+static BOOL publish_record( const WCHAR *catalog, const WCHAR *full_name, const WCHAR *text, const struct version *versions,
+                            unsigned int count )
+{
+    struct wex_record_field name = record_field( full_name ), root, root_rel;
+    WCHAR *copy, *old;
+    unsigned int i;
+    BOOL ret = FALSE;
+
+    /* Two packages must not name each other: version 2 has taken the place of version 1 once, and version 1 comes back
+     * (--any-version), or is still there, because a program of it ran until now. So the old records forget it first, and what is
+     * gone. */
+    for (i = 0; i < count; i++)
+    {
+        if (!(old = load_record( catalog, versions[i].full_name, FALSE ))) continue;   /* it replaces nobody */
+        copy = copy_record( catalog, old, full_name, FALSE );
+        ret = copy && (!wcscmp( copy, old ) || store_record( catalog, versions[i].full_name, FALSE, copy ));
+        free( copy );
+        free( old );
+        if (!ret) return FALSE;
+    }
+    step( 1 );
+    if (!(copy = copy_record( catalog, text, NULL, FALSE ))) return FALSE;
+    ret = TRUE;
+    for (i = 0; i < count && ret; i++) ret = append_record( copy, L"x-replaces\t%s\n", versions[i].full_name );
+    ret = ret && wex_record_check( copy, wcslen( copy ), &name, &root, &root_rel ) &&
+          store_record( catalog, full_name, FALSE, copy );      /* the step that counts */
+    step( 3 );
+    free( copy );
+    return ret;
 }
 
 /* what installations that were cut off have written; with the lock held there is no other one */
@@ -2057,23 +2454,41 @@ enum install_flags
     INSTALL_MACHINE      = 0x02,   /* for every user */
     INSTALL_ANY_VERSION  = 0x04,   /* also in the place of a higher version (DeploymentOptions_ForceUpdateFromAnyVersion) */
     INSTALL_END_PROGRAMS = 0x08,   /* the programs of the package are ended (DeploymentOptions_ForceApplicationShutdown) */
-    INSTALL_BESIDE       = 0x10,   /* other versions stay and may run (StagePackageAsync) */
+    INSTALL_BESIDE       = 0x10,   /* an application's package is staged only; other versions stay and may run (StagePackageAsync) */
 };
+
+/* The versions whose place another one has taken. What is not gone after this goes with a later run (finish_updates): so does a
+ * version of which a program was started after the last look and before the step that counts, when nobody has asked for the end
+ * of the programs. */
+static void remove_versions( const struct version *versions, unsigned int count, BOOL machine, BOOL end_programs )
+{
+    unsigned int i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!end_programs && package_is_running( versions[i].full_name ))
+        {
+            wprintf( L"%s is running and goes later\n", versions[i].full_name );
+            continue;
+        }
+        if (uninstall( versions[i].full_name, machine )) fail( L"%s is still there beside it", versions[i].full_name );
+        step( 5 );
+    }
+}
 
 /* 0, or the error of the deployment (1 when there is none for it) */
 static int install( const WCHAR *package, unsigned int flags )
 {
     WCHAR full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1], store[MAX_PATH], catalog[MAX_PATH];
-    WCHAR staging[MAX_PATH], target[MAX_PATH], record_path[MAX_PATH], temp_path[MAX_PATH], *record = NULL;
+    WCHAR staging[MAX_PATH], target[MAX_PATH], *record = NULL;
     struct manifest manifest;
     struct entry *entry;
     LARGE_INTEGER size;
     HANDLE file, mapping;
     BYTE *data;
-    DWORD written;
     unsigned int i;
     WCHAR resolved[MAX_DEPENDENCIES][PACKAGE_FULL_NAME_MAX_LENGTH + 1];
-    BOOL machine = !!(flags & INSTALL_MACHINE), end_programs = !!(flags & INSTALL_END_PROGRAMS);
+    BOOL machine = !!(flags & INSTALL_MACHINE), end_programs = !!(flags & INSTALL_END_PROGRAMS), stage_only, have_files = FALSE;
     struct version versions[MAX_VERSIONS];
     unsigned int version_count = 0;
     ULONGLONG number;
@@ -2125,6 +2540,11 @@ static int install( const WCHAR *package, unsigned int flags )
         CreateDirectoryW( catalog, NULL );
         remove_staging( store );
     }
+    /* a framework stays beside its other versions and is never started: staged, it is there for the packages that need it
+     * (docs/uwp/PACKAGE_UPDATES.md) */
+    stage_only = (flags & INSTALL_BESIDE) && !manifest.framework;
+    finish_updates( machine, end_programs ? full_name : NULL );
+    step( 6 );
     /* a package for every user can use only what every user has: its dependencies are in the machine catalog too */
     for (i = 0; machine && i < manifest.dep_count; i++)
     {
@@ -2135,28 +2555,29 @@ static int install( const WCHAR *package, unsigned int flags )
             return fail( L"the package depends on %s, which is installed for this user only", resolved[i] );
     }
     if (swprintf( target, ARRAY_SIZE(target), L"%s%s", store, full_name ) < 0 ||
-        swprintf( staging, ARRAY_SIZE(staging), L"%s.staging-%lu-%lu", store, GetCurrentProcessId(), GetTickCount() ) < 0 ||
-        swprintf( record_path, ARRAY_SIZE(record_path), L"%s%s.wexappx", catalog, full_name ) < 0 ||
-        swprintf( temp_path, ARRAY_SIZE(temp_path), L"%s.%lu.tmp", catalog, GetCurrentProcessId() ) < 0)
+        swprintf( staging, ARRAY_SIZE(staging), L"%s.staging-%lu-%lu", store, GetCurrentProcessId(), GetTickCount() ) < 0)
         return fail( L"path too long" );
     /* the other versions of an application's package: the new one takes their place, a framework stays beside them */
-    if (!manifest.framework && !(flags & INSTALL_BESIDE)) version_count = find_versions( catalog, full_name, versions, &number );
-    for (i = 0; i < version_count; i++)
+    if (!manifest.framework) version_count = find_versions( catalog, full_name, versions, &number );
+    if (stage_only)
     {
-        if (versions[i].number > number && !(flags & INSTALL_ANY_VERSION))
+        /* what is older than the installed version is not kept, and that is no error (measured, Windows 10 22H2) */
+        for (i = 0; i < version_count; i++)
         {
-            fail( L"a higher version of this package is already installed: %s", versions[i].full_name );
-            return ERROR_INSTALL_PACKAGE_DOWNGRADE;
+            if (versions[i].number < number) continue;
+            wprintf( L"%s is not kept: %s is installed\n", full_name, versions[i].full_name );
+            return 0;
         }
-        if (versions[i].number == number)
+        version_count = 0;
+        if (higher_is_staged( catalog, full_name, number, versions[0].full_name ))
         {
-            fail( L"this version is already installed for another processor: %s, remove it first", versions[i].full_name );
-            return ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED;
+            wprintf( L"%s is not kept: %s is staged\n", full_name, versions[0].full_name );
+            return 0;
         }
-        /* now, and not after a large package was written */
-        if (!end_programs && (ret = close_programs( versions[i].full_name, FALSE ))) return ret;
     }
-    if (GetFileAttributesW( record_path ) != INVALID_FILE_ATTRIBUTES)
+    /* now, and not after a large package was written */
+    if ((ret = check_versions( versions, version_count, number, !!(flags & INSTALL_ANY_VERSION), end_programs ))) return ret;
+    if (has_record( catalog, full_name, FALSE ))
     {
         /* the same package once more is no error, another one that says it is the same is */
         if (!same_contents( target ))
@@ -2165,10 +2586,33 @@ static int install( const WCHAR *package, unsigned int flags )
             return ERROR_PACKAGE_ALREADY_EXISTS;
         }
         if (!(flags & INSTALL_BESIDE) && (ret = close_programs( full_name, end_programs ))) return ret;
+        if (version_count)   /* several are there and it takes the place of the others now */
+        {
+            if (!(record = load_record( catalog, full_name, FALSE )) ||
+                !publish_record( catalog, full_name, record, versions, version_count ))
+            {
+                ret = fail( L"cannot change the catalog record (error %lu)", GetLastError() );
+                goto done;
+            }
+        }
         print_installed( full_name, &manifest );
         goto replace;
     }
-    if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
+    if (has_record( catalog, full_name, TRUE ))
+    {
+        if (!same_contents( target ))
+        {
+            fail( L"%s is already staged, and this package has other contents", full_name );
+            return ERROR_PACKAGE_ALREADY_EXISTS;
+        }
+        if (stage_only)
+        {
+            wprintf( L"Staged %s\n%s\n", full_name, signature_note );
+            return 0;
+        }
+        have_files = TRUE;
+    }
+    else if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
     {
         /* what a removal left behind (lock_installations) */
         if (!machine) remove_tree( target );
@@ -2264,12 +2708,12 @@ static int install( const WCHAR *package, unsigned int flags )
     }
 
     /* stage beside the destination, publish the directory, then the record */
-    if (!CreateDirectoryW( staging, NULL ))
+    if (!have_files && !CreateDirectoryW( staging, NULL ))
     {
         fail( L"cannot create %s (error %lu)", staging, GetLastError() );
         goto done;
     }
-    for (i = 0; i < entry_count; i++)
+    for (i = 0; i < entry_count && !have_files; i++)
     {
         if (extract_entry( staging, &entries[i] ))
         {
@@ -2277,48 +2721,41 @@ static int install( const WCHAR *package, unsigned int flags )
             goto done;
         }
     }
-    /* they can have been started since; one that starts from here on ends with its package (uninstall) */
+    /* they can have been started since; one that starts from here on goes on (remove_versions) */
     for (i = 0; i < version_count; i++)
     {
         if (!(ret = close_programs( versions[i].full_name, end_programs ))) continue;
-        remove_tree( staging );
+        if (!have_files) remove_tree( staging );
         goto done;
     }
     ret = 1;
-    if (!MoveFileW( staging, target ))
+    if (!have_files && !MoveFileW( staging, target ))
     {
         fail( L"cannot publish %s (error %lu)", target, GetLastError() );
         remove_tree( staging );
         goto done;
     }
-    file = CreateFileW( temp_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
-    /* on disk before it is published: after a crash a renamed record must never be empty or partial, since a corrupt
-     * framework record stops every dependent package from starting (review N3) */
-    if (file == INVALID_HANDLE_VALUE ||
-        !WriteFile( file, record, wcslen( record ) * sizeof(WCHAR), &written, NULL ) ||
-        written != wcslen( record ) * sizeof(WCHAR) || !FlushFileBuffers( file ))
+    if (!(stage_only ? store_record( catalog, full_name, TRUE, record ) :
+                       publish_record( catalog, full_name, record, versions, version_count )))
     {
         fail( L"cannot write the catalog record (error %lu)", GetLastError() );
-        if (file != INVALID_HANDLE_VALUE) CloseHandle( file );
-        DeleteFileW( temp_path );
-        remove_tree( target );
+        if (!have_files) remove_tree( target );
         goto done;
     }
-    CloseHandle( file );
-    if (!MoveFileW( temp_path, record_path ))
+    if (stage_only)
     {
-        fail( L"cannot publish the catalog record (error %lu)", GetLastError() );
-        DeleteFileW( temp_path );
-        remove_tree( target );
+        remove_staged( catalog, store, full_name, full_name );
+        wprintf( L"Staged %s\n%s\n", full_name, signature_note );
+        ret = 0;
         goto done;
     }
 
     print_installed( full_name, &manifest );
 replace:
-    /* the new package is there before the old one goes, so an installation that is cut off leaves one or both; a program that is
-     * started between the two can be of either */
-    for (i = 0; i < version_count; i++)
-        if (uninstall( versions[i].full_name, machine )) fail( L"%s is still there beside it", versions[i].full_name );
+    if (manifest.framework) delete_staged_record( catalog, full_name );
+    else remove_staged( catalog, store, full_name, NULL );
+    step( 4 );
+    remove_versions( versions, version_count, machine, end_programs );
     ret = 0;
     goto done;
 
@@ -2326,6 +2763,157 @@ too_long:
     fail( L"the package declares too much" );
 done:
     free( record );
+    return ret;
+}
+
+/*
+ * wexappx register: a staged package becomes the user's (RegisterPackageByFullNameAsync), in the place of the installed version.
+ * NAME is its full name, or the name of a family: then its highest staged version. 0, or the error of the deployment.
+ */
+static int register_package( const WCHAR *name, unsigned int flags )
+{
+    WCHAR full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1], store[MAX_PATH], catalog[MAX_PATH], machine_catalog[MAX_PATH], path[MAX_PATH];
+    WCHAR resolved[PACKAGE_FULL_NAME_MAX_LENGTH + 1], *text = NULL, *record = NULL;
+    BOOL end_programs = !!(flags & INSTALL_END_PROGRAMS), found = FALSE;
+    struct version versions[MAX_VERSIONS];
+    unsigned int count, version_count, i;
+    struct manifest manifest;
+    ULONGLONG number;
+    BYTE *data;
+    DWORD size;
+    int ret = 1;
+
+    memset( &manifest, 0, sizeof(manifest) );
+    if (!get_store_dir( store, ARRAY_SIZE(store), FALSE ) || !get_catalog_dir( catalog, ARRAY_SIZE(catalog), FALSE ) ||
+        !get_catalog_dir( machine_catalog, ARRAY_SIZE(machine_catalog), TRUE ))
+        return fail( L"the package directories are not known" );
+    finish_updates( FALSE, NULL );
+    if (valid_full_name( name )) wcscpy( full_name, name );
+    else
+    {
+        WCHAR (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1], version[24];
+        ULONGLONG highest = 0;
+        BOOL staged;
+
+        /* the staged ones first, then what is installed already */
+        for (staged = TRUE; !found && staged >= FALSE; staged--)
+        {
+            catalog_names( catalog, staged, &names, &count );
+            for (i = 0; i < count; i++)
+            {
+                const WCHAR *first = wcschr( names[i], '_' ), *last = wcsrchr( names[i], '_' ), *end = wcschr( first + 1, '_' );
+
+                if (wcslen( name ) != first - names[i] + wcslen( last ) || wcsnicmp( name, names[i], first - names[i] ) ||
+                    wcsicmp( name + (first - names[i]), last ) || end - first > ARRAY_SIZE(version))
+                    continue;
+                lstrcpynW( version, first + 1, end - first );
+                if (found && version_number( version ) <= highest) continue;
+                highest = version_number( version );
+                wcscpy( full_name, names[i] );
+                found = TRUE;
+            }
+            free( names );
+        }
+        if (!found)
+        {
+            fail( L"no package of the family %s is staged", name );
+            return ERROR_INSTALL_PACKAGE_NOT_FOUND;
+        }
+    }
+    if (end_programs) finish_updates( FALSE, full_name );
+    if (!has_record( catalog, full_name, TRUE ))
+    {
+        if (has_record( catalog, full_name, FALSE ) || has_record( machine_catalog, full_name, FALSE ))
+        {
+            wprintf( L"Installed %s\n", full_name );
+            return 0;
+        }
+        fail( L"%s is not staged", full_name );
+        return ERROR_INSTALL_PACKAGE_NOT_FOUND;
+    }
+    if (!(text = load_record( catalog, full_name, TRUE )) ||
+        swprintf( path, ARRAY_SIZE(path), L"%s%s\\AppxManifest.xml", store, full_name ) < 0 ||
+        !(data = read_small_file( path, MAX_MANIFEST_SIZE, &size )))
+    {
+        fail( L"the staged package %s is not complete, stage it again", full_name );
+        goto done;
+    }
+    ret = parse_manifest( data, size, &manifest );
+    free( data );
+    if (ret) goto done;
+    ret = 1;
+    /* what it needs can have gone since, or have a newer version */
+    if (!(record = copy_record( catalog, text, NULL, TRUE ))) goto done;
+    for (i = 0; i < manifest.dep_count; i++)
+    {
+        if (!resolve_dependency( &manifest, &manifest.deps[i], resolved, ARRAY_SIZE(resolved) ))
+        {
+            fail( L"the package depends on %s (version %s or later), which is not installed", manifest.deps[i].name,
+                  manifest.deps[i].min_version );
+            ret = ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED;
+            goto done;
+        }
+        if (!append_record( record, L"dependency\t%s\n", resolved )) goto done;
+    }
+    version_count = find_versions( catalog, full_name, versions, &number );
+    if ((ret = check_versions( versions, version_count, number, !!(flags & INSTALL_ANY_VERSION), end_programs ))) goto done;
+    for (i = 0; i < version_count && end_programs; i++) if ((ret = close_programs( versions[i].full_name, TRUE ))) goto done;
+    if (!publish_record( catalog, full_name, record, versions, version_count ))
+    {
+        ret = fail( L"cannot write the catalog record (error %lu)", GetLastError() );
+        goto done;
+    }
+    remove_staged( catalog, store, full_name, NULL );
+    step( 4 );
+    signature_note = L"The signature was checked when the package was staged.";
+    print_installed( full_name, &manifest );
+    remove_versions( versions, version_count, FALSE, end_programs );
+
+done:
+    free( text );
+    free( record );
+    return ret;
+}
+
+/* A package that is only staged goes, or a registered one, and before it what it had taken the place of: with only the new
+ * version gone the old one would be back. */
+static int remove_package( const WCHAR *full_name, BOOL machine )
+{
+    WCHAR store[MAX_PATH], catalog[MAX_PATH], target[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    BOOL replaced = FALSE;
+    unsigned int count, i;
+    int ret;
+
+    if (!valid_full_name( full_name )) return fail( L"%s is not a package full name", full_name );
+    if (!get_store_dir( store, ARRAY_SIZE(store), machine ) || !get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine ))
+        return fail( L"the package directories are not known" );
+    if (!has_record( catalog, full_name, FALSE ) && has_record( catalog, full_name, TRUE ))
+    {
+        delete_staged_record( catalog, full_name );
+        if (swprintf( target, ARRAY_SIZE(target), L"%s%s", store, full_name ) < 0) return fail( L"path too long" );
+        remove_tree( target );
+        if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
+            return fail( L"%s is no longer staged, but files remain in %s", full_name, target );
+        wprintf( L"Removed %s\n", full_name );
+        return 0;
+    }
+    catalog_names( catalog, FALSE, &names, &count );
+    for (i = 0; i < count; i++)
+    {
+        BOOL by_other;
+
+        if (!wcsicmp( names[i], full_name ) || !same_family( names[i], full_name )) continue;
+        by_other = package_replaces( catalog, names[i], full_name );
+        if (by_other) replaced = TRUE;
+        else if (package_replaces( catalog, full_name, names[i] )) uninstall( names[i], machine );
+    }
+    free( names );
+    if (!(ret = uninstall( full_name, machine )))
+    {
+        /* What is staged of an application goes with the installed version, and not with one that was only still there because it
+         * ran. A framework has other versions beside it, and none is only staged. */
+        if (!replaced) remove_staged( catalog, store, full_name, NULL );
+    }
     return ret;
 }
 
@@ -2355,45 +2943,20 @@ static int uninstall( const WCHAR *full_name, BOOL machine )
     return 0;
 }
 
-static int list( BOOL machine )
+static int list( BOOL machine, BOOL staged )
 {
-    WCHAR catalog[MAX_PATH], pattern[MAX_PATH];
-    WIN32_FIND_DATAW data;
-    HANDLE find;
+    WCHAR catalog[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i;
 
     if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine )) return fail( L"the catalog directory is not known" );
-    swprintf( pattern, ARRAY_SIZE(pattern), L"%s*.wexappx", catalog );
-    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return 0;
-    do
-    {
-        size_t len = wcslen( data.cFileName );
-
-        if (len <= 8 || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        data.cFileName[len - 8] = 0;
-        if (valid_full_name( data.cFileName )) wprintf( L"%s\n", data.cFileName );
-    } while (FindNextFileW( find, &data ));
-    FindClose( find );
+    catalog_names( catalog, staged, &names, &count );
+    if (!staged) count = drop_replaced( catalog, names, count );
+    for (i = 0; i < count; i++) wprintf( L"%s\n", names[i] );
+    free( names );
     return 0;
 }
 
 /* ---- the Start menu ---- */
-
-static BYTE *read_small_file( const WCHAR *path, DWORD max, DWORD *size )
-{
-    HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
-    BYTE *data = NULL;
-    DWORD read = 0;
-
-    if (file == INVALID_HANDLE_VALUE) return NULL;
-    *size = GetFileSize( file, NULL );
-    if (*size && *size <= max && (data = malloc( *size )) && (!ReadFile( file, data, *size, &read, NULL ) || read != *size))
-    {
-        free( data );
-        data = NULL;
-    }
-    CloseHandle( file );
-    return data;
-}
 
 struct menu_apps
 {
@@ -2416,8 +2979,10 @@ static struct menu_app *add_menu_app( struct menu_apps *list )
     return &list->apps[list->count++];
 }
 
-/* the applications of an installed package; of two versions of a package only those of the newer one */
-static BOOL add_package( struct menu_apps *list, const WCHAR *full_name, const WCHAR *store )
+/* the applications of an installed package. The first ones of the list are those of the user's own catalog, which comes before
+ * the machine's when an application is started. Of two versions in one catalog that do not know of each other, which cannot be
+ * started, those of the newer one. */
+static BOOL add_package( struct menu_apps *list, unsigned int first_count, const WCHAR *full_name, const WCHAR *store )
 {
     WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 2], version[24], path[MAX_PATH], root[MAX_PATH];
     const WCHAR *first = wcschr( full_name, '_' ), *last = wcsrchr( full_name, '_' ), *end = wcschr( first + 1, '_' );
@@ -2438,7 +3003,7 @@ static BOOL add_package( struct menu_apps *list, const WCHAR *full_name, const W
     {
         if (!wcsnicmp( list->apps[i].id, family, len ))
         {
-            if (version_number( list->apps[i].version ) >= version_number( version )) return TRUE;
+            if (i < first_count || version_number( list->apps[i].version ) >= version_number( version )) return TRUE;
             continue;       /* the older one goes */
         }
         if (i != j) list->apps[j] = list->apps[i];
@@ -2485,25 +3050,17 @@ done:
 
 static BOOL add_catalog( struct menu_apps *list, BOOL machine )
 {
-    WCHAR catalog[MAX_PATH], store[MAX_PATH], pattern[MAX_PATH];
-    WIN32_FIND_DATAW data;
-    BOOL ret = TRUE;
-    HANDLE find;
+    WCHAR catalog[MAX_PATH], store[MAX_PATH], (*names)[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    unsigned int count, i, first_count = list->count;
+    BOOL ret;
 
     if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine ) || !get_store_dir( store, ARRAY_SIZE(store), machine )) return FALSE;
-    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s*.wexappx", catalog ) < 0) return FALSE;
-    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE)
-        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
-    do
+    if ((ret = catalog_names( catalog, FALSE, &names, &count )))
     {
-        size_t len = wcslen( data.cFileName );
-
-        if (len <= 8 || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        data.cFileName[len - 8] = 0;
-        if (valid_full_name( data.cFileName )) ret = add_package( list, data.cFileName, store );
-    } while (ret && FindNextFileW( find, &data ));
-    if (ret) ret = GetLastError() == ERROR_NO_MORE_FILES;
-    FindClose( find );
+        count = drop_replaced( catalog, names, count );
+        for (i = 0; i < count && ret; i++) ret = add_package( list, first_count, names[i], store );
+    }
+    free( names );
     return ret;
 }
 
@@ -2534,11 +3091,14 @@ static int usage(void)
             L"                                            (an administrator's consent through the elevation broker)\n"
             L"                                            It takes the place of an older version, with --any-version of a newer\n"
             L"                                            one too; --end-programs ends the package's programs that are running,\n"
-            L"                                            --beside leaves the other versions where they are\n"
+            L"                                            --beside only stages an application's package: the installed\n"
+            L"                                            version stays until the new one is registered\n"
+            L"  wexappx register [--any-version] [--end-programs] PACKAGE_FULL_NAME | PACKAGE_FAMILY_NAME\n"
+            L"                                            make a staged package the installed one\n"
             L"  wexappx query PACKAGE RESULT              write what the installer window shows (key=value, UTF-16)\n"
             L"  wexappx uninstall [--all-users] PACKAGE_FULL_NAME\n"
             L"                                            remove an installed package\n"
-            L"  wexappx list [--all-users]                list the installed packages\n"
+            L"  wexappx list [--all-users | --staged]     list the installed packages, or those that are only staged\n"
             L"  wexappx menu                              make this user's Start menu agree with the installed packages\n"
             L"\n"
             L"The signature of the package is checked: a package that is not signed, whose publisher this system does not\n"
@@ -2562,7 +3122,18 @@ int __cdecl wmain( int argc, WCHAR **argv )
         return ret;
     }
     /* also without the compatibility, whose end takes the entries away */
-    if (!wcscmp( argv[1], L"menu" ) && argc == 2) return refresh_menu();
+    if (!wcscmp( argv[1], L"menu" ) && argc == 2)
+    {
+        ret = refresh_menu();
+        /* the shell runs this when it starts: what an update has left behind that was cut off. Another run that holds the lock
+         * is not waited for, and what is for every user is an administrator's. */
+        if (wex_uwp_enabled() && !(elevation_enforced() && token_is_elevated()) && lock_installations( 0 ))
+        {
+            quiet = TRUE;
+            finish_updates( FALSE, NULL );
+        }
+        return ret;
+    }
     if (!wex_uwp_enabled())
         return fail( L"packaged applications are switched off (Software\\WineExplorer\\Shell, UwpCompatibility)" );
 
@@ -2590,18 +3161,47 @@ int __cdecl wmain( int argc, WCHAR **argv )
         {
             DWORD code = 1, err = run_elevated( &code );
 
-            if (err == ERROR_CANCELLED) return fail( L"the installation for all users was not allowed" );
+            if (err == ERROR_CANCELLED)
+            {
+                fail( L"the installation for all users was not allowed" );
+                return ERROR_CANCELLED;
+            }
             if (err == ERROR_NOT_SUPPORTED)
-                return fail( L"installing for all users requires elevation, which is not available here (an administrator, "
-                             L"and the elevation broker, are needed)" );
+            {
+                fail( L"installing for all users requires elevation, which is not available here (an administrator, "
+                      L"and the elevation broker, are needed)" );
+                return ERROR_ELEVATION_REQUIRED;
+            }
             if (err) return fail( L"the installation for all users could not be started (error %lu)", err );
+            if (!code) remove_provisioned();
             return code;
         }
         if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
-        if (!machine) lock_installations();
+        if (!machine) lock_installations( INFINITE );
         ret = install( argv[argc - 1], flags );
         CoUninitialize();
+        /* a direct run, of an installer that is elevated itself: the staged package is of the same account */
+        if (!ret && machine && !started_by_broker()) remove_provisioned();
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
+        return ret;
+    }
+    if (!wcscmp( argv[1], L"register" ))
+    {
+        unsigned int flags = 0;
+        int i;
+
+        for (i = 2; i < argc - 1; i++)
+        {
+            if (!wcscmp( argv[i], L"--any-version" ) && !(flags & INSTALL_ANY_VERSION)) flags |= INSTALL_ANY_VERSION;
+            else if (!wcscmp( argv[i], L"--end-programs" ) && !(flags & INSTALL_END_PROGRAMS)) flags |= INSTALL_END_PROGRAMS;
+            else return usage();
+        }
+        if (argc < 3 || argv[argc - 1][0] == '-') return usage();
+        if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
+        lock_installations( INFINITE );
+        ret = register_package( argv[argc - 1], flags );
+        CoUninitialize();
+        if (!ret && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
     }
     if (!wcscmp( argv[1], L"uninstall" ) && (argc == 3 || (argc == 4 && !wcscmp( argv[2], L"--all-users" ))))
@@ -2616,12 +3216,13 @@ int __cdecl wmain( int argc, WCHAR **argv )
             if (err) return fail( L"the removal for all users could not be started (error %lu)", err );
             return code;
         }
-        if (!machine) lock_installations();
-        ret = uninstall( argv[argc - 1], machine );
+        if (!machine) lock_installations( INFINITE );
+        ret = remove_package( argv[argc - 1], machine );
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
     }
+    if (!wcscmp( argv[1], L"list" ) && argc == 3 && !wcscmp( argv[2], L"--staged" )) return list( FALSE, TRUE );
     if (!wcscmp( argv[1], L"list" ) && (argc == 2 || (argc == 3 && !wcscmp( argv[2], L"--all-users" ))))
-        return list( argc == 3 );
+        return list( argc == 3, FALSE );
     return usage();
 }

@@ -23,7 +23,7 @@ int wmain( int argc, WCHAR **argv )
     IUriRuntimeClassFactory *factory;
     IPackageManager2 *manager2;
     IPackageManager *manager;
-    IUriRuntimeClass *uri;
+    IUriRuntimeClass *uri = NULL;
     DeploymentOptions options;
     IInspectable *object;
     AsyncStatus status;
@@ -47,10 +47,24 @@ int wmain( int argc, WCHAR **argv )
     WindowsCreateString( L"Windows.Foundation.Uri", 22, &str );
     if (FAILED(hr = RoGetActivationFactory( str, &IID_IUriRuntimeClassFactory, (void **)&factory ))) goto done;
     WindowsCreateString( argv[3], wcslen( argv[3] ), &str );
-    if (FAILED(hr = IUriRuntimeClassFactory_CreateUri( factory, str, &uri ))) goto done;
+    if (wcscmp( argv[1], L"register" ) && wcscmp( argv[1], L"provision" ) && FAILED(hr = IUriRuntimeClassFactory_CreateUri( factory, str, &uri ))) goto done;
     WindowsCreateString( L"Windows.Management.Deployment.PackageManager", 44, &str );
     if (FAILED(hr = RoActivateInstance( str, &object ))) goto done;
-    if (!wcscmp( argv[1], L"stage" ))
+    if (!wcscmp( argv[1], L"provision" ))
+    {
+        IPackageManager6 *manager6;
+
+        WindowsCreateString( argv[3], wcslen( argv[3] ), &str );
+        if (FAILED(hr = IInspectable_QueryInterface( object, &IID_IPackageManager6, (void **)&manager6 ))) goto done;
+        hr = IPackageManager6_ProvisionPackageForAllUsersAsync( manager6, str, &operation );
+    }
+    else if (!wcscmp( argv[1], L"register" ))
+    {
+        WindowsCreateString( argv[3], wcslen( argv[3] ), &str );
+        if (FAILED(hr = IInspectable_QueryInterface( object, &IID_IPackageManager2, (void **)&manager2 ))) goto done;
+        hr = IPackageManager2_RegisterPackageByFullNameAsync( manager2, str, NULL, options, &operation );
+    }
+    else if (!wcscmp( argv[1], L"stage" ))
     {
         if (FAILED(hr = IInspectable_QueryInterface( object, &IID_IPackageManager2, (void **)&manager2 ))) goto done;
         hr = IPackageManager2_StagePackageWithOptionsAsync( manager2, uri, NULL, options, &operation );

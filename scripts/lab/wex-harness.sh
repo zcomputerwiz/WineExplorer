@@ -29,7 +29,9 @@
 #            A test that ran fewer than three quarters of the tests it ran in the last batch fails too: a part that
 #            skips itself has no failures (/var/tmp/wex-batch/module-counts.txt; WEX_HARNESS_FEWER_OK="MODULE:TEST ..."
 #            when fewer are meant).
-#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
+#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx; package updates
+#            that are staged or cut off at each step (tests/uwp/staged), with a 64-bit application, and with a 32-bit one too when
+#            WEX_HARNESS_MODE1=full or WEX_HARNESS_DESK=all is set by hand
 #   bint     the Wayland frame rounding sweep (BINT-7); the shell and programs killed in the X11 session (BINT-57; the
 #            Wayland session's case runs in the wexcomp step, which builds the compositor)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
@@ -453,6 +455,19 @@ if want appsvc; then
       cp $B/programs/wexappx/x86_64-windows/wexappx.exe "$FX/wexappx.exe"
       alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
       grep -a 'FAIL' "$X/wx.log" | head -6 | cut -c1-200
+      # updates of a package that are staged, or cut off at each of their steps (B427). A wexappx of its own that stops there is
+      # built into this step's folder, never into the build tree, so that it cannot get onto an image
+      if [ -f "$R/tests/uwp/staged/build-stop.sh" ]; then
+          bash "$R/tests/uwp/staged/build-stop.sh" $B "$X/stop/wexappx-stop.exe" > "$X/staged-build.log" 2>&1; rc=$?; ok "staged packages build" $rc
+          [ $rc = 0 ] || tail -3 "$X/staged-build.log" | cut -c1-200
+          archs=x64; if [ "${WEX_HARNESS_DESK:-}" = all ] || [ "${WEX_HARNESS_MODE1:-}" = full ]; then archs="x64 x86"; fi
+          for m in $archs; do
+              [ $rc = 0 ] || break
+              STAGED_ARCH=$m alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY bash "$R/tests/uwp/staged/test-staged.sh" $B \
+                  $B/programs/wexappx/x86_64-windows/wexappx.exe "$X/stop/wexappx-stop.exe" "$X/staged-$m" > "$X/staged-$m.log" 2>&1; ok "staged packages $m" $?
+              grep -a -E '^FAIL|passed,' "$X/staged-$m.log" | head -12 | cut -c1-240
+          done
+      fi
       ( cd "$R" && alone env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
       grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200
       # the U1.1 fixture (lifecycle, package API, application data, storage, resources). view.exe is built on the

@@ -223,6 +223,7 @@ c5_build         c4_build           nl  c5
 c5_click         c5_build           nl  c5
 c5_signed        c5_build           nl  c5
 c5_appx          c5_build           n   c5
+c5_appx_staged   c5_build           n   c5
 c5_concurrent    c5_build           n   c5
 c5_killed        c5_build           n   c5
 c5_writer        c5_build           n   c5
@@ -6018,6 +6019,120 @@ if command -v msibuild >/dev/null; then
     consent_named_case c5_msi_copy_of_msiexec docrun setup8.exe named.msi "Named package" msiexec.exe
     consent_named_case c5_msi_another_program_named_msiexec docrun other/msiexec.exe named.msi msiexec.exe
 fi
+true; ); section_leave $?; fi
+
+if section c5_appx_staged; then set +e; ( section_enter
+# An installer stages a package (StagePackageAsync), and then registers it for its user or provisions it for everybody (B427,
+# docs/uwp/PACKAGE_UPDATES.md). An administrator with the consent refused and given, a standard user, for whom there is no
+# elevation, and a package file that is gone by then. The real wexappx.exe does the work; the certificate of the test package is
+# trusted by the two users for this section. What each program says, its errors and its exit status are kept in $ASTL and shown
+# when an answer is not the expected one.
+[ -f "$SYS32/wexappx.exe" ] || install -m 775 -o root -g "$GRP" "$BUILD/programs/wexappx/x86_64-windows/wexappx.exe" "$SYS32/wexappx.exe"
+grep -aq w.e.x.s.t.a.g.e.d "$SYS32/wexappx.exe" || section_skip "wexappx of this build does not know staged packages"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/appx_staged64.exe" "$SRC/scripts/appx_staged_probe.c" -lcrypt32 || fail "cannot build the probe"
+ASTL="$ROOT/appx-staged.log"; : > "$ASTL"; ASTM="$M/drive_c/ProgramData/WineExplorer/appx-catalog"
+ASTC="$(winpath "$SRC/tests/uwp/signature/fixtures/test.cer")"
+ast_fail() { tail -n 60 "$ASTL" >&2; fail "c5_appx_staged: $*"; }
+ast_do()   # user program args...: its stdout, one line; the rest goes to the log
+{
+    local out rc=0
+    echo "--- $(date +%T) $*" >> "$ASTL"
+    wine_as "$@" > "$ROOT/ast.out" 2> "$ROOT/ast.err" || rc=$?
+    out="$(tr -d '\r' < "$ROOT/ast.out" | paste -sd' ')"
+    { cat "$ROOT/ast.out" "$ROOT/ast.err"; echo "exit $rc"; } | tr -d '\r' >> "$ASTL"
+    echo "$out"
+}
+ast_probe() { local u="$1"; shift; ast_do "$u" "$ROOT/probes/appx_staged64.exe" "$@"; }
+# what the user has, what is staged for him, what everybody has: "installed / staged / everybody", each a version or "-"
+ast_state()
+{
+    local u="$1" o r=""
+    for o in "" --staged --all-users; do
+        # shellcheck disable=SC2086
+        r="$r / $(ast_do "$u" wexappx list $o | tr ' ' '\n' | awk -F_ -v n="$ASTN" '$1 == n { print $2; f = 1 } END { if (!f) print "-" }' | paste -sd,)"
+    done
+    echo "${r# / }"
+}
+ast_is() { [ "$3" = "$2" ] || ast_fail "$1: [$3], not [$2]"; }   # what expected got
+ast_provision()   # user action(approve|cancel): the probe's answer; the window has to name the package
+{
+    local shown
+    el_clean
+    ast_probe "$1" provision "$ASTF" > "$ROOT/ast.answer" & CSP=$!
+    shown="$(wait_shown)" || ast_fail "provisioning: no consent window"
+    grep -q '^program=Signature test$' "$shown" || { cat "$shown" >&2; ast_fail "the window does not name the package"; }
+    touch "${shown%.shown}.$2"
+    wait "$CSP" || true
+    wait_input_default || ast_fail "the input did not return to Default"
+    ASTA="$(cat "$ROOT/ast.answer")"
+}
+ast_stage()   # user: the package from a file of the user's own
+{
+    run_as "$1" mkdir -p "/home/$1/wexel/appx"
+    run_as "$1" cp "$ROOT/ast.appx" "/home/$1/wexel/appx/staged.appx"
+    ast_is "$1 stages" "stage=00000000" "$(ast_probe "$1" stage "file:///Z:/home/$1/wexel/appx/staged.appx")"
+}
+ast_user()   # user on|off
+{
+    if [ "$2" = on ]; then
+        ast_do "$1" reg add 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 1 /f > /dev/null
+        ast_is "the certificate of $1" "trust=00000000" "$(ast_probe "$1" trust "$ASTC")"
+    else
+        [ -z "${ASTP:-}" ] || ast_do "$1" wexappx uninstall "$ASTP" > /dev/null
+        ast_is "the certificate of $1 again" "untrust=00000000" "$(ast_probe "$1" untrust "$ASTC")"
+        ast_do "$1" reg delete 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility /f > /dev/null
+        rm -f "/home/$1/wexel/appx/staged.appx"
+    fi
+}
+cp "$SRC/tests/uwp/signature/fixtures/signed.appx" "$ROOT/ast.appx"; chmod a+r "$ROOT/ast.appx" "$SRC/tests/uwp/signature/fixtures/test.cer"
+
+ast_user "$ADM" on
+ast_stage "$ADM"
+ASTP="$(ast_do "$ADM" wexappx list --staged)"
+[ "$(grep -o _ <<<"$ASTP" | wc -l)" = 4 ] || ast_fail "not one staged package: [$ASTP]"
+ASTN="${ASTP%%_*}"; ASTF="${ASTN}_${ASTP##*_}"; ASTV="$(cut -d_ -f2 <<<"$ASTP")"
+ast_is "after the staging" "- / $ASTV / -" "$(ast_state "$ADM")"
+ok c5_appx_staged_is_not_installed
+
+ast_provision "$ADM" cancel
+ast_is "a refused consent" "provision=80070643" "$ASTA"
+ast_is "after it" "- / $ASTV / -" "$(ast_state "$ADM")"
+ok c5_appx_refused_consent_leaves_it_staged
+
+ast_is "registering" "register=00000000" "$(ast_probe "$ADM" register "$ASTP")"
+ast_is "after it" "$ASTV / - / -" "$(ast_state "$ADM")"
+ast_do "$ADM" wexappx uninstall "$ASTP" > /dev/null
+ast_is "after the removal" "- / - / -" "$(ast_state "$ADM")"
+ok c5_appx_registered_for_the_user
+
+ast_stage "$ADM"; rm -f "/home/$ADM/wexel/appx/staged.appx"; el_clean
+ast_is "provisioning without the file" "provision=80070490" "$(ast_probe "$ADM" provision "$ASTF")"
+[ -z "$(ls "$EL")" ] || ast_fail "a consent window for a file that is gone"
+ast_is "after it" "$ASTV / - / -" "$(ast_state "$ADM")"
+ast_do "$ADM" wexappx uninstall "$ASTP" > /dev/null
+ok c5_appx_file_gone_the_user_has_it
+
+ast_stage "$ADM"
+ast_provision "$ADM" approve
+ast_is "a given consent" "provision=00000000" "$ASTA"
+ast_is "after it" "- / - / $ASTV" "$(ast_state "$ADM")"
+# what an elevated program writes belongs to Administrators (docs/ELEVATED_FILE_OWNERSHIP.md)
+ast_is "the record's owner" "$ADMINS_USER:$GRP" "$(stat -c %U:%G "$ASTM/$ASTP.wexappx" 2>&1)"
+ok c5_appx_provisioned_for_everybody
+
+# the standard user: there is no elevation, and no window; he has the package that was staged for him
+rm -rf "${ASTM:?}/$ASTP.wexappx" "$M/drive_c/Program Files/WindowsApps/$ASTP"
+el_up "$STD"
+ast_user "$STD" on
+ast_stage "$STD"; el_clean
+ast_is "the standard user's staging" "- / $ASTV / -" "$(ast_state "$STD")"
+ast_is "his provisioning" "provision=80070643" "$(ast_probe "$STD" provision "$ASTF")"
+! consent_alive 'system32.consent[_]test' && [ -z "$(ls "$EL")" ] || ast_fail "a standard user got a window"
+ast_is "after it" "$ASTV / - / -" "$(ast_state "$STD")"
+ast_user "$STD" off
+el_down "$STD"
+ast_user "$ADM" off
+ok c5_appx_standard_user_has_it_without_elevation
 true; ); section_leave $?; fi
 
 if section c5_concurrent; then set +e; ( section_enter
