@@ -119,6 +119,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height);
 void desktop_view_destroy(void);
 
 void desktop_view_refresh(void);
+void desktop_view_wallpaper_changed(void);
 void desktop_view_auto_arrange(void);
 void desktop_view_align_to_grid(void);
 /* Any picture format; NULL when it cannot be read. It reads the file: for a job (path_job.h), not for a window's thread. */
