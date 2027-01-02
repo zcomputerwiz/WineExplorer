@@ -325,6 +325,10 @@ wex_wait_session_end()
     done
 }
 
+# The Wayland session's compositor (its script's $compositor) has ended. Nothing can be seen without it, so the session
+# has to end: the display manager then shows the logon screen (BGFX-43). Without a compositor of ours (X11): false.
+wex_compositor_gone() { [ -n "${compositor:-}" ] && ! kill -0 "$compositor" 2>/dev/null; }
+
 # Runs the shell as Winlogon does: when it ends while the session lives, it is started again (AutoRestartShell).
 #   wex_run_shell COMMAND...
 # A shell that ended with the session (Log Off, shutdown) ends the session too: wineboot leaves the marker file
@@ -370,12 +374,16 @@ wex_run_shell()
             echo "The shell ended (status $rc) $max times in $window seconds; not starting it again."
             # the session stays until it ends on purpose (the marker) or the wineserver goes: the programs on the desktop
             # keep running (unsaved work), and a shell started by hand (Task Manager's New Task) is still possible
-            while [ "$stopping" = 0 ] && [ ! -e "$marker" ] && wex_wineserver_alive; do sleep "${WEX_SHELL_WAIT:-1}"; done
+            while [ "$stopping" = 0 ] && [ ! -e "$marker" ] && ! wex_compositor_gone && wex_wineserver_alive; do sleep "${WEX_SHELL_WAIT:-1}"; done
             trap - TERM HUP INT; return "$rc"
         fi
         times+=("$now")
         echo "The shell ended (status $rc) while the session runs; starting it again in ${WEX_SHELL_RESTART_DELAY:-2} s (AutoRestartShell)."
         sleep "${WEX_SHELL_RESTART_DELAY:-2}"
+        if wex_compositor_gone; then
+            echo "The compositor has ended; the session ends."
+            trap - TERM HUP INT; return "$rc"
+        fi
         # the session can have begun to end meanwhile (logind's TERM reaches the shell and this script one after the other)
         wex_wait_session_end
         if [ "$stopping" != 0 ] || [ -e "$marker" ]; then

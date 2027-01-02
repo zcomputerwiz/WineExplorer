@@ -21,6 +21,10 @@ run programs.txt ps -eo pid,ppid,user,etimes,stat,wchan:20,args --forest
 mkdir -p "$O/log" "$O/EdgeUpdate"
 cp -rL /var/log/*.log /var/log/Xorg* /var/log/lightdm /var/log/wineexplorer "$O/log/" 2>/dev/null
 cp -rL /etc/wineexplorer/setup "$O/setup" 2>/dev/null
+# what the sessions said, this one and the one before
+for h in /home/*; do for f in "$h"/.local/state/wineexplorer-wayland/*.log* "$h"/.wine-session.log*; do
+    [ ! -f "$f" ] || [ -L "$f" ] || { mkdir -p "$O/session/${h##*/}"; tail -c 2000000 "$f" >"$O/session/${h##*/}/${f##*/}"; }
+done; done
 C=/var/lib/wineexplorer/machine/drive_c
 cp -r "$C/ProgramData/Microsoft/EdgeUpdate/Log/." "$O/EdgeUpdate/" 2>/dev/null
 find "$C/windows/temp" -maxdepth 2 -iname '*.log' -size -5M -exec cp {} "$O/EdgeUpdate/" \; 2>/dev/null
