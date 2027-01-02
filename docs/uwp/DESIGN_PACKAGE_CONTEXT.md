@@ -78,8 +78,8 @@ confuse across an elevation. A client that asks for a local server (the document
 `dllhost.exe` surrogate; the object marshals itself by handing the client an in-process manager (`IMarshal`), so the
 call still runs in the caller.
 
-The compatibility gate `HKCU\Software\WineExplorer\Shell\UwpCompatibility` (exactly `REG_DWORD` 1) is checked by
-`ActivateApplication`. Without it the call returns `HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)` and nothing is started.
+The compatibility gate `UwpCompatibility` in `Software\WineExplorer\Shell` (on without a value, `include/wine/wex_uwp.h`) is checked by
+`ActivateApplication`. When it is off the call returns `HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)` and nothing is started.
 An application that is not in the catalog gives `E_APPLICATION_NOT_REGISTERED`.
 
 ## Not done
