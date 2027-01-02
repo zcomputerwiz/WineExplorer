@@ -3,6 +3,10 @@
 #
 # File systems on disks inside the computer are mounted at the start (wex-mount-disk). After 80-udisks2.rules, which knows the partitions that
 # are nobody's business (EFI, recovery): UDISKS_IGNORE.
+# What UDisks mounts is for everybody, in /media and not in a folder of the user who was there first: a stick, a card and a CD belong to the
+# computer on Windows, and the next user sees them too. With udisks/mount_options.conf and polkit/49-wineexplorer-disks.rules.
+SUBSYSTEM=="block", ACTION!="remove", ENV{UDISKS_FILESYSTEM_SHARED}="1"
+
 # at the start and when a disk appears; not at each change, or one that somebody has unmounted would come back
 ACTION!="add", GOTO="wex_disks_end"
 SUBSYSTEM!="block", GOTO="wex_disks_end"

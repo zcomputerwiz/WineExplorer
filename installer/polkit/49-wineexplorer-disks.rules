@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright 2027 WineExplorer contributors
+//
+// WineExplorer: who may do what with a disk that was plugged in (UDisks2). On Windows such a disk belongs to the computer, not to the user who
+// was there first. 90-wineexplorer-disks.rules and udisks/mount_options.conf let everybody read and write it; this is the rest.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.udisks2.") != 0)
+        return;
+    // The logon screen is a Windows program with a mount manager of its own. A disk that is there when it runs waits for the user.
+    if (subject.user == "lightdm")
+        return polkit.Result.NO;
+    // whoever sits at the computer ejects it, also when somebody else was logged on when it was plugged in
+    if (action.id == "org.freedesktop.udisks2.filesystem-unmount-others" && subject.local && subject.active &&
+        action.lookup("drive.removable") == "true")
+        return polkit.Result.YES;
+});
