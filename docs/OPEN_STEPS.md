@@ -124,7 +124,6 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 
 | ID | What is missing | What exists | Next step | Size | Who meets it, how often | Belongs to | Rows, branches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| OS-59 | Packaged applications are switched off until a value in the registry is set | The switch | See "Packaged applications" in section 9 | S | everyone, before the first one | milestone (14) | |
 | OS-177 | Packaged applications run with the user's ordinary token and a package identity, not in an AppContainer as on Windows: an application may read and write all that its user may, and its capabilities in the manifest change nothing | The package identity on the token; AppContainer tokens themselves (`NtCreateLowBoxToken`), their checks in the server, and the folders Windows gives them (`AC`, `AC\Temp`) | Start the application with an AppContainer token made from its family name and the capabilities of its manifest; then let it reach what Windows lets it reach: its package folder, its data folders and registry, the shared frameworks it uses, and the broker of its app services. First a lab run with such a token that writes down every refusal, to know what the application meets | L | every packaged application, without the user seeing it | after | |
 | OS-60 | A file, a link or a mail address cannot be opened with a packaged application | Its file types are read at the installation | The design is written; then links in the same way | M | everyone who opens a picture, song or link with one, daily | milestone (14) | BXAML-109; `claude/file-activation-design` |
 | OS-61 | Timers and alarms do not ring: Windows shows them from a schedule, which we do not have | Notifications that an application shows at once | The design is written: the schedule in the shell, then the sound, then Snooze and Dismiss | L | users of Clock, daily | milestone (14) | `claude/scheduled-toasts` |
@@ -286,11 +285,10 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 - **On together with Aero and Fluent** (`claude/theme-effects`, for review), as `DWM_PLAN.md` 4.1 meant it. Known fault: BINT-71 (a white block in the picture of a minimized window
   with Aero).
 
-### Packaged applications (`UwpCompatibility`; OS-59)
+### Packaged applications (`UwpCompatibility`; was OS-59)
 
-- **Missing:** the first applications of `uwp/APP_SELECTION.md` run on a shipped image, not only in the lab.
-- **Decided (2026-12-26):** on by default, now that the Start menu entries are there (batch 1276), once Calculator and one or two others have passed on that image. The switch only stands before
-  packaged applications; nothing changes for other programs (`uwp/README.md`, 6). "Out of the box" (point 14) is not possible without it.
+- **On for everybody since 2027-01-02** (`claude/real-computer-3`), as decided on 2026-12-26 and asked for by the owner again: Calculator and Bing Wallpaper passed on an installed image. It does not
+  depend on the optional components: many applications bring what they need. `UwpCompatibility` = 0 (DWORD) in `Software\WineExplorer\Shell` switches them off, for a user in `HKCU`, for the computer in `HKLM`.
 
 ### Standard users and an administrator's password (`EnableStandardUserElevation`; OS-21)
 

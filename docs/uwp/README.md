@@ -72,8 +72,8 @@ unimplemented, the table above is newer. See `EXECUTION_PLAN.md` for the earlier
    packages by exact name, publisher, version and architecture; missing and wrong-version negatives), and a small
    non-XAML MRT/PRI string-resource probe (`ms-resource:`, `ResourceLoader`). XBF and compiled XAML stay in U2.
 5. **U2 XAML, U3 `.NET Native`/Calculator** are separate later tracks, each with its own gate and acceptance record.
-6. **Feature gate.** `HKCU\Software\WineExplorer\Shell\UwpCompatibility` (REG_DWORD, default 0, exact 1 enables; see
-   `INVENTORY.md`). It gates the creation and use of the **new package context and resolver** only. It is not put in front
+6. **Feature gate.** `UwpCompatibility` in `Software\WineExplorer\Shell`, the user's value (`HKCU`) before the computer's (`HKLM`): on without a value
+   since 2027-01-02, and a value that is there is "on" only as the REG_DWORD 1 (`include/wine/wex_uwp.h`). It gates the creation and use of the **new package context and resolver** only. It is not put in front
    of every `RoGetActivationFactory`: ordinary Wine WinRT lookup (activation context, then registry) is unchanged, so
    unpackaged programs behave as before. A running process keeps its identity when the value changes. Unsupported
    identity or activation fails with an error, never a fabricated success. Package identity is not AppContainer: no

@@ -15164,3 +15164,16 @@ in a machine with a virtual card: its own pages, a local page and Wikipedia, wit
 Checks, 32 bit, old and new modules next to each other with the same test programs: 75 tests (`d2d1`, `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3dx9_36`, `d3dx10_43`, `d3dcompiler_43/47`, `dwrite`, `gdiplus`, `gdi32`, `usp10`, `windowscodecs`,
 `mfplat`, `wmvcore`, `quartz`, `dsound`, `xaudio2_7`, `dmusic`, `msvcrt`, `ucrtbase`, `msvcr90/100/120`, `msvcp120/140`, `oleaut32`, `jscript`, `vbscript`, `mshtml:script`, `msxml3`, `ntdll:rtl`, `kernel32:locale`, `shlwapi:string`, `uxtheme`,
 `riched20`, `d3drm`, `dcomp`): no new failure.
+
+## Sticks for everybody, packaged applications on, and what Teams asks for (BGFX-104 to 106, Wine branch `claude/real-computer-3` on `claude/wallpaper-app`, 2027-01-02)
+
+- `mountmgr.sys/dbus.c`: the test for the logon screen is gone (`XDG_SESSION_CLASS` never reached a driver); WineExplorer's polkit rule for UDisks2 says what `lightdm` may not do.
+- `include/wine/wex_uwp.h`, new, and `twinapi.appcore/activation_manager.c`: one function says whether packaged applications are on, for the activation manager, the shell and `wexappx`. They are,
+  unless `UwpCompatibility` in `Software\WineExplorer\Shell` (the user's before the computer's) says something else.
+- `shlwapi`: 632 to 634, the counters that the shell's programs share, by number (`SHGLOBALCOUNTER`; semaphores with names). The other numbers up to 645 that Windows uses without a name are stubs: the
+  exports without a number got them, so that a program called `PathIsUNCServerW` for a counter.
+- `kernelbase/debug.c`: `WerSetFlags` is remembered and `WerGetFlags` returns it. Windows 11 fails with `ERROR_NOT_FOUND` before the first registration of any kind; here it succeeds with no flags, because Teams
+  ends otherwise (a `todo_wine` in the test).
+- `kernel32/process.c`, `kernelbase/process.c`: `RegisterApplicationRestart` is remembered (in the PEB, as on Windows) and `GetApplicationRestartSettings` returns it for the calling process. Nothing is restarted.
+- `iexplore.inf`: the home page is Bing; winehq.org refuses this browser (HTTP 403).
+- Measured on Windows 11, in processes of our own. Tests: `shlwapi:thread`, `kernel32:process`.
