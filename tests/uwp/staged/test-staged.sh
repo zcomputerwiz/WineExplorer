@@ -83,7 +83,7 @@ package() { wine "Z:$run/probe$1.exe" package "$2"; }
 manager() { wine "Z:$run/probe$1.exe" "${3:-manager}" "$2" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/g; s/Wex\.Staged\.Fw_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/fw\1/g' | paste -sd'|'; }
 # into a file: a program that stays has the output open, and a pipe would wait for its end
 start() { timeout --kill-after=10s 120s "$build/wine" "Z:$run/probe64.exe" start "$fam!App" > "$run/start.txt" 2>> "$run/errors.log" < /dev/null; tr -d '\r' < "$run/start.txt" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/'; }
-running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do { tr '\0' '\n' < "${f%cmdline}environ"; } 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo x; done | wc -l; }
+running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do grep -qzxF "WINEPREFIX=$WINEPREFIX" "${f%cmdline}environ" 2>/dev/null && echo x; done | wc -l; }
 let_go() { rm -f "$hold"; for _ in $(seq 40); do [ "$(running)" = 0 ] && break; sleep 0.25; done; }
 fresh() { let_go; for f in "$catalog"/Wex.Staged_*; do [ -e "$f" ] && { f=$(basename "$f"); drop "${f%.wex*}" > /dev/null; }; done; rm -f "$catalog"/Wex.Staged_*; rm -rf "$store"/Wex.Staged_*; }
 

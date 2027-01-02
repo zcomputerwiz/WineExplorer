@@ -52,7 +52,7 @@ class TestWexCommon(unittest.TestCase):
         scripts = Path(__file__).resolve().parent
         programs = [path for path in sorted(scripts.glob("wex-*.py"))
                     if "/usr/local/lib/wineexplorer/python" in path.read_text(encoding="utf-8")]
-        self.assertEqual(len(programs), 5, programs)
+        self.assertEqual(len(programs), 6, programs)
         for program in programs:
             # the lines that set the path, run in a program of that name there
             source = program.read_text(encoding="utf-8")

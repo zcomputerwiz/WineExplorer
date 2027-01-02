@@ -173,6 +173,11 @@ batch() # letter, composition, what, [stage...]; the caller's environment choose
 if want mode0; then
     echo mode0 > "$H/step"
     WEX_BATCH_FWS=${WEX_HARNESS_M0_FWS:-bios uefi} batch a 0 "full suite and chain" ${WEX_HARNESS_M0_STAGES:-}
+    # the later steps take the suite's build: when it did not compile, they would test what an earlier run left there (b1280h)
+    if grep -q '^build FAILED' "$L/${TAG}a-suite.log" 2>/dev/null; then
+        fail "$REV does not compile ($L/${TAG}a-suite.log): only the static tests follow"
+        STEPS=static
+    fi
 fi
 if want mode1; then
     echo mode1 > "$H/step"

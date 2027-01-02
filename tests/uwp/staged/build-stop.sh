@@ -17,7 +17,7 @@ dir=programs/wexappx/x86_64-windows
 case "$out" in "$build"/*) echo "the output must not be in the build tree" >&2; exit 1 ;; esac
 mkdir -p "$(dirname "$out")"
 cd "$build"
-source=$(sed -n "s|^$dir/wexappx\.o: \(.*/wexappx\.c\).*|\1|p" Makefile | head -n 1)
+source=$(sed -n "\|^$dir/wexappx\.o: .*/wexappx\.c|{s|^$dir/wexappx\.o: \(.*/wexappx\.c\).*|\1|p;q}" Makefile)
 [ -f "$source" ] || { echo "no source of wexappx.o in the Makefile" >&2; exit 1; }
 # what make would do if the source were new, one command in a line
 commands=$(make -n -W "$source" "$dir/wexappx.exe" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta')
