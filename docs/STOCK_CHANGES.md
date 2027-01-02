@@ -13910,7 +13910,7 @@ Jobs that several of our programs did each in their own way, with one owner now.
   `test_restricted_token_startup`; ws2_32:sock
   `test_restricted_token_socket`.
 
-## server, wineboot, userenv: stored descriptors for confined tokens, labels (B369 step 3, Wine branch `claude/sandbox-sd-step3`, 2026-12-26, local only)
+## server, wineboot, userenv: stored descriptors for confined tokens, labels (B369 step 3, Wine branch `claude/sandbox-sd-step3`, 2026-12-26; in `claude/trial-1280-wine`)
 
 Design and results: `docs/STORED_FILE_DESCRIPTORS.md`, "Step 3". Ordinary programs are still checked against the descriptor made
 from the mode; what changes for them is the read-back (users' servers now store descriptors too) and the parent probe at a create.
@@ -14491,7 +14491,7 @@ takes a path from its caller could be talked into writing where the caller may n
   program's window (BINT-147), and `HWND_NOTOPMOST` for a popup without the mark, which on Windows 11 can take it from the popup beside it.
 - Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
 
-## server: what a confined token never opens through the server (sandbox, Wine branch `claude/sandbox-fdchecks-1278-wine`, 2026-12-27, local only)
+## server: what a confined token never opens through the server (sandbox, Wine branch `claude/sandbox-fdchecks-1278-wine`, 2026-12-27; in `claude/trial-1280-wine`)
 
 - `server/fd.c` (`confined_special_file`, called from `confined_open_prepare`; `open_fd`): for every confined token (Low, AppContainer, restricted), without
   a switch: no file of procfs (by `fstatfs`, also as a name's folder), no character or block device but `/dev/null`, `zero`, `random` and `urandom`, no name

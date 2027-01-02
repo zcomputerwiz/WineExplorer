@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Shared checks: the second round (W5, W6, W9, W15)
 
-Draft 2, 2026-12-26, with the Session 0 reviewer's answers to draft 1. LOCAL ONLY, for batch 1277. Read on batch 1275 (Wine e57106ee); nothing here is built yet.
+Draft 2, 2026-12-26, with the Session 0 reviewer's answers to draft 1. For batch 1277. Read on batch 1275 (Wine e57106ee); nothing here is built yet.
 
 The first round (W1, W7, W8, W10) is in the pair for 1276. Batch 1275 already has two things that this round needed: `wex_pipe_user_sddl()` for the descriptor
 of a user's broker, and `wex_revert_to_self()`, which ends the process when an impersonation cannot be ended. All callers named below use them. `wexmsiserver`'s

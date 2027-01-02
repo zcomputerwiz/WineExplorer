@@ -216,7 +216,7 @@ Measured in the lab VM (batch 1214 overlay, session 0): see "Results, steps 1 an
 4. Tests: the WO-B rows (exact DACL, 0x9004, children 0x13/0x10), a `chmod` from Unix (fallback), a forged attribute
    (fallback), at both widths, in session 0 and as a user.
 
-### Step 3: per-user keys, checked for confined tokens (design 2026-12-26; built the same day, Wine `claude/sandbox-sd-step3`, local only; results at the end)
+### Step 3: per-user keys, checked for confined tokens (design 2026-12-26; built the same day, Wine `claude/sandbox-sd-step3`, in `claude/trial-1280-wine`; results at the end)
 
 Why: a sandboxed program on Windows is checked against the descriptor that was set, not one made from the mode. A program grants
 its sandbox a folder with an ACE (a package SID, ALL APPLICATION PACKAGES, a restricting SID), and Low programs may write only
