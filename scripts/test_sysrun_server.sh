@@ -12237,22 +12237,34 @@ rv_fill()
 {
     local i
     { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'
-      for i in $(seq 1 4093); do echo "\"lrpc\\\\WexFill$i\"=\"/bin/sh\""; done
+      for i in $(seq 1 4092); do echo "\"lrpc\\\\WexFill$i\"=\"/bin/sh\""; done
       echo '"lrpc\\pipe\\OLE_0000074c00000752"="/bin/sh"'   # BXSRV-35: from before the fix, its image is there
+      # BXSRV-85: msiexec's endpoint by process id, from before it was called LRPC-msi<hex>; its image is there
+      echo "\"lrpc\\\\msi1a4\"=\"$ROOT/bx85/msiexec.exe\""
       for i in 1 2; do echo "\"lrpc\\\\WexGone$i\"=\"/nonexistent/b284/gone$i.exe\""; done; } >> "$M/system.reg"
 }
+install -d "$ROOT/bx85"; : > "$ROOT/bx85/msiexec.exe"
 hive_edit rv_fill
 [ "$(rv_names)" = 4096 ] || fail "s0_reverse: the set was not filled ($(rv_names))"
 rv_s0 create 'lrpc\WexB284F1' 1 >/dev/null
 sleep 2
-rv_has WexB284F1 && ! rv_has WexGone1 && ! rv_has 'pipe\\OLE_0000074c00000752' && [ "$(rv_names)" = 4094 ] || { echo "names: $(rv_names)" >&2; rv_log; fail b284_t2_full_set_evicts_gone_images_first; }
+rv_has WexB284F1 && ! rv_has WexGone1 && ! rv_has 'pipe\\OLE_0000074c00000752' && [ "$(rv_names)" = 4093 ] || { echo "names: $(rv_names)" >&2; rv_log; fail b284_t2_full_set_evicts_gone_images_first; }
 ok b284_t2_full_set_evicts_gone_images_first
+! rv_has msi1a4 || { rv_log; fail bxsrv85_old_msi_endpoint_evicted; }
+ok bxsrv85_old_msi_endpoint_evicted
 rv_s0 create 'lrpc\WexB284F2' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F3' 1 >/dev/null
 rv_s0 create 'lrpc\WexB284F4' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F5' 1 >/dev/null
 sleep 2
-! rv_has WexB284F4 && [ "$(rv_names)" = 4096 ] || { echo "names: $(rv_names)" >&2; fail b284_t2_full_set_refuses_new_names; }
+rv_has WexB284F4 && ! rv_has WexB284F5 && [ "$(rv_names)" = 4096 ] || { echo "names: $(rv_names)" >&2; fail b284_t2_full_set_refuses_new_names; }
 [ "$(grep -ac 'remembered set of lrpc names is full' "$ROOT/session0.log")" = 1 ] || { rv_log; fail b284_t2_full_set_logged_once; }
 ok b284_t2_full_set_refuses_new_names
+# BXSRV-85: a full set refuses the lookup of a name outside it (session 0 may have made it unremembered), and says so
+rv_serve "$STD" pipe 'lrpc\WexB284Full' 240
+rv_expect bxsrv85_full_set_refuses_the_lookup '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284Full')"
+grep -aq 'WexB284Full: the remembered set is full: not looked for' "$ROOT/session0.log" || { rv_log; fail bxsrv85_full_set_refusal_logged; }
+ok bxsrv85_full_set_refusal_logged
+rv_serve "$STD" pipe 'lrpc\WexB284F2' 240   # a user's copy of a name session 0 made: still not reached
+rv_expect bxsrv85_remembered_name_still_not_looked_for '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284F2')"
 s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
 
 # T3 (R2): two sessions hold the name; the launcher reaches the session it launched into; no fall-through; two

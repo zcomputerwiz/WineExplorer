@@ -12826,6 +12826,14 @@ servers do not understand each other, so session 0's server, every user's server
   when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
 - Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
 
+## msi, server: msi's custom action endpoint is called LRPC-msi<pid>; a full remembered set (BXSRV-85, Wine branch `claude/lrpc-names-set-wine`, 2026-12-28)
+
+- `dlls/msi/msipriv.h`, `custom.c`, `syshost.c`: the endpoint between msi and the process of a custom action was `msi<pid>`. Its name is made from a process
+  number, like rpcrt4's own `LRPC<pid>`, and now begins the same way (`MSI_CUSTOM_ENDPOINT`), so session 0 no longer remembers each one as a service's name.
+- `server/session0_xpipe.c`: a full remembered set also drops msiexec's old names; when it is still full, a name outside it is not looked for in the
+  sessions, as the log always said. A lookup looks for names to drop at most once a minute.
+- Test: the `bxsrv85_` checks in `s0_reverse`.
+
 ## The monitors of the host on a virtual desktop (BINT-65, 2026-12-23)
 
 Stock Wine gives a virtual desktop one monitor. The X11 session runs on one, so with two monitors programs saw one wide
