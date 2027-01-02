@@ -1417,7 +1417,8 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * `dlls/d3d11/device.c`: slots 6 `(texture, const RECT *rect, 0)` and 7 `(texture)` of the private compositor interface
   {26c5dc23-e49c-4b0a-8f79-e7b1ac804d32} begin and end an update of that rectangle of a texture (were no-ops). The rectangle is
   private data of the texture (GUID {7a0c5d3e-51b2-4f0a-9c6e-2b1d8f43a765}, used by d2d1 only); Direct3D drawing is not confined.
-  Slot 7 flushes the immediate context, so a device that opened the texture through an NT handle sees the update.
+  Slot 7 flushes the immediate context, so a device that opened the texture through an NT handle sees the update (since 2027-01-01 it writes back this
+  texture alone).
 * Why: XAML of the Windows App SDK draws each run of text and each icon into its own rectangle of a shared atlas and clears it
   first; with the stubs every Clear wiped the whole atlas. The compositor thread samples the atlas on its own device, and Wine's
   sharing writes back on Flush only, which XAML never calls. Together with dwrite's base-direction method (next entry) Notepad's
@@ -14880,3 +14881,14 @@ Checks, old and new layers side by side, 64 and 32 bit: `shell32` shlfileop (in 
 
 Checks, old and new modules next to each other, 64 and 32 bit: `d3dcompiler_43/46/47`, `d3dx9_36:effect`, `d2d1:d2d1`, `d3d10:effect`, `d3d10core`, `d3d11:d3d11`, `dcomp`, `dxgi`, `dwrite`, `user32:input`, `win32u`, `gdi32:font`, `gdiplus:font`, `usp10`, `wintrust`, `crypt32`, `shell32`, `setupapi:install`: no new failure. Firefox 162
 in a machine with a virtual card: its own pages, a local page and Wikipedia, with its sandbox and the GPU on.
+
+## 32-bit modules compute with SSE2 (BGFX-99, 101; 2027-01-01, Wine branch `claude/wallpaper-app` on `claude/packaged-installers`)
+
+- `configure.ac`, `configure` (by hand): `-mfpmath=sse` for 32-bit PE modules, next to upstream's `-msse2`. Without it they used the x87 unit, whose precision a program can lower, and Microsoft's 32-bit modules do not depend on it
+  (measured on 32-bit Windows 11). Proton builds its 32-bit modules the same way. A build tree has to be configured again and its 32-bit objects made again.
+- `dlls/d2d1/tests/d2d1.c`: `CombineWithGeometry()` with the unit at single precision (151 failures before); one expected failure of 64 bit is one of 32 bit too now, as the results are the same.
+- `dlls/d3d11/device.c`: slot 7 of the private interface {26c5dc23} writes back the texture that was updated, not every shared texture of the device.
+
+Checks, 32 bit, old and new modules next to each other with the same test programs: 75 tests (`d2d1`, `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3dx9_36`, `d3dx10_43`, `d3dcompiler_43/47`, `dwrite`, `gdiplus`, `gdi32`, `usp10`, `windowscodecs`,
+`mfplat`, `wmvcore`, `quartz`, `dsound`, `xaudio2_7`, `dmusic`, `msvcrt`, `ucrtbase`, `msvcr90/100/120`, `msvcp120/140`, `oleaut32`, `jscript`, `vbscript`, `mshtml:script`, `msxml3`, `ntdll:rtl`, `kernel32:locale`, `shlwapi:string`, `uxtheme`,
+`riched20`, `d3drm`, `dcomp`): no new failure.
