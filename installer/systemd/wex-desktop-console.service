@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2027 WineExplorer contributors
+#
+# Installed as autovt@tty7.service to autovt@tty12.service: what logind starts when somebody switches to one of these consoles and nobody
+# uses it (on the first six it is a text logon). See wex-desktop-console.
+[Unit]
+Description=Back to the desktop from the empty console %i
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/wineexplorer/wex-desktop-console %i

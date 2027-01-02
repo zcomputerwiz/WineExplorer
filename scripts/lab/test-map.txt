@@ -359,6 +359,7 @@ scripts/evtlog-write-*                  none
 # what the image installs and boots
 installer/systemd/wex-mount-disk*       sh:scripts/test_mount_disk.sh,py:scripts/test_safemode.py,chain
 installer/systemd/90-wineexplorer-disks.rules sh:scripts/test_mount_disk.sh,chain
+installer/systemd/*console*             sh:scripts/test_desktop_console.sh,chain
 installer/systemd/wex-setup*            py:scripts/test_safemode.py,sh:scripts/test_machine_root_change.sh,image
 installer/systemd/*                     py:scripts/test_safemode.py,chain
 installer/lightdm/*                     chain

@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2027 WineExplorer contributors
+#
+# wex-desktop-console ttyN: somebody has switched to a console that nobody uses (logind starts autovt@ttyN.service then): on to the desktop,
+# or to the logon screen when nobody is logged on. A Wayland session has a console of its own, after the logon screen's: Ctrl+Alt+F7, which
+# is the desktop on X11, was an empty screen there, and Ctrl+Alt+Del on it restarts the computer.
+desktop='' greeter=''
+for s in $(loginctl list-sessions --no-legend | awk '{ print $1 }'); do
+    case $(loginctl show-session "$s" -p Class -p Seat -p State -p Type -p VTNr 2>/dev/null | sort | tr '\n' ' ') in
+    *" VTNr=${1#tty} ") exit 0 ;;           # it has a user meanwhile
+    *State=closing*) ;;
+    "Class=user Seat=seat0 "*Type=wayland* | "Class=user Seat=seat0 "*Type=x11*) desktop=$s ;;
+    "Class=greeter Seat=seat0 "*) greeter=$s ;;
+    esac
+done
+[ -z "$desktop$greeter" ] || exec loginctl activate "${desktop:-$greeter}"
