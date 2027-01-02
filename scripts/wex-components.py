@@ -248,6 +248,7 @@ COMPONENTS_METADATA = {
         'disabled_reason': '',
         'terms_url': 'https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us',
         'terms_format': 'webview2-json',
+        'disk_space': 4 << 30,   # measured: 2.7 GiB more in use at the peak than before the install
         'terms_sha256': '821657eb0994850b0ea86b53242c52a22016e45859fee74bcd456dd77c0ba18e',
         'terms_text_sha256': 'ea872143d6deec90961d3fcfe303c199b3c8fcbe168fed5a6447ce916e37aa53',
         'release': '158.0.4370.33',
@@ -4968,6 +4969,7 @@ def install(verb, accepted_digest):
             corefonts_drop_links(MACHINE)
             argv = ['/usr/bin/xvfb-run', '-a', program, '-q', verb]
         elif verb == 'webview2':
+            check_free_space(MACHINE, meta)
             installer = cache_webview2_payload(cache)
             execution_digest = hashlib.sha256(
                 (COMPONENTS_METADATA['webview2']['execution_policy'] + ' ' +
