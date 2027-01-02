@@ -16,6 +16,7 @@
 # Known failures (the rows with a number other than 0):
 #   user32:msg 184, dxgi:dxgi 67                the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
+#   ntoskrnl.exe:ntoskrnl 1                       no network in the lab (driver_netio.c:126); nothing runs at 32 bits
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
@@ -24,6 +25,8 @@
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
+# secur32:ntlm and secur32:negotiate have no row: they need Samba's ntlm_auth, which the lab does not have. wininet:http, wininet:internet and
+# wldap32:parse ask servers on the Internet (with the network 0 failures each on 2027-01-02, but for one of wininet:http at 32 bits): by hand.
 # ws2_32:protocol looks up test.winehq.org and crashes without a network, so it runs with it. qmgr:job downloads from there, too (34
 # failures without); qmgr:http has its own server and needs none. ws2_32:sock has no row: with
 # nothing but the loopback device it crashes at 64 bits and has 64 failures at 32; with the network its two runs want the
@@ -293,3 +296,32 @@ vccorlib140:vccorlib                    0    0
 windows.devices.sensors:sensors         0    0
 windows.media.devices:devices           2    2
 windows.networking.proximity:proximity  0    0
+browseui:autocomplete            0    0
+browseui:progressdlg             0    0
+d3dcompiler_43:asm               0    0
+d3dcompiler_43:blob              0    0
+d3dcompiler_43:hlsl_d3d11        0    0
+d3dcompiler_43:hlsl_d3d9         0    0
+d3dcompiler_43:reflection        0    0
+dhcpcsvc:dhcpcsvc                0    0
+mpr:mpr                          0    0
+ntoskrnl.exe:ntoskrnl            1    0   serial
+secur32:main                     0    0
+secur32:schannel                 0    0
+secur32:secur32                  0    0
+shlwapi:assoc                    0    0
+shlwapi:clist                    0    0
+shlwapi:clsid                    0    0
+shlwapi:istream                  0    0
+shlwapi:ordinal                  0    0
+shlwapi:path                     0    0
+shlwapi:shreg                    0    0
+shlwapi:string                   0    0
+shlwapi:thread                   0    0
+shlwapi:url                      0    0
+wer:main                         0    0
+windows.security.authentication.onlineid:onlineid 0    0
+wininet:certificate              0    0
+wininet:url                      0    0
+wininet:urlcache                 0    0
+wldap32:ber                      0    0
