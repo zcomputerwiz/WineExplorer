@@ -3,8 +3,6 @@
 # registry keys are each session's own. Needs gcc only.
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2027 WineExplorer contributors
-#
-# test_desktop_console.sh: installer/systemd/wex-desktop-console with a loginctl of its own
 set -eu
 H=$1/include/wine/wex_session0.h; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 {
