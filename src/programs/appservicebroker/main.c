@@ -67,6 +67,7 @@ static BOOL identify_caller( HANDLE pipe, HANDLE process, struct client *client,
         WARN( "pid %#lx: not the caller that it was: refused\n", caller.pid );
         return FALSE;
     }
+    client->ordinary = caller.ordinary;
     client->elevated = caller.elevated;
     client->kind = caller.kind;
     client->packaged = caller.packaged;

@@ -4,6 +4,7 @@ IMPORTS   = advapi32 user32 ntdll
 EXTRADLLFLAGS = -mwindows -municode
 
 SOURCES = \
+	activate.c \
 	background.c \
 	catalog.c \
 	launch.c \

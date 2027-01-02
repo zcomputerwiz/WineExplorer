@@ -105,6 +105,7 @@ struct client
     BOOL            overflowed;     /* its control queue went over BROKER_CLIENT_CONTROL: the client is ended */
     ULONG           pid;            /* the pipe's client process, as the server recorded it at connect */
     struct process *proc;           /* set at connect (relay_client_attach) */
+    BOOL            ordinary;       /* neither its token nor the pipe's is a container's, restricted or low */
     BOOL            elevated;       /* the token bound to its pipe: it may open services, not host or launch */
     unsigned int    kind;           /* enum wex_token_kind: what narrows it */
     BOOL            packaged;
@@ -115,6 +116,8 @@ struct client
     const void     *sender;         /* the sender share's key, set once when identified: group, or proc for a desktop
                                      * program; an unidentified client owns no connection, so it needs none */
     BOOL            hosting;        /* accepted HOST */
+    BOOL            listening;      /* accepted LISTEN: its view takes activations (activate.c) */
+    UINT32          listen_request; /* a LISTEN that waits for its answer */
     BOOL            retired;        /* a started process being ended at idle: no open reaches it (background.c) */
 };
 
@@ -155,5 +158,12 @@ extern BOOL background_needs_timer(void);
 extern void launch_request( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
                             UINT32 len );
 extern void launch_client_gone( struct client *client );
+
+/* activate.c: activations of view applications, broker_cs held */
+extern void activation_request( struct client *client, const struct appservice_header *hdr, const BYTE *payload, UINT32 len );
+extern void activation_listen( struct client *client, const struct appservice_header *hdr );
+extern void activation_done( struct client *client, const struct appservice_header *hdr );
+extern void activation_client_gone( struct client *client );
+extern void activation_timer( DWORD now );
 
 #endif /* APPSERVICEBROKER_BROKER_H */

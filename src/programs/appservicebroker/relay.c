@@ -1110,6 +1110,15 @@ void relay_client_message( struct client *client, const struct appservice_header
         /* only the provider's end accepts */
         if ((conn = find_connection( client, hdr->connection, &side )) && side == 1) accept_connection( conn );
         break;
+    case APPSERVICE_ACTIVATE:
+        activation_request( client, hdr, payload, payload_len );
+        break;
+    case APPSERVICE_LISTEN:
+        activation_listen( client, hdr );
+        break;
+    case APPSERVICE_ACTIVATION_DONE:
+        activation_done( client, hdr );
+        break;
     default:
         WARN( "pid %lu sent the unknown kind %u\n", client->pid, hdr->kind );
         break;
@@ -1126,6 +1135,7 @@ void relay_client_gone( struct client *client )
 
     EnterCriticalSection( &broker_cs );
     launch_client_gone( client );
+    activation_client_gone( client );
     /* a close may admit and close others (close_doomed), so the walk starts over after each one */
     for (;;)
     {
@@ -1209,6 +1219,7 @@ BOOL relay_timer(void)
         free( open );
     }
     background_timer( now );
+    activation_timer( now );
     LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
     {
         /* a provider that did not accept in time: the opener gets AppUnavailable, the provider CLOSED */
