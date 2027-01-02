@@ -15177,3 +15177,18 @@ Checks, 32 bit, old and new modules next to each other with the same test progra
 - `kernel32/process.c`, `kernelbase/process.c`: `RegisterApplicationRestart` is remembered (in the PEB, as on Windows) and `GetApplicationRestartSettings` returns it for the calling process. Nothing is restarted.
 - `iexplore.inf`: the home page is Bing; winehq.org refuses this browser (HTTP 403).
 - Measured on Windows 11, in processes of our own. Tests: `shlwapi:thread`, `kernel32:process`.
+
+## Visuals in windows of the desktop, Direct2D and SVG in composition surfaces, and screens of each session (BGFX-105, 108, Wine branch `claude/visual-layer` on `claude/real-computer-3`, 2027-01-02)
+
+- `windows.ui`: `Windows.UI.Composition` with `ICompositorDesktopInterop` (window targets), container and sprite visuals with their collection, inset clips, colour, surface and mask brushes, drawing surfaces and swap chains, on
+  `dcomp`. Changes are collected and shown by a posted message. A mask is a copy of the picture in the brush's colour, made by the processor when one of them has changed. Most of `ICompositor2` is a stub; no effects and no
+  animations. The declarations in `windows.ui.composition.idl` come from the metadata of the public SDK. Test: `windows.ui:compositor`, which passes on Windows 11.
+- `dcomp`: `BeginDraw` with `IID_ID2D1DeviceContext` gives a context that has the surface as its target and has begun, and `EndDraw` ends it. Before, it had no target, and nothing that was drawn was seen.
+- `d2d1`: `CreateSvgDocument` and `DrawSvgDocument` (`svg.c`). NanoSVG (`nanosvg.h`, zlib licence, commit 239e102e, unchanged) parses the document, in UTF-8 or UTF-16; geometries and brushes of Direct2D draw it. The tree of
+  elements (`GetRoot`, `FindElementById` and the rest) is not there. `d2d1svg.idl` is new. Test: `d2d1:d2d1`, `test_svg_document`, which passes on Windows 11.
+- `winewayland.drv`: a child window that lies above a window of another process gets a `wex_render_surface_v1` as that one has, and wexcomp (`claude/render-stack`) keeps those of the window's own process on top. A layered child without
+  a redirection bitmap keeps its alpha (`wine/dcomp_underlay.h`).
+- `wine/wex_session0.h` (server, ntdll): `Hardware Profiles\Current\System`, the modes of the screens, is each session's own, as the other display keys; `wex_session_key_match()` takes several backslashes as one, as the server does
+  (`scripts/test_session_key_match.sh`). `Hardware Profiles\Current\Software\Fonts` (the DPI) is the machine's as before.
+- `kernelbase`, `kernel32`, `powrprof`, `advapi32`, `wer`, `winusb`: functions that Teams imports; `FormatApplicationUserModelId` is complete, the others are stubs. `mfsensorgroup.dll` is new, with stubs only: Teams' module for calls is
+  not loaded without it.
