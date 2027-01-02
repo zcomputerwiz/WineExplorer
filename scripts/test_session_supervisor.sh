@@ -175,6 +175,20 @@ rc=0; wex_run_shell "$FIXTURE/shell_once" > "$FIXTURE/out" 2>&1 || rc=$?
 [ "$(runs)" = 2 ] || fail "one crash after a stale marker: $(runs) starts, not 2"
 echo 'restarts_once=PASS'
 
+# BGFX-43: the Wayland session's compositor ends and the shell with it: no new shell without a screen, the session ends.
+# While the compositor runs, a shell that ends is a crash as always
+reset
+sleep 0 & compositor=$!; wait "$compositor"
+wex_run_shell "$FIXTURE/shell_once" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 1 ] || fail "the compositor is gone: $(runs) starts, not 1"
+grep -q 'The compositor has ended' "$FIXTURE/out" || fail 'the compositor is gone: no log line'
+reset
+sleep 60 & compositor=$!
+wex_run_shell "$FIXTURE/shell_once" > "$FIXTURE/out" 2>&1 || true
+kill "$compositor"; wait "$compositor" 2>/dev/null || true; compositor=
+[ "$(runs)" = 2 ] || fail "the compositor runs: $(runs) starts, not 2"
+echo 'compositor_gone_ends_the_session=PASS'
+
 # the shell ends and no marker comes (a crash, status 0 as after a kill -9): started again, until the loop guard
 reset
 rc=0; wex_run_shell "$FIXTURE/shell" > "$FIXTURE/out" 2>&1 || rc=$?

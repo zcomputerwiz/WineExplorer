@@ -8,7 +8,8 @@ trap 'echo "The session script stopped: status $? at line $LINENO ($BASH_COMMAND
 . "$(dirname "$0")/wine-explorer-session-common.sh"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/wineexplorer-wayland"
 mkdir -p "$state"
-[ ! -e "$state/session.log" ] || mv -f "$state/session.log" "$state/session.log.1"
+# the last session's logs stay: what a compositor says when it ends badly is nowhere else (BGFX-43)
+for log in session compositor; do [ ! -e "$state/$log.log" ] || mv -f "$state/$log.log" "$state/$log.log.1"; done
 exec > "$state/session.log" 2>&1
 echo "=== WineExplorer Wayland session: $(date) ==="
 echo "USER=$USER WAYLAND_SESSION=1"
@@ -95,8 +96,10 @@ cleanup()
 {
     wex_stop_wine || echo 'Warning: Wine cleanup failed while ending the session.' >&2
     if [ -n "$compositor" ]; then
+        local status=0
         kill "$compositor" 2>/dev/null || true
-        wait "$compositor" 2>/dev/null || true
+        wait "$compositor" 2>/dev/null || status=$?
+        echo "Compositor: exit status $status"   # 0 or 143: ended here; 128 + N: it ended by itself with signal N
     fi
 }
 trap cleanup EXIT
