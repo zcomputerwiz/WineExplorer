@@ -107,6 +107,7 @@ kernel32:version                 0    0   core
 kernelbase:process               0    0   core
 localspl:localmon                0    0
 msctf:inputprocessor             0    0
+msdelta:msdelta                  0    0
 msi:action                       0    0
 msi:automation                   0    0
 msi:db                           0    0
@@ -180,6 +181,7 @@ uxtheme:glass                    0    0
 uxtheme:ncframe                  0    0   serial
 uxtheme:system                   0    0
 uxtheme:v4                       1    1
+urlmon:filter                    0    0
 user32:clipboard                 0    0   core serial inter
 user32:combo                  0    0
 user32:dde                    0    0

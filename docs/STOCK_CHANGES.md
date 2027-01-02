@@ -15237,3 +15237,29 @@ Checks, 32 bit, old and new modules next to each other with the same test progra
 - `dlls/kernelbase` (`version.c`, `kernelbase.spec`): `__wine_package_full_names`, private: the full names in the catalogs, by the function that lists a family.
 - `dlls/windows.applicationmodel/package.c`: a `Package` has the data of its package, read when the object is made, for any installed package (`WexPackageCreate`, private); `IsFramework`, `Dependencies` and the class name are new; `Id.Publisher` is no longer empty. `InstalledLocation` is the folder of the package, not that of the program's `.exe`, which can be below it. The package of the process is read once.
 - `include/appmodel.h`: `PackageFamilyNameFromFullName`.
+
+
+## msdelta: applying a delta fails instead of ending the caller's thread (B439, Wine branch `claude/msdelta-error`, 2026-12-28)
+
+- `dlls/msdelta` (`main.c` new, `msdelta.spec`, `Makefile.in`): `ApplyDeltaA/B/W`, `ApplyDeltaProvidedB`, `GetDeltaInfoA/B/W` and `DeltaFree` exist. All but
+  `DeltaFree` fail with ERROR_INVALID_DATA, which is what Windows 11 returns for data that is not a delta. They were stubs that end the calling thread. Applying a
+  delta is not implemented (OS-205).
+- `dlls/msdelta/tests` (new), `configure.ac`, `configure`: 78 checks in each size, no failure on Wine and on Windows 11.
+
+## appwiz.cpl: administrator rights for a program that is installed for all users (B441, Wine branch `claude/uninstall-consent`, 2026-12-28)
+
+- `dlls/appwiz.cpl/appwiz.c`: an entry knows which list it was read from. Modify and Remove of an entry of the machine's list go through `ShellExecuteEx` with `runas`,
+  except Modify with `NoElevateOnModify` and packages of the Windows Installer; an entry of the user's own list does so when its program asks for the rights.
+  A refusal ends without a message. The question whether to delete the entry comes only when its program is not there; otherwise the system's message is shown.
+  The commands are read with `RegGetValue`, so the variables of a REG_EXPAND_SZ value are replaced (B448). `appwiz.rc`, `res.h`: a sentence for a standard user.
+- `include/wine/wex_command_image.h` (new, `include/Makefile.in`), `dlls/shell32/shlexec.c`: the function that finds the program of a command line moved from
+  shell32 into the header, for both.
+- Test: by hand on an installed machine, with the cases that were measured on Windows 10 (row B441); `shell32:shlexec` 1891 checks in each size, no failure.
+
+## urlmon: a MIME filter is released once it is terminated and nobody reads from it (B443, Wine branches `claude/urlmon-filter-release` and `-2`, 2026-12-28)
+
+- `dlls/urlmon/bindprot.c`, `urlmon_main.h`: the filter was released only with the binding's protocol, which a filter may hold itself. It now goes with `Terminate`,
+  or with the last lock after it. As on Windows 11, a second `Terminate` of a binding with a filter gives `E_FAIL`, and `Read` gives `E_ABORT` once the filter is gone.
+  Every call into the filter holds a reference of its own, because the binding can end inside of it.
+- `dlls/urlmon/binding.c`: a stream that reads through the binding counts as a lock until it is released.
+- `dlls/urlmon/tests/filter.c` (new): 456 checks in each size. The tests `protocol`, `misc`, `stream`, `sec_mgr` and `uri` of urlmon and six of msxml3 have the same failures before and after.
