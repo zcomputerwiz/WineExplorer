@@ -69,6 +69,7 @@
 #include <zlib.h>
 
 #include "wine/wex_appx_record.h"   /* the record grammar, shared with the Wine server and the app-service broker */
+#include "wine/wex_uwp.h"
 #include "menu.h"
 
 /*
@@ -103,10 +104,11 @@ static BOOL load_package_family_functions(void)
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #endif
 
-#define MAX_ARCHIVE_SIZE   (256u * 1024 * 1024)
-#define MAX_ENTRIES        4096
-#define MAX_FILE_SIZE      (128u * 1024 * 1024)
-#define MAX_TOTAL_SIZE     (512u * 1024 * 1024)
+/* against damaged and hostile packages; Microsoft Teams has 11000 files and 400 MB */
+#define MAX_ARCHIVE_SIZE   (2047u * 1024 * 1024)
+#define MAX_ENTRIES        65535
+#define MAX_FILE_SIZE      (1024u * 1024 * 1024)    /* one file is in memory at a time */
+#define MAX_TOTAL_SIZE     (8ull * 1024 * 1024 * 1024)
 #define MAX_RATIO          200
 #define MAX_MANIFEST_SIZE  (1024 * 1024)
 #define MAX_RECORD_CHARS   200000
@@ -191,6 +193,7 @@ static const BYTE *archive;
 static DWORD archive_size;
 static struct entry *entries;
 static unsigned int entry_count;
+static const WCHAR **entry_names;
 static BOOL quiet;                 /* packages that are installed are read, and nobody waits for an answer */
 
 static int fail( const WCHAR *format, ... )
@@ -220,17 +223,6 @@ static void tell( const WCHAR *format, ... )
 static WORD get_word( const BYTE *p ) { return p[0] | (p[1] << 8); }
 static DWORD get_dword( const BYTE *p ) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((DWORD)p[3] << 24); }
 static ULONGLONG get_qword( const BYTE *p ) { return get_dword( p ) | ((ULONGLONG)get_dword( p + 4 ) << 32); }
-
-/* the compatibility gate: exactly the DWORD 1 */
-static BOOL uwp_compatibility_enabled(void)
-{
-    DWORD value = 0, type = REG_NONE, size = sizeof(value);
-
-    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"UwpCompatibility",
-                      RRF_RT_REG_DWORD, &type, &value, &size ))
-        return FALSE;
-    return type == REG_DWORD && size == sizeof(value) && value == 1;
-}
 
 /* the record grammar (wine/wex_appx_record.h) on a NUL-terminated string */
 static struct wex_record_field record_field( const WCHAR *str )
@@ -305,13 +297,49 @@ static BOOL convert_entry_name( const BYTE *raw, unsigned int len, WCHAR *name )
     return valid_relative_path( name );
 }
 
+/* The order of the names of files, without case; a directory comes right before what is in it. */
+static int compare_names( const void *a, const void *b )
+{
+    const WCHAR *left = *(const WCHAR * const *)a, *right = *(const WCHAR * const *)b;
+    int l, r;
+
+    do
+    {
+        l = *left == '\\' ? 1 : towlower( *left );
+        r = *right == '\\' ? 1 : towlower( *right );
+        left++;
+        right++;
+    } while (l == r && l);
+    return l - r;
+}
+
+/* the names of structures that begin with one, in order */
+static const WCHAR **sort_names( const void *items, size_t size, unsigned int count )
+{
+    const WCHAR **names = malloc( (count + 1) * sizeof(*names) );
+    unsigned int i;
+
+    if (!names) return NULL;
+    for (i = 0; i < count; i++) names[i] = (const WCHAR *)((const BYTE *)items + i * size);
+    qsort( names, count, sizeof(*names), compare_names );
+    return names;
+}
+
+/* the structure with this name */
+static void *find_name( const WCHAR **names, unsigned int count, const WCHAR *name )
+{
+    const WCHAR **found = names ? bsearch( &name, names, count, sizeof(*names), compare_names ) : NULL;
+
+    return found ? (void *)*found : NULL;
+}
+
 /* read the central directory; every member is checked before anything is written */
 static int read_directory(void)
 {
     const BYTE *end, *dir;
     ULONGLONG total = 0;
     DWORD pos, dir_size, dir_offset;
-    unsigned int i, j, count;
+    unsigned int i, count;
 
     if (archive_size < 22) return fail( L"not a package archive" );
     /* the end record, searched backwards over a possible comment */
@@ -415,31 +443,28 @@ static int read_directory(void)
             if (entry->size / MAX_RATIO > entry->comp_size) return fail( L"%s expands too much", entry->name );
             if ((total += entry->size) > MAX_TOTAL_SIZE) return fail( L"the package is too large" );
             if (entry->offset > dir_offset || dir_offset - entry->offset < 30) return fail( L"damaged member %s", entry->name );
-            /* names are compared without case: one file per name, and no file where a directory is needed */
-            for (j = 0; j < entry_count; j++)
-            {
-                size_t a = wcslen( entries[j].name ), b = wcslen( entry->name );
-
-                if (!wcsicmp( entries[j].name, entry->name )) return fail( L"%s is in the archive twice", entry->name );
-                if (a < b && entry->name[a] == '\\' && !wcsnicmp( entries[j].name, entry->name, a ))
-                    return fail( L"%s is both a file and a directory", entries[j].name );
-                if (b < a && entries[j].name[b] == '\\' && !wcsnicmp( entries[j].name, entry->name, b ))
-                    return fail( L"%s is both a file and a directory", entry->name );
-            }
             entry_count++;
         }
         dir += 46 + name_len + extra_len + comment_len;
         dir_size -= 46 + name_len + extra_len + comment_len;
+    }
+
+    /* names are compared without case: one file per name, and no file where a directory is needed */
+    if (!(entry_names = sort_names( entries, sizeof(*entries), entry_count ))) return fail( L"out of memory" );
+    for (i = 1; i < entry_count; i++)
+    {
+        size_t len = wcslen( entry_names[i - 1] );
+
+        if (!wcsicmp( entry_names[i - 1], entry_names[i] )) return fail( L"%s is in the archive twice", entry_names[i] );
+        if (!wcsnicmp( entry_names[i - 1], entry_names[i], len ) && entry_names[i][len] == '\\')
+            return fail( L"%s is both a file and a directory", entry_names[i - 1] );
     }
     return 0;
 }
 
 static struct entry *find_entry( const WCHAR *name )
 {
-    unsigned int i;
-
-    for (i = 0; i < entry_count; i++) if (!wcsicmp( entries[i].name, name )) return &entries[i];
-    return NULL;
+    return find_name( entry_names, entry_count, name );
 }
 
 /* Wine's zlib has no default allocator */
@@ -1250,6 +1275,7 @@ struct block_file
 
 static struct block_file *block_files;
 static unsigned int block_file_count, block_total;
+static const WCHAR **block_names;
 static BOOL have_blockmap;
 
 static HCRYPTPROV hash_prov;
@@ -1303,14 +1329,6 @@ static BOOL block_name( const WCHAR *text, WCHAR *name )
     return pos != 0;
 }
 
-static struct block_file *find_block_file( const WCHAR *name )
-{
-    unsigned int i;
-
-    for (i = 0; i < block_file_count; i++) if (!wcsicmp( block_files[i].name, name )) return &block_files[i];
-    return NULL;
-}
-
 /* members that are not in the block map, by their rules (the signature, and the files that describe the package) */
 static BOOL is_unlisted_member( const WCHAR *name )
 {
@@ -1328,7 +1346,7 @@ static int load_blockmap(void)
     BYTE *data = NULL;
     XmlNodeType type;
     struct block_file *current = NULL;
-    unsigned int capacity = 0;
+    unsigned int capacity = 0, i;
     int ret = 1;
 
     if (!entry)
@@ -1370,9 +1388,9 @@ static int load_blockmap(void)
                 fail( L"the block map has a file without a usable name or size" );
                 goto done;
             }
-            if (find_block_file( decoded ) || block_file_count >= MAX_ITEMS * 16)
+            if (block_file_count >= MAX_ENTRIES)
             {
-                fail( L"the block map lists a file twice, or too many files" );
+                fail( L"the block map lists too many files" );
                 goto done;
             }
             if (block_file_count == capacity)
@@ -1414,6 +1432,17 @@ static int load_blockmap(void)
             block_total++;
         }
     }
+    if (!(block_names = sort_names( block_files, sizeof(*block_files), block_file_count )))
+    {
+        fail( L"out of memory" );
+        goto done;
+    }
+    for (i = 1; i < block_file_count; i++)
+    {
+        if (wcsicmp( block_names[i - 1], block_names[i] )) continue;
+        fail( L"the block map lists %s twice", block_names[i] );
+        goto done;
+    }
     ret = 0;
 
 done:
@@ -1429,7 +1458,7 @@ static int check_blocks( const struct entry *entry, const BYTE *data )
     unsigned int i;
 
     if (!have_blockmap || is_unlisted_member( entry->name )) return 0;
-    if (!(file = find_block_file( entry->name ))) return fail( L"%s is not in the block map of the package", entry->name );
+    if (!(file = find_name( block_names, block_file_count, entry->name ))) return fail( L"%s is not in the block map of the package", entry->name );
     if (file->size != entry->size || file->blocks != (entry->size + BLOCK_SIZE - 1) / BLOCK_SIZE)
         return fail( L"%s does not agree with the block map of the package (size)", entry->name );
     for (i = 0; i < file->blocks; i++)
@@ -2483,7 +2512,7 @@ static BOOL add_catalog( struct menu_apps *list, BOOL machine )
 static int refresh_menu(void)
 {
     struct menu_apps list = { 0 };
-    BOOL enabled = uwp_compatibility_enabled(), was_quiet = quiet;
+    BOOL enabled = wex_uwp_enabled(), was_quiet = quiet;
     HRESULT init;
     int ret = 1;
 
@@ -2534,8 +2563,8 @@ int __cdecl wmain( int argc, WCHAR **argv )
     }
     /* also without the compatibility, whose end takes the entries away */
     if (!wcscmp( argv[1], L"menu" ) && argc == 2) return refresh_menu();
-    if (!uwp_compatibility_enabled())
-        return fail( L"UWP compatibility is not enabled (HKCU\\Software\\WineExplorer\\Shell, UwpCompatibility = 1)" );
+    if (!wex_uwp_enabled())
+        return fail( L"packaged applications are switched off (Software\\WineExplorer\\Shell, UwpCompatibility)" );
 
     if (!wcscmp( argv[1], L"install" ))
     {
