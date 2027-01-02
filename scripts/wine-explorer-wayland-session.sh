@@ -188,6 +188,11 @@ wex_stop_compositor()
     wait "$compositor" 2>/dev/null || true
     compositor=
 }
+# After a session that was ended abruptly its compositor can still be there for a moment. The new one went on without the shell's
+# socket then, the old file passed for it, and the desktop had no taskbar (BGFX-110). libwayland holds the .lock file by flock.
+if ! flock -w "${WEX_OLD_COMPOSITOR_WAIT:-15}" "$XDG_RUNTIME_DIR/$shell_socket.lock" rm -f "$XDG_RUNTIME_DIR/$shell_socket"; then
+    echo "The compositor of an earlier session still has $shell_socket"
+fi
 fx_bin="${WEX_WEXCOMP_FX_BIN:-/usr/local/bin/wexcomp-fx}"
 case "${WEX_BLUR:-$wex_blur_default}" in 1|auto) want_fx=1 ;; *) want_fx=0 ;; esac
 if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && wex_render_node; then
