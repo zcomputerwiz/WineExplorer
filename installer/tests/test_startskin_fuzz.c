@@ -14,6 +14,10 @@
 
 #include "../../src/dlls/wexshell/startskin.h"
 
+/* shell_dpi.c is not part of this program */
+UINT shell_dpi(void) { return 96; }
+int shell_scale(int pixels) { return pixels; }
+
 static int g_tests_run = 0;
 static int g_tests_passed = 0;
 static int g_tests_failed = 0;
@@ -163,6 +167,68 @@ static void test_valid_skin(void)
     }
 }
 
+static int char_height(HFONT font)
+{
+    LOGFONTW lf = {0};
+    GetObjectW(font, sizeof(lf), &lf);
+    return lf.lfHeight;
+}
+
+static DWORD skin_pixel(const struct start_skin_bitmap *bmp, int x, int y)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    HBITMAP prev = SelectObject(hdc, bmp->hbmp);
+    DWORD color = GetPixel(hdc, x, y);
+    SelectObject(hdc, prev);
+    DeleteDC(hdc);
+    return color;
+}
+
+/* a skin that knows nothing of the DPI but for one section */
+static void test_dpi(void)
+{
+    static const int dpis[] = { 96, 120, 144, 192 };
+    unsigned int i;
+
+    printf("\n=== Test Suite 4: a skin for 96 DPI at other DPIs ===\n");
+    for (i = 0; i < ARRAYSIZE(dpis); i++)
+    {
+        int dpi = dpis[i], x, y, bad = 0;
+        struct start_skin *skin = startskin_load(L"test_plain.skin", NULL, NULL, STARTSKIN_TYPE_CLASSIC1, dpi);
+        const struct start_skin_bitmap *bmp;
+
+#define AT(n) MulDiv(n, dpi, 96)
+        printf("%d DPI\n", dpi);
+        TEST_ASSERT(skin != NULL, "test_plain.skin loaded");
+        if (!skin) continue;
+        TEST_ASSERT(skin->main_padding.left == AT(2) && skin->main_padding.top == AT(4) && skin->main_padding.right == AT(6) &&
+                    skin->main_padding.bottom == AT(8), "a padding in pixels follows the DPI");
+        TEST_ASSERT(skin->main2_padding.left == AT(2) && skin->main2_padding.top == AT(4) && skin->main2_padding.right == AT(6) &&
+                    skin->main2_padding.bottom == AT(8), "a percentage is meant for all four numbers");
+        TEST_ASSERT(skin->shutdown_padding.left == AT(8) && skin->shutdown_padding.top == 8 && skin->shutdown_padding.right == 8 &&
+                    skin->shutdown_padding.bottom == 8, "a second percentage is meant for the numbers from the second on");
+        TEST_ASSERT(skin->user_image_size == (dpi >= 144 ? MulDiv(64, dpi, 144) : AT(48)), "a size from [HIGH_DPI] is meant for 144");
+        TEST_ASSERT(skin->user_frame_pos.x == (dpi > 96 ? 10 : 5), "[NOT 96_DPI] is meant for the DPI in use");
+        TEST_ASSERT(skin->user_image_offset.x == (dpi == 96 || dpi == 144 ? AT(7) : AT(3)), "[96_DPI OR 144_DPI] is meant for 96");
+        TEST_ASSERT(dpi == 96 || skin->user_name_pos.right == AT(16384), "numbers out of all bounds are cut before they grow");
+        TEST_ASSERT(char_height(skin->main_item.font) == -AT(12), "9 points, characters");
+        TEST_ASSERT(char_height(skin->user_font) == AT(24), "18 points, whole line");
+        bmp = &skin->main_item.bmp_selection;
+        TEST_ASSERT(bmp->width == AT(2) + AT(4) + AT(2) && bmp->height == AT(2) + AT(4) + AT(2), "the picture follows the DPI");
+        TEST_ASSERT(skin->main_item.sel_slices_x[0] == AT(2) && skin->main_item.sel_slices_x[1] == AT(4) &&
+                    skin->main_item.sel_slices_x[2] == AT(2) && skin->main_item.sel_slices_y[1] == AT(4), "and so do its slices");
+        for (y = 0; y < bmp->height; y++)
+            for (x = 0; x < bmp->width; x++)
+            {
+                BOOL middle = x >= AT(2) && x < AT(2) + AT(4) && y >= AT(2) && y < AT(2) + AT(4);
+                if (skin_pixel(bmp, x, y) != (middle ? RGB(0, 0, 255) : RGB(255, 0, 0))) bad++;
+            }
+        TEST_ASSERT(!bad, "the edge does not run into the middle");
+        startskin_free(skin);
+#undef AT
+    }
+}
+
 int main(int argc, char **argv)
 {
     printf("====================================================\n");
@@ -172,6 +238,7 @@ int main(int argc, char **argv)
     test_conditions();
     test_fuzz_skins();
     test_valid_skin();
+    test_dpi();
 
     printf("\n====================================================\n");
     printf(" Summary: %d tests run, %d passed, %d failed\n",

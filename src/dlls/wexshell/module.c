@@ -4,6 +4,7 @@
  */
 #include <initguid.h>
 #include <shlobj.h>
+#include <oleacc.h>
 #include <commoncontrols.h>
 #include "explorer_private.h"
 #include "module.h"

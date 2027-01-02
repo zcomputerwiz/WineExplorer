@@ -34,6 +34,17 @@ for a week. What a folder of All Programs has when the shell reads it for the fi
 is off. With high contrast the row has a frame. Not highlighted: Linux applications. Windows' balloon "New programs installed" is not
 there. The colour and the days are in `startsettings.h`. Test: `scripts/wexbuild-root/x11-new-programs.sh`.
 
+## Little room, keys and letters
+
+The menu with two columns grows with its programs up to the top of the screen. When there is no more room, the most used programs give way, the last
+one first, as on Windows XP. What still does not fit scrolls, in each column for itself: with the wheel, the scroll bar and the keyboard. Windows XP
+leaves it out there and shows a balloon.
+
+Up, Down, Tab, Left and Right go through the entries, Home and End to the ends of a column, the menu key and Shift+F10 open the context menu of the
+entry with the focus. A letter starts the only entry that it fits; if it fits several, it goes from one to the next, first through the left column,
+then through the right one. An entry with an underlined letter answers to that one only, the others to their first letter. With a search box in the
+taskbar, letters go there.
+
 ## Options shown but not available
 
 Shown greyed like the options Windows has but that need things Wine does not have: *Display as a menu* for My

@@ -15192,3 +15192,13 @@ Checks, 32 bit, old and new modules next to each other with the same test progra
   (`scripts/test_session_key_match.sh`). `Hardware Profiles\Current\Software\Fonts` (the DPI) is the machine's as before.
 - `kernelbase`, `kernel32`, `powrprof`, `advapi32`, `wer`, `winusb`: functions that Teams imports; `FormatApplicationUserModelId` is complete, the others are stubs. `mfsensorgroup.dll` is new, with stubs only: Teams' module for calls is
   not loaded without it.
+
+## taskmgr: its measures follow the DPI, and the kernel times are the kernel's (BINT-162, BINT-165, Wine branch `claude/taskmgr-dpi`, 2026-12-28)
+
+- `programs/taskmgr/taskmgr.c` (`TaskManager_Scale`): the place of the pages, the first widths of the columns and of the status bar's parts, and the bars
+  of the two meters (`graph.c`) are measures for 96 DPI that are scaled; the icons have the system's sizes. At 96 DPI the layout is as before.
+- `graph.c`, the red part of the CPU meter: its half bars were limited to the number of whole bars, so a gap stayed at the bottom with more than half of
+  the time in the kernel. They are limited to the used bars now. A copy of the drawing fills the meter in all 911727 cases tried (96, 120, 144 DPI).
+- `enlarge_saved_rect`: a saved window size that is too small for the pages at the DPI in use is made larger, and the window stays in the work area.
+- `perfdata.c`: the idle time is taken off the kernel time.
+- No automatic test; looked at in pictures.

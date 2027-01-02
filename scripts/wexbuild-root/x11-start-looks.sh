@@ -18,6 +18,7 @@ CC=x86_64-w64-mingw32-gcc; [ "$BITS" = 32 ] && CC=i686-w64-mingw32-gcc
 need_tools Xvfb import convert xdotool $CC
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.log
 $CC -O2 -municode -o "$OUT/looks.exe" "$SELF_DIR/../start-looks-probe.c" -lshell32 -lole32 -luuid -lgdi32 -luser32 || exit 2
+$CC -O2 -municode -o "$OUT/names.exe" "$SELF_DIR/../start-menu-probe.c" -loleacc -lole32 -loleaut32 -luuid -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -32,6 +33,8 @@ fails=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 set -o pipefail
 probe() { timeout 60 ./wine "$OUT/looks.exe" "$@" 2>/dev/null | tr -d '\r'; }
+entry() { timeout 60 ./wine "$OUT/names.exe" place "$1" 2>/dev/null | tr -d '\r'; }      # NAME: its middle in the open Start menu, X Y
+to_entry() { local x y; read -r x y <<<"$(entry "$1")"; [ -n "$x" ] && xdotool mousemove "$x" "$y"; }
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 check "ExtractIconEx, a program that is there" "$(probe icon notepad.exe | cut -d' ' -f3-)" "large icon small icon"
@@ -49,7 +52,7 @@ shell()
 theme() { (timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1 &); sleep 7; }
 shell
 # the shortcuts of the Programs menu, made when it is opened for the first time
-programs() { xdotool mousemove 30 788 click 1; sleep 2; xdotool mousemove 60 720; sleep 1; xdotool click 1; sleep 3; }
+programs() { xdotool mousemove 30 788 click 1; sleep 2; to_entry "All Programs"; sleep 1; xdotool click 1; sleep 3; }
 close_menus() { xdotool key Escape; sleep 0.5; xdotool key Escape; sleep 0.5; xdotool key Escape; sleep 0.5; }
 programs; import -window root "$OUT/programs.png"
 menu=$(find "$WINEPREFIX/drive_c" -name Notepad.lnk -path '*/Programs/*' ! -path '*/Accessories/*' -printf '%h\n' | head -1); close_menus
@@ -78,14 +81,15 @@ label()     # NAME WANT: "dark" text on a light desktop or "light" text on a dar
 }
 start_menu()    # NAME: the five programs of the Start menu each have a picture; then the first one starts by a click
 {
-    local i y n; xdotool mousemove 30 788 click 1; sleep 3; import -window root "$OUT/$1-start.png"
-    for i in 0 1 2 3 4; do
-        y=$((483 + 36 * i)); n=$(convert "$OUT/$1-start.png" -crop 32x32+5+$y +repage -format %k info:)
-        [ "$n" -ge 8 ]; check "$1: picture $((i + 1)) in the Start menu ($n colours)" $? 0
+    local p y n; xdotool mousemove 30 788 click 1; sleep 3; import -window root "$OUT/$1-start.png"
+    for p in "Windows Media Player" Notepad Calculator Paint "Command Prompt"; do
+        read -r _ y <<<"$(entry "$p")"; n=0
+        [ -n "$y" ] && n=$(convert "$OUT/$1-start.png" -crop 32x32+5+$((y - 16)) +repage -format %k info:)
+        [ "$n" -ge 8 ]; check "$1: picture of $p in the Start menu ($n colours)" $? 0
     done
 }
 theme HighContrastWhite; look white; label white dark; start_menu white
-xdotool mousemove 100 499 click 1
+to_entry "Windows Media Player"; xdotool click 1
 check "a click on the first entry starts Media Player" "$(probe window wmplayer.exe | cut -d' ' -f1)" window
 timeout 30 ./wine taskkill /f /im wmplayer.exe >/dev/null 2>&1
 theme HighContrastBlack; look black; label black light; start_menu black; xdotool key Escape
