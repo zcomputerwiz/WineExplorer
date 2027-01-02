@@ -62,7 +62,8 @@ z.close()' "$run/pkg/$arch-$case.appx")
   done
 done
 
-# the gate is off: nothing is installed
+# switched off: nothing is installed
+w "$run/reg-off.log" reg add 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 0 /f
 w "$run/gate-off.log" wexappx install --development $mflag "Z:$run/pkg/x64-positive.appx"; rc=$?
 [ "$rc" != 0 ] && [ "$(leftovers)" = 0 ]; check $? "install refused while the gate is off"
 w "$run/reg.log" reg add 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 1 /f
