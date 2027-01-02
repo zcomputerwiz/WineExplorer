@@ -15202,3 +15202,8 @@ Checks, 32 bit, old and new modules next to each other with the same test progra
 - `enlarge_saved_rect`: a saved window size that is too small for the pages at the DPI in use is made larger, and the window stays in the work area.
 - `perfdata.c`: the idle time is taken off the kernel time.
 - No automatic test; looked at in pictures.
+
+## taskmgr: Ctrl+Tab changes the page (BINT-163, Wine branch `claude/taskmgr-pages`, on `claude/taskmgr-dpi`, 2026-12-28)
+
+- `programs/taskmgr/taskmgr.c` (`MessageFilterProc`): a `WH_MSGFILTER` hook of the thread sees Ctrl+Tab and Ctrl+Shift+Tab before the loop of the
+  modal dialog, which takes them for Tab. Only for the main window, not for the dialogs that it opens.
